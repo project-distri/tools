@@ -32,37 +32,39 @@ export function normalizeTwitterHandle(handle: string): string {
 }
 
 /**
- * Validates Open Graph & X Card metadata against real-world crawler requirements.
+ * Validates Open Graph & X Card metadata against crawler requirements.
  */
 export function inspectMetaTags(card: CardConfig, meta: MetaConfig): MetaValidationResult {
   const warnings: string[] = [];
-  const effectiveTitle = card.headline.trim() || 'Untitled Page';
+  const effectiveTitle = card.headline.trim() || 'Your Page Title';
   const effectiveDescription = card.subtext.trim();
   const effectiveAlt = meta.imageAlt.trim() || effectiveTitle;
   const normalizedHandle = normalizeTwitterHandle(meta.twitterHandle);
 
   const imageUrl = meta.imageUrl.trim();
-  if (!imageUrl) {
-    warnings.push('Set an absolute https:// URL for og:image before deploying.');
-  } else if (!/^https?:\/\//i.test(imageUrl)) {
+  if (imageUrl && !/^https?:\/\//i.test(imageUrl)) {
     warnings.push(
       'og:image must be a full https:// URL (relative paths like /og-image.png fail on X & LinkedIn).'
     );
-  } else if (/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(imageUrl)) {
-    warnings.push('Replace localhost with your public production domain before sharing.');
+  } else if (imageUrl && /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(imageUrl)) {
+    warnings.push('Replace localhost with your public domain before deploying.');
   }
 
   const pageUrl = meta.pageUrl.trim();
   if (pageUrl && !/^https?:\/\//i.test(pageUrl)) {
-    warnings.push('og:url should start with https://.');
+    warnings.push('Page URL should start with https://.');
   }
 
-  if (effectiveTitle.length > RECOMMENDED_TITLE_LENGTH) {
-    warnings.push(`Headline is ${effectiveTitle.length} chars (X/Google truncate around ${RECOMMENDED_TITLE_LENGTH}–70).`);
+  if (card.headline.trim().length > RECOMMENDED_TITLE_LENGTH) {
+    warnings.push(
+      `Headline is ${card.headline.trim().length} chars (X and Google trim around ${RECOMMENDED_TITLE_LENGTH}–70).`
+    );
   }
 
   if (effectiveDescription.length > RECOMMENDED_DESC_LENGTH) {
-    warnings.push(`Description is ${effectiveDescription.length} chars (recommended ≤${RECOMMENDED_DESC_LENGTH}).`);
+    warnings.push(
+      `Description is ${effectiveDescription.length} chars (recommended ≤${RECOMMENDED_DESC_LENGTH}).`
+    );
   }
 
   return {
@@ -85,16 +87,16 @@ export function generateHtmlMetaTags(card: CardConfig, meta: MetaConfig): string
 
   const title = escapeHtmlAttr(effectiveTitle);
   const desc = escapeHtmlAttr(effectiveDescription);
-  const pageUrl = escapeHtmlAttr(meta.pageUrl.trim() || 'https://example.com');
-  const siteName = escapeHtmlAttr(meta.siteName.trim() || card.footerBrand.trim() || 'Brand');
-  const imageUrl = escapeHtmlAttr(meta.imageUrl.trim() || 'https://example.com/og-image.png');
+  const pageUrl = escapeHtmlAttr(meta.pageUrl.trim() || 'https://yourdomain.com');
+  const siteName = escapeHtmlAttr(meta.siteName.trim() || card.footerBrand.trim() || 'YourBrand');
+  const imageUrl = escapeHtmlAttr(meta.imageUrl.trim() || 'https://yourdomain.com/og-image.png');
   const imageAlt = escapeHtmlAttr(effectiveAlt);
 
   const lines = [
     `<title>${title}</title>`,
     ...(desc ? [`<meta name="description" content="${desc}" />`] : []),
     '',
-    '<!-- Open Graph / Facebook / LinkedIn / Slack -->',
+    '<!-- Open Graph / LinkedIn / Slack / Discord -->',
     '<meta property="og:type" content="website" />',
     `<meta property="og:url" content="${pageUrl}" />`,
     `<meta property="og:site_name" content="${siteName}" />`,
@@ -130,9 +132,9 @@ export function generateNextJsMetadata(card: CardConfig, meta: MetaConfig): stri
 
   const title = escapeTsString(effectiveTitle);
   const desc = escapeTsString(effectiveDescription);
-  const pageUrl = escapeTsString(meta.pageUrl.trim() || 'https://example.com');
-  const siteName = escapeTsString(meta.siteName.trim() || card.footerBrand.trim() || 'Brand');
-  const imageUrl = escapeTsString(meta.imageUrl.trim() || 'https://example.com/og-image.png');
+  const pageUrl = escapeTsString(meta.pageUrl.trim() || 'https://yourdomain.com');
+  const siteName = escapeTsString(meta.siteName.trim() || card.footerBrand.trim() || 'YourBrand');
+  const imageUrl = escapeTsString(meta.imageUrl.trim() || 'https://yourdomain.com/og-image.png');
   const imageAlt = escapeTsString(effectiveAlt);
   const creatorLine = normalizedHandle
     ? `\n    creator: '${escapeTsString(normalizedHandle)}',`

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CanvasPreview } from './components/CanvasPreview';
-import { CardControls } from './components/CardControls';
+import { CardControls, type EditorTab } from './components/CardControls';
 import { DistriDashBridge } from './components/DistriDashBridge';
 import { Header } from './components/Header';
 import { MetaTagOutput } from './components/MetaTagOutput';
@@ -20,6 +20,7 @@ import type { SocialCardToolState, ThemeMode } from './types/socialCard';
 export function App() {
   const [state, setState] = useState<SocialCardToolState>(() => loadInitialToolState());
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
+  const [activeTab, setActiveTab] = useState<EditorTab>('content');
   const [uploadedImg, setUploadedImg] = useState<HTMLImageElement | null>(null);
   const [bookmarkCopied, setBookmarkCopied] = useState(false);
   const [renderInfo, setRenderInfo] = useState({
@@ -92,7 +93,10 @@ export function App() {
       return;
     }
 
-    renderSocialCardToCanvas(ctx, state.card, uploadedImg, { showSafeGuides: false });
+    renderSocialCardToCanvas(ctx, state.card, uploadedImg, {
+      showSafeGuides: false,
+      showSampleWhenEmpty: true,
+    });
     await downloadCanvasAsPng(exportCanvas, state.meta.downloadFilename);
   };
 
@@ -119,20 +123,22 @@ export function App() {
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-          {/* Left Editor Controls */}
+          {/* Left Tabbed Editor */}
           <div className="lg:col-span-5">
             <CardControls
+              activeTab={activeTab}
               card={state.card}
               meta={state.meta}
               headlineTruncated={renderInfo.headlineTruncated}
               subtextTruncated={renderInfo.subtextTruncated}
+              onTabChange={setActiveTab}
               onCardChange={(card) => setState((prev) => ({ ...prev, card }))}
               onMetaChange={(meta) => setState((prev) => ({ ...prev, meta }))}
               onDownloadPng={handleDownloadPng}
             />
           </div>
 
-          {/* Right Live Preview, Meta Code & DistriDash Bridge */}
+          {/* Right Studio Preview Stage, Meta Output & Bridge */}
           <div className="space-y-5 lg:col-span-7">
             <CanvasPreview
               card={state.card}
@@ -141,12 +147,13 @@ export function App() {
               canvasRef={canvasRef}
               onRenderInfo={handleRenderInfo}
               onDownloadPng={handleDownloadPng}
+              onLoadExample={() => setState(createExampleToolState())}
             />
 
             <MetaTagOutput
               card={state.card}
               meta={state.meta}
-              onMetaChange={(meta) => setState((prev) => ({ ...prev, meta }))}
+              onEditMetaUrls={() => setActiveTab('meta')}
             />
 
             <DistriDashBridge />

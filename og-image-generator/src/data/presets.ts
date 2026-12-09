@@ -1,11 +1,11 @@
 import type { CardTemplate, ColorPalettePreset, SocialCardToolState } from '../types/socialCard';
 
 export const TEMPLATE_OPTIONS: Array<{ id: CardTemplate; name: string; hint: string }> = [
-  { id: 'minimal', name: 'Minimal', hint: 'Clean SaaS hero' },
-  { id: 'split', name: 'Split', hint: 'Copy + visual card' },
-  { id: 'framed', name: 'Framed', hint: 'Card inside gradient' },
-  { id: 'terminal', name: 'Terminal', hint: 'Dev bar + grid feel' },
-  { id: 'editorial', name: 'Editorial', hint: 'Centered bold type' },
+  { id: 'minimal', name: 'Minimal', hint: 'Clean hero' },
+  { id: 'split', name: 'Split', hint: 'Two-column' },
+  { id: 'framed', name: 'Framed', hint: 'Card frame' },
+  { id: 'terminal', name: 'Terminal', hint: 'Accent rail' },
+  { id: 'editorial', name: 'Editorial', hint: 'Centered' },
 ];
 
 export const COLOR_PALETTES: ColorPalettePreset[] = [
@@ -29,7 +29,7 @@ export const COLOR_PALETTES: ColorPalettePreset[] = [
   },
   {
     id: 'emerald-saas',
-    name: 'Emerald SaaS',
+    name: 'Emerald Forest',
     backgroundMode: 'gradient',
     bgColor1: '#022c22',
     bgColor2: '#064e3b',
@@ -38,7 +38,7 @@ export const COLOR_PALETTES: ColorPalettePreset[] = [
   },
   {
     id: 'vercel-noir',
-    name: 'Noir Slate',
+    name: 'Obsidian Blue',
     backgroundMode: 'radial',
     bgColor1: '#09090b',
     bgColor2: '#18181b',
@@ -56,7 +56,7 @@ export const COLOR_PALETTES: ColorPalettePreset[] = [
   },
   {
     id: 'mint-cream',
-    name: 'Mint Cream',
+    name: 'Mint Breeze',
     backgroundMode: 'gradient',
     bgColor1: '#ecfdf5',
     bgColor2: '#f0fdfa',
@@ -86,11 +86,10 @@ export const COLOR_PALETTES: ColorPalettePreset[] = [
 export function createInitialToolState(): SocialCardToolState {
   return {
     card: {
-      badge: 'v2.0 Launch',
-      headline: 'Turn organic posts into measurable Stripe MRR.',
-      subtext:
-        'Connect Reddit, X, and Show HN launches directly to user signups and paying customers.',
-      footerBrand: 'distridash.com',
+      badge: '',
+      headline: '',
+      subtext: '',
+      footerBrand: '',
       template: 'minimal',
       backgroundMode: 'gradient',
       bgColor1: '#0f172a',
@@ -106,11 +105,11 @@ export function createInitialToolState(): SocialCardToolState {
       logoBackdrop: false,
     },
     meta: {
-      pageUrl: 'https://distridash.com',
-      siteName: 'DistriDash',
-      imageUrl: 'https://distridash.com/og-image.png',
+      pageUrl: '',
+      siteName: '',
+      imageUrl: '',
       imageAlt: '',
-      twitterHandle: '@distridash',
+      twitterHandle: '',
       downloadFilename: 'og-image',
     },
   };
@@ -119,11 +118,11 @@ export function createInitialToolState(): SocialCardToolState {
 export function createExampleToolState(): SocialCardToolState {
   return {
     card: {
-      badge: 'Show HN · Open Beta',
-      headline: 'Stop guessing which launch post made money.',
+      badge: 'v2.0 Launch',
+      headline: 'Ship customer updates in minutes, not Fridays.',
       subtext:
-        'Post-level attribution across Reddit, X threads, and Hacker News without messy spreadsheets.',
-      footerBrand: 'distridash.com/launch',
+        'Turn pull requests into clean changelogs, release notes, and social announcements automatically.',
+      footerBrand: 'launchflow.dev',
       template: 'split',
       backgroundMode: 'gradient',
       bgColor1: '#022c22',
@@ -139,12 +138,12 @@ export function createExampleToolState(): SocialCardToolState {
       logoBackdrop: false,
     },
     meta: {
-      pageUrl: 'https://distridash.com/launch',
-      siteName: 'DistriDash',
-      imageUrl: 'https://distridash.com/og-image.png',
-      imageAlt: 'DistriDash post-to-MRR attribution social card',
-      twitterHandle: '@distridash',
-      downloadFilename: 'distridash-launch-og',
+      pageUrl: 'https://launchflow.dev',
+      siteName: 'LaunchFlow',
+      imageUrl: 'https://launchflow.dev/og-image.png',
+      imageAlt: 'LaunchFlow v2.0 product update social card',
+      twitterHandle: '@launchflow',
+      downloadFilename: 'launchflow-og-image',
     },
   };
 }

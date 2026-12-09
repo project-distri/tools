@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createInitialToolState } from '../../data/presets';
+import { createExampleToolState, createInitialToolState } from '../../data/presets';
 import {
   escapeHtmlAttr,
   generateHtmlMetaTags,
@@ -35,7 +35,7 @@ describe('inspectMetaTags', () => {
 
 describe('generateHtmlMetaTags & generateNextJsMetadata', () => {
   it('outputs escaped HTML Open Graph and summary_large_image X tags with 1200x630 dimensions', () => {
-    const { card, meta } = createInitialToolState();
+    const { card, meta } = createExampleToolState();
     card.headline = 'Ship "Faster" & Earn';
     const html = generateHtmlMetaTags(card, meta);
 
@@ -43,11 +43,11 @@ describe('generateHtmlMetaTags & generateNextJsMetadata', () => {
     expect(html).toContain('<meta property="og:image:width" content="1200" />');
     expect(html).toContain('<meta property="og:image:height" content="630" />');
     expect(html).toContain('<meta name="twitter:card" content="summary_large_image" />');
-    expect(html).toContain('<meta name="twitter:creator" content="@distridash" />');
+    expect(html).toContain('<meta name="twitter:creator" content="@launchflow" />');
   });
 
   it('outputs valid Next.js Metadata snippet', () => {
-    const { card, meta } = createInitialToolState();
+    const { card, meta } = createExampleToolState();
     card.headline = "Founder's Launch";
     const nextCode = generateNextJsMetadata(card, meta);
 

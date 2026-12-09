@@ -145,12 +145,12 @@ function drawBackground(ctx: CanvasRenderingContext2D, card: CardConfig): void {
     ctx.fillStyle = card.bgColor1;
     ctx.fillRect(0, 0, OG_WIDTH, OG_HEIGHT);
     const grad = ctx.createRadialGradient(
-      OG_WIDTH * 0.8,
-      OG_HEIGHT * 0.2,
+      OG_WIDTH * 0.82,
+      OG_HEIGHT * 0.18,
       40,
       OG_WIDTH * 0.65,
       OG_HEIGHT * 0.4,
-      OG_WIDTH * 0.85
+      OG_WIDTH * 0.9
     );
     grad.addColorStop(0, card.bgColor2);
     grad.addColorStop(1, card.bgColor1);
@@ -171,9 +171,9 @@ function drawBackground(ctx: CanvasRenderingContext2D, card: CardConfig): void {
     10,
     OG_WIDTH * 0.88,
     OG_HEIGHT * 0.14,
-    460
+    500
   );
-  accentSheen.addColorStop(0, hexWithAlpha(card.accentColor, 0.22));
+  accentSheen.addColorStop(0, hexWithAlpha(card.accentColor, 0.24));
   accentSheen.addColorStop(1, hexWithAlpha(card.accentColor, 0));
   ctx.fillStyle = accentSheen;
   ctx.fillRect(0, 0, OG_WIDTH, OG_HEIGHT);
@@ -187,7 +187,7 @@ function drawPattern(ctx: CanvasRenderingContext2D, card: CardConfig): void {
   const ink = isDarkColor(card.bgColor1) ? '#ffffff' : '#09090b';
 
   if (card.pattern === 'dots') {
-    ctx.fillStyle = hexWithAlpha(ink, 0.09);
+    ctx.fillStyle = hexWithAlpha(ink, 0.085);
     const spacing = 36;
     for (let x = 24; x < OG_WIDTH; x += spacing) {
       for (let y = 24; y < OG_HEIGHT; y += spacing) {
@@ -200,7 +200,7 @@ function drawPattern(ctx: CanvasRenderingContext2D, card: CardConfig): void {
   }
 
   if (card.pattern === 'grid') {
-    ctx.strokeStyle = hexWithAlpha(ink, 0.07);
+    ctx.strokeStyle = hexWithAlpha(ink, 0.065);
     ctx.lineWidth = 1;
     const step = 60;
     ctx.beginPath();
@@ -223,7 +223,7 @@ function drawPattern(ctx: CanvasRenderingContext2D, card: CardConfig): void {
       20,
       OG_WIDTH * 0.18,
       OG_HEIGHT * 0.86,
-      520
+      540
     );
     orb.addColorStop(0, hexWithAlpha(card.accentColor, 0.26));
     orb.addColorStop(1, hexWithAlpha(card.accentColor, 0));
@@ -245,23 +245,18 @@ function drawSampleLogoMark(
   ctx.fill();
 
   ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = Math.max(3, size * 0.085);
+  ctx.lineWidth = Math.max(3, size * 0.09);
   ctx.lineCap = 'round';
-  const pad = size * 0.28;
-  const lineW = size - pad * 2;
-  ctx.beginPath();
-  ctx.moveTo(x + pad, y + size * 0.34);
-  ctx.lineTo(x + pad + lineW, y + size * 0.34);
-  ctx.moveTo(x + pad, y + size * 0.52);
-  ctx.lineTo(x + pad + lineW * 0.72, y + size * 0.52);
-  ctx.moveTo(x + pad, y + size * 0.7);
-  ctx.lineTo(x + pad + lineW * 0.45, y + size * 0.7);
-  ctx.stroke();
+  ctx.lineJoin = 'round';
 
-  ctx.fillStyle = '#10b981';
+  const pad = size * 0.28;
+  const inner = size - pad * 2;
   ctx.beginPath();
-  ctx.arc(x + pad + lineW * 0.86, y + size * 0.7, size * 0.095, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.moveTo(x + pad, y + pad + inner * 0.65);
+  ctx.lineTo(x + pad + inner * 0.4, y + pad + inner * 0.25);
+  ctx.lineTo(x + pad + inner * 0.68, y + pad + inner * 0.52);
+  ctx.lineTo(x + pad + inner, y + pad + inner * 0.15);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -336,18 +331,18 @@ function drawPill(
   }
 
   ctx.save();
-  ctx.font = `600 22px ${getFontFamily('sans')}`;
+  ctx.font = `600 21px ${getFontFamily('sans')}`;
   const label = text.trim();
   const metrics = ctx.measureText(label);
   const padX = 20;
   const pillW = Math.min(metrics.width + padX * 2, OG_WIDTH - SAFE_MARGIN * 2);
-  const pillH = 44;
+  const pillH = 42;
 
   drawRoundedRectPath(ctx, x, y, pillW, pillH, 999);
-  ctx.fillStyle = hexWithAlpha(accentColor, isDarkBg ? 0.22 : 0.14);
+  ctx.fillStyle = hexWithAlpha(accentColor, isDarkBg ? 0.2 : 0.12);
   ctx.fill();
   ctx.lineWidth = 1.5;
-  ctx.strokeStyle = hexWithAlpha(accentColor, isDarkBg ? 0.55 : 0.35);
+  ctx.strokeStyle = hexWithAlpha(accentColor, isDarkBg ? 0.5 : 0.35);
   ctx.stroke();
 
   ctx.fillStyle = isDarkBg ? '#ffffff' : textColor;
@@ -390,10 +385,10 @@ function drawSafeGuidesOverlay(ctx: CanvasRenderingContext2D, isDarkBg: boolean)
   );
   ctx.setLineDash([]);
 
-  ctx.font = '600 16px ui-monospace, monospace';
+  ctx.font = '600 15px ui-monospace, monospace';
   ctx.fillStyle = isDarkBg ? 'rgba(165, 180, 252, 0.9)' : 'rgba(67, 56, 202, 0.9)';
   ctx.textBaseline = 'top';
-  ctx.fillText('SAFE ZONE (56px margin · 1200×630)', SAFE_MARGIN + 12, SAFE_MARGIN + 10);
+  ctx.fillText('SAFE MARGIN (1200×630)', SAFE_MARGIN + 12, SAFE_MARGIN + 10);
   ctx.restore();
 }
 
@@ -404,20 +399,39 @@ export interface RenderCardResult {
 
 /**
  * Renders the 1200x630 social card onto an HTML5 Canvas 2D context.
+ * When all text fields are blank and showSampleWhenEmpty is true, renders clean placeholder text.
  */
 export function renderSocialCardToCanvas(
   ctx: CanvasRenderingContext2D,
   card: CardConfig,
   uploadedImg: HTMLImageElement | null,
-  options: { showSafeGuides?: boolean } = {}
+  options: { showSafeGuides?: boolean; showSampleWhenEmpty?: boolean } = {}
 ): RenderCardResult {
   ctx.clearRect(0, 0, OG_WIDTH, OG_HEIGHT);
   drawBackground(ctx, card);
   drawPattern(ctx, card);
 
+  const hasUserText = Boolean(
+    card.badge.trim() ||
+      card.headline.trim() ||
+      card.subtext.trim() ||
+      card.footerBrand.trim()
+  );
+  const useSample = !hasUserText && (options.showSampleWhenEmpty ?? true);
+
+  const effectiveBadge = useSample ? 'New Release' : card.badge;
+  const effectiveHeadline = useSample
+    ? 'Your headline goes here'
+    : card.headline;
+  const effectiveSubtext = useSample
+    ? 'Add a crisp one-line summary so people know why to click.'
+    : card.subtext;
+  const effectiveFooter = useSample ? 'yourdomain.com' : card.footerBrand;
+
   const darkBg = isDarkColor(card.bgColor1);
   const fontFamily = getFontFamily(card.fontStyle);
-  const mutedText = hexWithAlpha(card.textColor, 0.78);
+  const primaryText = useSample ? hexWithAlpha(card.textColor, 0.65) : card.textColor;
+  const mutedText = hexWithAlpha(card.textColor, useSample ? 0.48 : 0.78);
   const logoSize = getLogoPixelSize(card.logoSize);
 
   let headlineTruncated = false;
@@ -430,10 +444,9 @@ export function renderSocialCardToCanvas(
     const frameW = OG_WIDTH - pad * 2;
     const frameH = OG_HEIGHT - pad * 2;
 
-    // Subtle elevated inner card
     ctx.save();
     drawRoundedRectPath(ctx, frameX, frameY, frameW, frameH, 28);
-    ctx.fillStyle = darkBg ? 'rgba(9, 9, 11, 0.72)' : 'rgba(255, 255, 255, 0.88)';
+    ctx.fillStyle = darkBg ? 'rgba(9, 9, 11, 0.74)' : 'rgba(255, 255, 255, 0.9)';
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = hexWithAlpha(card.accentColor, 0.45);
@@ -445,43 +458,50 @@ export function renderSocialCardToCanvas(
     const topY = frameY + 46;
 
     const hasLogo = drawLogo(ctx, card, uploadedImg, innerLeft, topY, logoSize);
-    if (card.badge.trim()) {
+    if (effectiveBadge.trim()) {
       const pillX = hasLogo ? innerLeft + logoSize + 20 : innerLeft;
-      const pillY = hasLogo ? topY + (logoSize - 44) / 2 : topY;
-      drawPill(ctx, card.badge, pillX, pillY, card.accentColor, card.textColor, darkBg);
+      const pillY = hasLogo ? topY + (logoSize - 42) / 2 : topY;
+      drawPill(ctx, effectiveBadge, pillX, pillY, card.accentColor, card.textColor, darkBg);
     }
 
-    const headFontSize = 54;
-    ctx.font = `700 ${headFontSize}px ${fontFamily}`;
-    const wrappedHead = wrapTextLines(
-      (t) => ctx.measureText(t).width,
-      card.headline || 'Your Headline Goes Here',
-      innerWidth,
-      3
-    );
-    headlineTruncated = wrappedHead.truncated;
-    ctx.fillStyle = card.textColor;
-    const contentTop = topY + Math.max(hasLogo ? logoSize : 44, 44) + 34;
-    const afterHeadY = drawTextBlock(ctx, wrappedHead.lines, innerLeft, contentTop, 66);
-
-    if (card.subtext.trim()) {
-      ctx.font = `400 26px ${fontFamily}`;
-      const wrappedSub = wrapTextLines(
+    if (effectiveHeadline.trim()) {
+      ctx.font = `700 54px ${fontFamily}`;
+      const wrappedHead = wrapTextLines(
         (t) => ctx.measureText(t).width,
-        card.subtext,
+        effectiveHeadline,
         innerWidth,
-        2
+        3
       );
+      headlineTruncated = wrappedHead.truncated;
+      ctx.fillStyle = primaryText;
+      const headerOffset = hasLogo || effectiveBadge.trim() ? Math.max(hasLogo ? logoSize : 42, 42) + 34 : 18;
+      const afterHeadY = drawTextBlock(ctx, wrappedHead.lines, innerLeft, topY + headerOffset, 66);
+
+      if (effectiveSubtext.trim()) {
+        ctx.font = `400 26px ${fontFamily}`;
+        const wrappedSub = wrapTextLines(
+          (t) => ctx.measureText(t).width,
+          effectiveSubtext,
+          innerWidth,
+          2
+        );
+        subtextTruncated = wrappedSub.truncated;
+        ctx.fillStyle = mutedText;
+        drawTextBlock(ctx, wrappedSub.lines, innerLeft, afterHeadY + 18, 36);
+      }
+    } else if (effectiveSubtext.trim()) {
+      ctx.font = `400 28px ${fontFamily}`;
+      const wrappedSub = wrapTextLines((t) => ctx.measureText(t).width, effectiveSubtext, innerWidth, 3);
       subtextTruncated = wrappedSub.truncated;
       ctx.fillStyle = mutedText;
-      drawTextBlock(ctx, wrappedSub.lines, innerLeft, afterHeadY + 18, 36);
+      drawTextBlock(ctx, wrappedSub.lines, innerLeft, topY + 110, 38);
     }
 
-    if (card.footerBrand.trim()) {
+    if (effectiveFooter.trim()) {
       ctx.font = `600 22px ${getFontFamily('mono')}`;
       ctx.fillStyle = card.accentColor;
       ctx.textBaseline = 'bottom';
-      ctx.fillText(card.footerBrand.trim(), innerLeft, frameY + frameH - 36);
+      ctx.fillText(effectiveFooter.trim(), innerLeft, frameY + frameH - 36);
     }
   } else if (card.template === 'split') {
     const leftX = SAFE_MARGIN + 8;
@@ -491,133 +511,141 @@ export function renderSocialCardToCanvas(
     const rightCardW = OG_WIDTH - rightCardX - SAFE_MARGIN;
     const rightCardH = OG_HEIGHT - 128;
 
-    // Top badge
-    const hasBadge = Boolean(card.badge.trim());
+    const hasBadge = Boolean(effectiveBadge.trim());
     if (hasBadge) {
-      drawPill(ctx, card.badge, leftX, 74, card.accentColor, card.textColor, darkBg);
+      drawPill(ctx, effectiveBadge, leftX, 74, card.accentColor, card.textColor, darkBg);
     }
 
-    // Headline
-    ctx.font = `700 54px ${fontFamily}`;
-    const wrappedHead = wrapTextLines(
-      (t) => ctx.measureText(t).width,
-      card.headline || 'Your Headline Goes Here',
-      leftWidth,
-      4
-    );
-    headlineTruncated = wrappedHead.truncated;
-    ctx.fillStyle = card.textColor;
-    const afterHeadY = drawTextBlock(
-      ctx,
-      wrappedHead.lines,
-      leftX,
-      hasBadge ? 148 : 88,
-      66
-    );
-
-    if (card.subtext.trim()) {
-      ctx.font = `400 25px ${fontFamily}`;
-      const wrappedSub = wrapTextLines(
+    if (effectiveHeadline.trim()) {
+      ctx.font = `700 54px ${fontFamily}`;
+      const wrappedHead = wrapTextLines(
         (t) => ctx.measureText(t).width,
-        card.subtext,
+        effectiveHeadline,
         leftWidth,
-        3
+        4
       );
-      subtextTruncated = wrappedSub.truncated;
-      ctx.fillStyle = mutedText;
-      drawTextBlock(ctx, wrappedSub.lines, leftX, afterHeadY + 20, 35);
+      headlineTruncated = wrappedHead.truncated;
+      ctx.fillStyle = primaryText;
+      const afterHeadY = drawTextBlock(
+        ctx,
+        wrappedHead.lines,
+        leftX,
+        hasBadge ? 148 : 88,
+        66
+      );
+
+      if (effectiveSubtext.trim()) {
+        ctx.font = `400 25px ${fontFamily}`;
+        const wrappedSub = wrapTextLines(
+          (t) => ctx.measureText(t).width,
+          effectiveSubtext,
+          leftWidth,
+          3
+        );
+        subtextTruncated = wrappedSub.truncated;
+        ctx.fillStyle = mutedText;
+        drawTextBlock(ctx, wrappedSub.lines, leftX, afterHeadY + 20, 35);
+      }
     }
 
-    if (card.footerBrand.trim()) {
+    if (effectiveFooter.trim()) {
       ctx.font = `600 22px ${getFontFamily('mono')}`;
       ctx.fillStyle = mutedText;
       ctx.textBaseline = 'bottom';
-      ctx.fillText(card.footerBrand.trim(), leftX, OG_HEIGHT - SAFE_MARGIN);
+      ctx.fillText(effectiveFooter.trim(), leftX, OG_HEIGHT - SAFE_MARGIN);
     }
 
-    // Right accent panel
+    // Right accent mockup frame
     ctx.save();
     drawRoundedRectPath(ctx, rightCardX, rightCardY, rightCardW, rightCardH, 28);
-    ctx.fillStyle = darkBg ? 'rgba(255,255,255,0.06)' : 'rgba(9,9,11,0.05)';
+    ctx.fillStyle = darkBg ? 'rgba(255,255,255,0.06)' : 'rgba(9,9,11,0.04)';
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = hexWithAlpha(card.accentColor, 0.45);
+    ctx.strokeStyle = hexWithAlpha(card.accentColor, 0.4);
     ctx.stroke();
+
+    // Soft window dots top-left of right card
+    const dotY = rightCardY + 28;
+    [0, 1, 2].forEach((idx) => {
+      ctx.beginPath();
+      ctx.arc(rightCardX + 28 + idx * 18, dotY, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = hexWithAlpha(card.textColor, 0.24);
+      ctx.fill();
+    });
     ctx.restore();
 
     const previewLogoSize = Math.max(logoSize * 1.45, 92);
     const centerX = rightCardX + rightCardW / 2;
-    const centerY = rightCardY + rightCardH / 2;
+    const centerY = rightCardY + rightCardH / 2 + 6;
 
     const drewLogo = drawLogo(
       ctx,
       card,
       uploadedImg,
       centerX - previewLogoSize / 2,
-      centerY - previewLogoSize / 2 - 30,
+      centerY - previewLogoSize / 2 - 28,
       previewLogoSize
     );
 
-    // Decorative signal bars in right panel
-    const barY = drewLogo ? centerY + previewLogoSize / 2 + 12 : centerY - 24;
-    const barWidths = [160, 120, 90];
+    const barY = drewLogo ? centerY + previewLogoSize / 2 + 16 : centerY - 24;
+    const barWidths = [164, 118, 86];
     barWidths.forEach((w, idx) => {
       ctx.save();
       drawRoundedRectPath(ctx, centerX - w / 2, barY + idx * 22, w, 10, 999);
       ctx.fillStyle =
         idx === 0
           ? card.accentColor
-          : hexWithAlpha(card.textColor, idx === 1 ? 0.35 : 0.18);
+          : hexWithAlpha(card.textColor, idx === 1 ? 0.34 : 0.16);
       ctx.fill();
       ctx.restore();
     });
   } else if (card.template === 'terminal') {
-    // Left vertical accent rail
     ctx.fillStyle = card.accentColor;
     ctx.fillRect(0, 0, 14, OG_HEIGHT);
 
     const contentX = SAFE_MARGIN + 22;
     const contentW = OG_WIDTH - contentX - SAFE_MARGIN;
 
-    // Top bar: Logo + monospace badge
     const hasLogo = drawLogo(ctx, card, uploadedImg, contentX, 62, logoSize);
-    const monoTag = card.badge.trim() || 'READY TO SHIP';
-    ctx.font = `600 20px ${getFontFamily('mono')}`;
-    const tagX = hasLogo ? contentX + logoSize + 20 : contentX;
-    const tagY = hasLogo ? 62 + (logoSize - 38) / 2 : 66;
-    drawPill(ctx, `> ${monoTag}`, tagX, tagY, card.accentColor, card.textColor, darkBg);
-
-    // Headline
-    ctx.font = `700 58px ${fontFamily}`;
-    const wrappedHead = wrapTextLines(
-      (t) => ctx.measureText(t).width,
-      card.headline || 'Your Headline Goes Here',
-      contentW,
-      3
-    );
-    headlineTruncated = wrappedHead.truncated;
-    ctx.fillStyle = card.textColor;
-    const headTop = 62 + Math.max(hasLogo ? logoSize : 44, 44) + 42;
-    const afterHeadY = drawTextBlock(ctx, wrappedHead.lines, contentX, headTop, 70);
-
-    if (card.subtext.trim()) {
-      ctx.font = `400 27px ${fontFamily}`;
-      const wrappedSub = wrapTextLines(
-        (t) => ctx.measureText(t).width,
-        card.subtext,
-        contentW,
-        2
-      );
-      subtextTruncated = wrappedSub.truncated;
-      ctx.fillStyle = mutedText;
-      drawTextBlock(ctx, wrappedSub.lines, contentX, afterHeadY + 22, 38);
+    const monoTag = effectiveBadge.trim();
+    if (monoTag) {
+      const tagX = hasLogo ? contentX + logoSize + 20 : contentX;
+      const tagY = hasLogo ? 62 + (logoSize - 42) / 2 : 66;
+      drawPill(ctx, `> ${monoTag}`, tagX, tagY, card.accentColor, card.textColor, darkBg);
     }
 
-    if (card.footerBrand.trim()) {
+    if (effectiveHeadline.trim()) {
+      ctx.font = `700 58px ${fontFamily}`;
+      const wrappedHead = wrapTextLines(
+        (t) => ctx.measureText(t).width,
+        effectiveHeadline,
+        contentW,
+        3
+      );
+      headlineTruncated = wrappedHead.truncated;
+      ctx.fillStyle = primaryText;
+      const headTop = 62 + (hasLogo || monoTag ? Math.max(hasLogo ? logoSize : 42, 42) + 42 : 18);
+      const afterHeadY = drawTextBlock(ctx, wrappedHead.lines, contentX, headTop, 70);
+
+      if (effectiveSubtext.trim()) {
+        ctx.font = `400 27px ${fontFamily}`;
+        const wrappedSub = wrapTextLines(
+          (t) => ctx.measureText(t).width,
+          effectiveSubtext,
+          contentW,
+          2
+        );
+        subtextTruncated = wrappedSub.truncated;
+        ctx.fillStyle = mutedText;
+        drawTextBlock(ctx, wrappedSub.lines, contentX, afterHeadY + 22, 38);
+      }
+    }
+
+    if (effectiveFooter.trim()) {
       ctx.font = `600 23px ${getFontFamily('mono')}`;
       ctx.fillStyle = card.accentColor;
       ctx.textBaseline = 'bottom';
-      ctx.fillText(`$ ${card.footerBrand.trim()}`, contentX, OG_HEIGHT - SAFE_MARGIN);
+      ctx.fillText(`$ ${effectiveFooter.trim()}`, contentX, OG_HEIGHT - SAFE_MARGIN);
     }
   } else if (card.template === 'editorial') {
     const centerX = OG_WIDTH / 2;
@@ -629,40 +657,55 @@ export function renderSocialCardToCanvas(
       cursorY += logoSize + 24;
     }
 
-    if (card.badge.trim()) {
-      ctx.font = `600 22px ${getFontFamily('sans')}`;
-      const pillW = Math.min(ctx.measureText(card.badge.trim()).width + 40, maxW);
-      drawPill(ctx, card.badge, centerX - pillW / 2, cursorY, card.accentColor, card.textColor, darkBg);
-      cursorY += 68;
+    if (effectiveBadge.trim()) {
+      ctx.font = `600 21px ${getFontFamily('sans')}`;
+      const pillW = Math.min(ctx.measureText(effectiveBadge.trim()).width + 40, maxW);
+      drawPill(
+        ctx,
+        effectiveBadge,
+        centerX - pillW / 2,
+        cursorY,
+        card.accentColor,
+        card.textColor,
+        darkBg
+      );
+      cursorY += 66;
     } else {
       cursorY += 16;
     }
 
-    ctx.font = `700 60px ${fontFamily}`;
-    const wrappedHead = wrapTextLines(
-      (t) => ctx.measureText(t).width,
-      card.headline || 'Your Headline Goes Here',
-      maxW,
-      3
-    );
-    headlineTruncated = wrappedHead.truncated;
-    ctx.fillStyle = card.textColor;
-    const afterHeadY = drawTextBlock(ctx, wrappedHead.lines, centerX, cursorY, 72, 'center');
+    if (effectiveHeadline.trim()) {
+      ctx.font = `700 60px ${fontFamily}`;
+      const wrappedHead = wrapTextLines(
+        (t) => ctx.measureText(t).width,
+        effectiveHeadline,
+        maxW,
+        3
+      );
+      headlineTruncated = wrappedHead.truncated;
+      ctx.fillStyle = primaryText;
+      const afterHeadY = drawTextBlock(ctx, wrappedHead.lines, centerX, cursorY, 72, 'center');
 
-    if (card.subtext.trim()) {
-      ctx.font = `400 26px ${fontFamily}`;
-      const wrappedSub = wrapTextLines((t) => ctx.measureText(t).width, card.subtext, maxW - 60, 2);
-      subtextTruncated = wrappedSub.truncated;
-      ctx.fillStyle = mutedText;
-      drawTextBlock(ctx, wrappedSub.lines, centerX, afterHeadY + 20, 36, 'center');
+      if (effectiveSubtext.trim()) {
+        ctx.font = `400 26px ${fontFamily}`;
+        const wrappedSub = wrapTextLines(
+          (t) => ctx.measureText(t).width,
+          effectiveSubtext,
+          maxW - 60,
+          2
+        );
+        subtextTruncated = wrappedSub.truncated;
+        ctx.fillStyle = mutedText;
+        drawTextBlock(ctx, wrappedSub.lines, centerX, afterHeadY + 20, 36, 'center');
+      }
     }
 
-    if (card.footerBrand.trim()) {
+    if (effectiveFooter.trim()) {
       ctx.font = `600 22px ${getFontFamily('mono')}`;
       ctx.fillStyle = card.accentColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(card.footerBrand.trim(), centerX, OG_HEIGHT - SAFE_MARGIN);
+      ctx.fillText(effectiveFooter.trim(), centerX, OG_HEIGHT - SAFE_MARGIN);
       ctx.textAlign = 'left';
     }
   } else {
@@ -672,39 +715,40 @@ export function renderSocialCardToCanvas(
     const topY = SAFE_MARGIN + 10;
 
     const hasLogo = drawLogo(ctx, card, uploadedImg, contentX, topY, logoSize);
-    if (card.badge.trim()) {
+    if (effectiveBadge.trim()) {
       const pillX = hasLogo ? contentX + logoSize + 20 : contentX;
-      const pillY = hasLogo ? topY + (logoSize - 44) / 2 : topY;
-      drawPill(ctx, card.badge, pillX, pillY, card.accentColor, card.textColor, darkBg);
+      const pillY = hasLogo ? topY + (logoSize - 42) / 2 : topY;
+      drawPill(ctx, effectiveBadge, pillX, pillY, card.accentColor, card.textColor, darkBg);
     }
 
-    ctx.font = `700 62px ${fontFamily}`;
-    const wrappedHead = wrapTextLines(
-      (t) => ctx.measureText(t).width,
-      card.headline || 'Your Headline Goes Here',
-      contentW,
-      3
-    );
-    headlineTruncated = wrappedHead.truncated;
-    ctx.fillStyle = card.textColor;
-    const headTop = topY + Math.max(hasLogo ? logoSize : 44, 44) + 40;
-    const afterHeadY = drawTextBlock(ctx, wrappedHead.lines, contentX, headTop, 74);
-
-    if (card.subtext.trim()) {
-      ctx.font = `400 28px ${fontFamily}`;
-      const wrappedSub = wrapTextLines(
+    if (effectiveHeadline.trim()) {
+      ctx.font = `700 62px ${fontFamily}`;
+      const wrappedHead = wrapTextLines(
         (t) => ctx.measureText(t).width,
-        card.subtext,
-        contentW - 60,
-        2
+        effectiveHeadline,
+        contentW,
+        3
       );
-      subtextTruncated = wrappedSub.truncated;
-      ctx.fillStyle = mutedText;
-      drawTextBlock(ctx, wrappedSub.lines, contentX, afterHeadY + 22, 39);
+      headlineTruncated = wrappedHead.truncated;
+      ctx.fillStyle = primaryText;
+      const topGap = hasLogo || effectiveBadge.trim() ? Math.max(hasLogo ? logoSize : 42, 42) + 42 : 24;
+      const afterHeadY = drawTextBlock(ctx, wrappedHead.lines, contentX, topY + topGap, 74);
+
+      if (effectiveSubtext.trim()) {
+        ctx.font = `400 28px ${fontFamily}`;
+        const wrappedSub = wrapTextLines(
+          (t) => ctx.measureText(t).width,
+          effectiveSubtext,
+          contentW - 60,
+          2
+        );
+        subtextTruncated = wrappedSub.truncated;
+        ctx.fillStyle = mutedText;
+        drawTextBlock(ctx, wrappedSub.lines, contentX, afterHeadY + 22, 39);
+      }
     }
 
-    // Bottom footer bar with subtle accent dot
-    if (card.footerBrand.trim()) {
+    if (effectiveFooter.trim()) {
       const footerY = OG_HEIGHT - SAFE_MARGIN - 8;
       ctx.fillStyle = card.accentColor;
       ctx.beginPath();
@@ -714,7 +758,7 @@ export function renderSocialCardToCanvas(
       ctx.font = `600 23px ${getFontFamily('mono')}`;
       ctx.fillStyle = mutedText;
       ctx.textBaseline = 'bottom';
-      ctx.fillText(card.footerBrand.trim(), contentX + 24, footerY);
+      ctx.fillText(effectiveFooter.trim(), contentX + 24, footerY);
     }
   }
 
