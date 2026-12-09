@@ -22,54 +22,44 @@ export function Header({
 }: HeaderProps) {
   if (isEmbed) {
     return (
-      <div className="border-b border-zinc-200/80 bg-white/80 dark:border-zinc-800/80 dark:bg-zinc-950/80">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div>
-            <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg dark:text-zinc-50">
-              Bulk Organic UTM Generator
-            </h1>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Create clean campaign links for Reddit, X, Show HN &amp; email in one click
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onLoadExample}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-800"
-              title="Fill sample launch URL, campaign, and starter channels"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-              <span>Try Example</span>
-            </button>
-            <button
-              type="button"
-              onClick={onCopyBookmark}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-800"
-              title="Copy bookmarkable link with your selected channels saved"
-            >
-              {bookmarkCopied ? (
-                <>
-                  <BookmarkCheck className="h-3.5 w-3.5 text-emerald-500" />
-                  <span className="text-emerald-600 dark:text-emerald-400">Link Copied!</span>
-                </>
-              ) : (
-                <>
-                  <BookmarkPlus className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                  <span>Save Setup</span>
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={onReset}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-500 transition hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-              title="Reset all inputs to defaults"
-              aria-label="Reset all inputs"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-          </div>
+      <div className="px-[4px] pt-1 pb-3">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onLoadExample}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-800"
+            title="Fill sample launch URL, campaign, and starter channels"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+            <span>Try Example</span>
+          </button>
+          <button
+            type="button"
+            onClick={onCopyBookmark}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-800"
+            title="Copy bookmarkable link with your selected channels saved"
+          >
+            {bookmarkCopied ? (
+              <>
+                <BookmarkCheck className="h-3.5 w-3.5 text-emerald-500" />
+                <span className="text-emerald-600 dark:text-emerald-400">Link Copied!</span>
+              </>
+            ) : (
+              <>
+                <BookmarkPlus className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
+                <span>Save Setup</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onReset}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-500 transition hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            title="Reset all inputs to defaults"
+            aria-label="Reset all inputs"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     );

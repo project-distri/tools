@@ -23,6 +23,12 @@
     color: #fafafa;
   }
 
+  html.embed,
+  html.embed body {
+    background-color: transparent !important;
+    overflow-y: hidden;
+  }
+
   code,
   pre,
   .font-mono {

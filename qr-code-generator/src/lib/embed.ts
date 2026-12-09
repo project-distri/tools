@@ -4,7 +4,15 @@ export function isEmbedMode(): boolean {
   if (typeof window === 'undefined') {
     return false;
   }
-  return new URLSearchParams(window.location.search).get('embed') === '1';
+  const active = new URLSearchParams(window.location.search).get('embed') === '1';
+  if (active) {
+    document.documentElement.classList.add('embed');
+  }
+  return active;
+}
+
+if (typeof window !== 'undefined') {
+  isEmbedMode();
 }
 
 export function getInitialEmbedTheme(): EmbedTheme | null {
@@ -126,6 +134,7 @@ export function observeEmbedHeight(container: HTMLElement | null): () => void {
   const observer = new ResizeObserver(postHeight);
   observer.observe(container);
   window.addEventListener('resize', postHeight);
+  document.fonts?.ready?.then(postHeight);
 
   return () => {
     observer.disconnect();

@@ -85,7 +85,11 @@ export function App() {
   return (
     <div
       ref={shellRef}
-      className={`${embed ? '' : 'min-h-screen'} bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50`}
+      className={
+        embed
+          ? 'bg-transparent text-zinc-950 dark:text-zinc-50'
+          : 'min-h-screen bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50'
+      }
     >
       <Header
         theme={theme}
@@ -97,7 +101,7 @@ export function App() {
         onReset={() => setState(createInitialToolState())}
       />
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+      <main className={embed ? 'w-full px-[4px] pb-4' : 'mx-auto max-w-7xl px-4 py-6 sm:px-6'}>
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           {/* Left Tabbed Editor */}
           <div className="lg:col-span-5">
