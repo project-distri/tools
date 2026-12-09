@@ -123,7 +123,7 @@ export function LinkRow({ link, override, onUpdateOverride }: LinkRowProps) {
         type="button"
         onClick={handleCopy}
         title="Click to copy full URL"
-        className="mt-2.5 block w-full cursor-pointer rounded-lg border border-zinc-200/80 bg-zinc-50 px-3 py-2 text-left font-mono text-[11px] leading-relaxed break-all transition hover:border-indigo-300 hover:bg-zinc-100/70 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-indigo-800"
+        className="mt-2.5 block w-full cursor-pointer rounded-lg border border-zinc-200/80 bg-zinc-50 px-3 py-2 text-left font-mono text-[11px] leading-relaxed break-all transition hover:border-indigo-300 hover:bg-zinc-100/70 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-indigo-800 dark:hover:bg-zinc-900/90"
       >
         <span className="text-zinc-800 dark:text-zinc-200">{link.segments.originAndPath}</span>
         {link.segments.preservedQuery && (
@@ -198,7 +198,7 @@ export function LinkRow({ link, override, onUpdateOverride }: LinkRowProps) {
               type="button"
               onClick={() => onUpdateOverride(link.id, null)}
               disabled={!link.isOverridden}
-              className="inline-flex w-full items-center justify-center gap-1 rounded border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+              className="inline-flex w-full items-center justify-center gap-1 rounded border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <RotateCcw className="h-3 w-3" />
               <span>Reset</span>

@@ -156,7 +156,8 @@ export function OutputWorkbench({
                   <>
                     <Copy className="h-3.5 w-3.5" />
                     <span>
-                      Copy All ({copyFormat === 'urls' ? 'URLs' : copyFormat.toUpperCase()})
+                      {effectiveFilter === 'all' ? 'Copy All' : `Copy ${visibleLinks.length}`} (
+                      {copyFormat === 'urls' ? 'URLs' : copyFormat.toUpperCase()})
                     </span>
                   </>
                 )}

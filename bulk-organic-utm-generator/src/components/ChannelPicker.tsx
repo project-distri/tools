@@ -181,7 +181,7 @@ export function ChannelPicker({
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                 isSelected
                   ? 'border-indigo-500 bg-indigo-50 text-indigo-700 shadow-2xs dark:border-indigo-500/80 dark:bg-indigo-950/60 dark:text-indigo-200'
-                  : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200'
+                  : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-900 dark:hover:text-zinc-200'
               }`}
             >
               <span
@@ -238,6 +238,19 @@ export function ChannelPicker({
               onChange={(e) => {
                 setSubInput(e.target.value);
                 if (subFeedback) setSubFeedback(null);
+              }}
+              onPaste={(e) => {
+                const pasted = e.clipboardData.getData('text');
+                if (/[\r\n]/.test(pasted)) {
+                  e.preventDefault();
+                  const normalized = pasted
+                    .split(/[\r\n]+/)
+                    .map((line) => line.trim())
+                    .filter(Boolean)
+                    .join(', ');
+                  setSubInput((prev) => (prev.trim() ? `${prev.trim()}, ${normalized}` : normalized));
+                  if (subFeedback) setSubFeedback(null);
+                }
               }}
               placeholder="Add custom subs (e.g. r/nextjs, typescript or Reddit URL)"
               className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50/70 px-2.5 py-1.5 text-xs text-zinc-900 placeholder-zinc-400 transition outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500"

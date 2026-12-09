@@ -23,10 +23,12 @@ describe('inspectDestinationUrl', () => {
     expect(inspectDestinationUrl('distridash').isValid).toBe(false);
   });
 
-  it('detects existing utm_* keys separately from non-UTM query parameters', () => {
-    const parsed = inspectDestinationUrl('https://distridash.com/?ref=alpha&utm_source=old&plan=pro#top');
+  it('detects existing managed utm_* keys separately from non-managed params like ref or utm_id', () => {
+    const parsed = inspectDestinationUrl(
+      'https://distridash.com/?ref=alpha&utm_source=old&utm_id=camp_42&plan=pro#top'
+    );
     expect(parsed.isValid).toBe(true);
-    expect(parsed.preservedQueryKeys).toEqual(['ref', 'plan']);
+    expect(parsed.preservedQueryKeys).toEqual(['ref', 'utm_id', 'plan']);
     expect(parsed.existingUtmKeys).toEqual(['utm_source']);
   });
 });

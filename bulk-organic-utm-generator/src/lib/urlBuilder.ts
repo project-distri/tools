@@ -13,9 +13,16 @@ import { GA4_MAX_PARAM_LENGTH, sanitizeUtmValue } from './sanitize';
 const DISALLOWED_SCHEMES_RE = /^(javascript|data|vbscript|file|mailto|tel|blob):/i;
 const EXPLICIT_SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//;
 const LOCALHOST_HOST_RE = /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i;
+const MANAGED_UTM_KEYS = new Set([
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_content',
+  'utm_term',
+]);
 
-function isUtmKey(key: string): boolean {
-  return key.toLowerCase().startsWith('utm_');
+function isManagedUtmKey(key: string): boolean {
+  return MANAGED_UTM_KEYS.has(key.toLowerCase());
 }
 
 /**
@@ -108,7 +115,7 @@ export function inspectDestinationUrl(rawUrl: string): ParsedUrlResult {
   const existingUtmKeys: string[] = [];
 
   for (const [key] of parsed.searchParams.entries()) {
-    if (isUtmKey(key)) {
+    if (isManagedUtmKey(key)) {
       if (!existingUtmKeys.includes(key)) {
         existingUtmKeys.push(key);
       }
@@ -145,7 +152,7 @@ export function buildUtmUrl(
   const existingUtmMap = new Map<string, string>();
 
   for (const [key, value] of url.searchParams.entries()) {
-    if (isUtmKey(key)) {
+    if (isManagedUtmKey(key)) {
       if (policy === 'preserve' && !existingUtmMap.has(key.toLowerCase())) {
         existingUtmMap.set(key.toLowerCase(), value);
       }
