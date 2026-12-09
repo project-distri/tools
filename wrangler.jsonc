@@ -5,5 +5,11 @@
     "directory": "./dist",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page"
-  }
+  },
+  "routes": [
+    {
+      "pattern": "distridash.com/embed/*",
+      "zone_name": "distridash.com"
+    }
+  ]
 }

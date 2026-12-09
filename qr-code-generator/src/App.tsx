@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DistriDashBridge } from './components/DistriDashBridge';
 import { Header } from './components/Header';
 import { QrControls, type QrEditorTab } from './components/QrControls';
@@ -9,6 +9,12 @@ import {
   SAMPLE_PREVIEW_URL,
 } from './data/presets';
 import { copyTextToClipboard, downloadQrFile } from './lib/export';
+import {
+  getEmbedBookmarkBaseUrl,
+  isEmbedMode,
+  observeEmbedHeight,
+  subscribeToParentTheme,
+} from './lib/embed';
 import {
   encodeStateToHash,
   loadInitialTheme,
@@ -24,6 +30,12 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
   const [activeTab, setActiveTab] = useState<QrEditorTab>('link');
   const [bookmarkCopied, setBookmarkCopied] = useState(false);
+  const embed = isEmbedMode();
+
+  const shellRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => subscribeToParentTheme(setTheme), []);
+  useEffect(() => observeEmbedHeight(shellRef.current), []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -62,7 +74,7 @@ export function App() {
 
   const handleCopyBookmark = async () => {
     const hash = encodeStateToHash(state);
-    const fullUrl = `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
+    const fullUrl = `${getEmbedBookmarkBaseUrl()}${hash}`;
     const ok = await copyTextToClipboard(fullUrl);
     if (ok) {
       setBookmarkCopied(true);
@@ -71,9 +83,13 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
+    <div
+      ref={shellRef}
+      className={`${embed ? '' : 'min-h-screen'} bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50`}
+    >
       <Header
         theme={theme}
+        isEmbed={embed}
         onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
         onLoadExample={() => setState(createExampleToolState())}
         onCopyBookmark={handleCopyBookmark}

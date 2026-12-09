@@ -51,12 +51,12 @@ for (const tool of TOOLS) {
   }
 
   runNpm(toolDir, ['run', 'build']);
-  fs.cpSync(toolDistDir, path.join(outDir, tool.slug), { recursive: true });
+  fs.cpSync(toolDistDir, path.join(outDir, 'embed', tool.slug), { recursive: true });
 }
 
 const cardsHtml = TOOLS.map(
   (tool) => `
-      <a href="./${tool.slug}/" class="card">
+      <a href="./embed/${tool.slug}/" class="card">
         <div class="badge">${tool.tag}</div>
         <h2>${tool.title}</h2>
         <p>${tool.description}</p>
@@ -167,4 +167,8 @@ const notFoundHtml = `<!doctype html>
 
 fs.writeFileSync(path.join(outDir, 'index.html'), indexHtml);
 fs.writeFileSync(path.join(outDir, '404.html'), notFoundHtml);
+fs.writeFileSync(
+  path.join(outDir, 'embed', 'index.html'),
+  `<!doctype html><html><head><meta charset="UTF-8"><meta http-equiv="refresh" content="0;url=/tools"><script>window.location.replace('/tools');</script></head><body><a href="/tools">Continue to DistriDash Tools</a></body></html>`
+);
 console.log(`\nDone! Unified output ready in ${outDir}`);

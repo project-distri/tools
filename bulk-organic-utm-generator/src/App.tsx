@@ -10,6 +10,12 @@ import {
   createInitialToolState,
 } from './data/channels';
 import { copyTextToClipboard } from './lib/export';
+import {
+  getEmbedBookmarkBaseUrl,
+  isEmbedMode,
+  observeEmbedHeight,
+  subscribeToParentTheme,
+} from './lib/embed';
 import { sanitizeUtmValue } from './lib/sanitize';
 import { generateAllLinks, inspectDestinationUrl } from './lib/urlBuilder';
 import {
@@ -32,9 +38,14 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
   const [bookmarkCopied, setBookmarkCopied] = useState(false);
   const [highlightFlash, setHighlightFlash] = useState(false);
+  const embed = isEmbedMode();
 
+  const shellRef = useRef<HTMLDivElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => subscribeToParentTheme(setTheme), []);
+  useEffect(() => observeEmbedHeight(shellRef.current), []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -284,7 +295,7 @@ export function App() {
 
   const handleCopyBookmark = async () => {
     const hash = encodeStateToHash(state);
-    const fullBookmarkUrl = `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
+    const fullBookmarkUrl = `${getEmbedBookmarkBaseUrl()}${hash}`;
     const ok = await copyTextToClipboard(fullBookmarkUrl);
     if (ok) {
       setBookmarkCopied(true);
@@ -304,9 +315,13 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
+    <div
+      ref={shellRef}
+      className={`${embed ? '' : 'min-h-screen'} bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50`}
+    >
       <Header
         theme={theme}
+        isEmbed={embed}
         onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
         onLoadExample={() => setState(createExampleToolState())}
         onCopyBookmark={handleCopyBookmark}

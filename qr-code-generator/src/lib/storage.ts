@@ -1,5 +1,6 @@
 import { createInitialToolState } from '../data/presets';
 import type { QrToolState, ThemeMode } from '../types/qr';
+import { getInitialEmbedTheme, getInitialHashFromContext } from './embed';
 
 const STORAGE_KEY = 'distridash_static_qr_state_v1';
 const THEME_STORAGE_KEY = 'distridash_static_qr_theme_v1';
@@ -81,7 +82,7 @@ export function encodeStateToHash(state: QrToolState): string {
 
 export function loadInitialToolState(): QrToolState {
   if (typeof window !== 'undefined') {
-    const hash = window.location.hash;
+    const hash = getInitialHashFromContext();
     if (hash.startsWith(HASH_PREFIX)) {
       try {
         const json = decodeUtf8Base64Url(hash.slice(HASH_PREFIX.length));
@@ -145,6 +146,10 @@ export function persistToolState(state: QrToolState): void {
 export function loadInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') {
     return 'light';
+  }
+  const embedTheme = getInitialEmbedTheme();
+  if (embedTheme) {
+    return embedTheme;
   }
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
