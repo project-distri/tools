@@ -119,10 +119,10 @@ export function createExampleToolState(): SocialCardToolState {
   return {
     card: {
       badge: 'v2.0 Launch',
-      headline: 'Ship customer updates in minutes, not Fridays.',
+      headline: 'Turn organic posts into measurable Stripe MRR.',
       subtext:
-        'Turn pull requests into clean changelogs, release notes, and social announcements automatically.',
-      footerBrand: 'launchflow.dev',
+        'Connect Reddit, X, and Show HN launches directly to user signups and paying customers.',
+      footerBrand: 'distridash.com',
       template: 'split',
       backgroundMode: 'gradient',
       bgColor1: '#022c22',
@@ -138,12 +138,12 @@ export function createExampleToolState(): SocialCardToolState {
       logoBackdrop: false,
     },
     meta: {
-      pageUrl: 'https://launchflow.dev',
-      siteName: 'LaunchFlow',
-      imageUrl: 'https://launchflow.dev/og-image.png',
-      imageAlt: 'LaunchFlow v2.0 product update social card',
-      twitterHandle: '@launchflow',
-      downloadFilename: 'launchflow-og-image',
+      pageUrl: 'https://distridash.com',
+      siteName: 'DistriDash',
+      imageUrl: 'https://distridash.com/og-image.png',
+      imageAlt: 'DistriDash post-to-MRR attribution social card',
+      twitterHandle: '@distridash',
+      downloadFilename: 'distridash-og-image',
     },
   };
 }

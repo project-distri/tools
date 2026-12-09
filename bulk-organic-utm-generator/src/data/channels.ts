@@ -273,7 +273,7 @@ export function createInitialToolState(): ToolState {
 
 export function createExampleToolState(): ToolState {
   return {
-    destinationUrl: 'https://launchflow.dev/?ref=launch#pricing',
+    destinationUrl: 'https://distridash.com/?ref=launch#pricing',
     campaign: 'V2 Launch Week!',
     globalTerm: '',
     selectedPresetIds: [

@@ -43,7 +43,7 @@ describe('generateHtmlMetaTags & generateNextJsMetadata', () => {
     expect(html).toContain('<meta property="og:image:width" content="1200" />');
     expect(html).toContain('<meta property="og:image:height" content="630" />');
     expect(html).toContain('<meta name="twitter:card" content="summary_large_image" />');
-    expect(html).toContain('<meta name="twitter:creator" content="@launchflow" />');
+    expect(html).toContain('<meta name="twitter:creator" content="@distridash" />');
   });
 
   it('outputs valid Next.js Metadata snippet', () => {

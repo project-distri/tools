@@ -150,7 +150,7 @@ export function createInitialToolState(): QrToolState {
 
 export function createExampleToolState(): QrToolState {
   return {
-    destinationUrl: 'https://launchflow.dev/demo#signup',
+    destinationUrl: 'https://distridash.com/demo#signup',
     utm: {
       enabled: true,
       campaign: 'saas-conf-2026',
@@ -172,6 +172,6 @@ export function createExampleToolState(): QrToolState {
       marginPreset: 'standard',
     },
     exportSize: 1024,
-    downloadFilename: 'launchflow-slide-qr',
+    downloadFilename: 'distridash-slide-qr',
   };
 }
