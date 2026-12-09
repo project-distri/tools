@@ -1,0 +1,160 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CanvasPreview } from './components/CanvasPreview';
+import { CardControls } from './components/CardControls';
+import { DistriDashBridge } from './components/DistriDashBridge';
+import { Header } from './components/Header';
+import { MetaTagOutput } from './components/MetaTagOutput';
+import { createExampleToolState, createInitialToolState } from './data/presets';
+import { OG_HEIGHT, OG_WIDTH, renderSocialCardToCanvas } from './lib/canvasRenderer';
+import { copyTextToClipboard, downloadCanvasAsPng } from './lib/export';
+import { loadImageElement } from './lib/logoLoader';
+import {
+  encodeStateToHash,
+  loadInitialTheme,
+  loadInitialToolState,
+  persistToolState,
+  saveTheme,
+} from './lib/storage';
+import type { SocialCardToolState, ThemeMode } from './types/socialCard';
+
+export function App() {
+  const [state, setState] = useState<SocialCardToolState>(() => loadInitialToolState());
+  const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
+  const [uploadedImg, setUploadedImg] = useState<HTMLImageElement | null>(null);
+  const [bookmarkCopied, setBookmarkCopied] = useState(false);
+  const [renderInfo, setRenderInfo] = useState({
+    headlineTruncated: false,
+    subtextTruncated: false,
+  });
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    saveTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      persistToolState(state);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+
+  useEffect(() => {
+    let active = true;
+    const src = state.card.uploadedLogoDataUrl;
+    if (!src) {
+      setUploadedImg(null);
+      return;
+    }
+
+    loadImageElement(src)
+      .then((img) => {
+        if (active) {
+          setUploadedImg(img);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setUploadedImg(null);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [state.card.uploadedLogoDataUrl]);
+
+  const handleRenderInfo = useCallback(
+    (next: { headlineTruncated: boolean; subtextTruncated: boolean }) => {
+      setRenderInfo((prev) =>
+        prev.headlineTruncated === next.headlineTruncated &&
+        prev.subtextTruncated === next.subtextTruncated
+          ? prev
+          : next
+      );
+    },
+    []
+  );
+
+  const handleDownloadPng = async () => {
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = OG_WIDTH;
+    exportCanvas.height = OG_HEIGHT;
+    const ctx = exportCanvas.getContext('2d');
+    if (!ctx) {
+      return;
+    }
+
+    renderSocialCardToCanvas(ctx, state.card, uploadedImg, { showSafeGuides: false });
+    await downloadCanvasAsPng(exportCanvas, state.meta.downloadFilename);
+  };
+
+  const handleCopyBookmark = async () => {
+    const hash = encodeStateToHash(state);
+    const fullUrl = `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
+    const ok = await copyTextToClipboard(fullUrl);
+    if (ok) {
+      setBookmarkCopied(true);
+      window.setTimeout(() => setBookmarkCopied(false), 2000);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
+      <Header
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+        onLoadExample={() => setState(createExampleToolState())}
+        onCopyBookmark={handleCopyBookmark}
+        bookmarkCopied={bookmarkCopied}
+        onReset={() => setState(createInitialToolState())}
+      />
+
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+          {/* Left Editor Controls */}
+          <div className="lg:col-span-5">
+            <CardControls
+              card={state.card}
+              meta={state.meta}
+              headlineTruncated={renderInfo.headlineTruncated}
+              subtextTruncated={renderInfo.subtextTruncated}
+              onCardChange={(card) => setState((prev) => ({ ...prev, card }))}
+              onMetaChange={(meta) => setState((prev) => ({ ...prev, meta }))}
+              onDownloadPng={handleDownloadPng}
+            />
+          </div>
+
+          {/* Right Live Preview, Meta Code & DistriDash Bridge */}
+          <div className="space-y-5 lg:col-span-7">
+            <CanvasPreview
+              card={state.card}
+              meta={state.meta}
+              uploadedImg={uploadedImg}
+              canvasRef={canvasRef}
+              onRenderInfo={handleRenderInfo}
+              onDownloadPng={handleDownloadPng}
+            />
+
+            <MetaTagOutput
+              card={state.card}
+              meta={state.meta}
+              onMetaChange={(meta) => setState((prev) => ({ ...prev, meta }))}
+            />
+
+            <DistriDashBridge />
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export default App;
