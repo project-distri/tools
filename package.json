@@ -1,0 +1,11 @@
+{
+  "name": "distridash-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Free client-side distribution utilities by DistriDash",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-all.mjs",
+    "test": "node scripts/test-all.mjs"
+  }
+}
