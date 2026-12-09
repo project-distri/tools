@@ -101,7 +101,7 @@ export function inspectDestinationUrl(rawUrl: string): ParsedUrlResult {
   if (!host || (!isLocal && !host.includes('.'))) {
     return {
       isValid: false,
-      error: 'Include a full domain name (e.g. distridash.com).',
+      error: 'Include a full domain name (e.g. yourdomain.com).',
       normalizedBase: '',
       hasAutoProtocol: false,
       preservedQueryKeys: [],

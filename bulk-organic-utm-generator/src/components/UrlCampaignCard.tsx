@@ -53,7 +53,7 @@ export function UrlCampaignCard({
   const campaignTooLong = sanitizedCampaign.length > GA4_MAX_PARAM_LENGTH;
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-5 dark:border-zinc-800 dark:bg-zinc-900/70">
+    <section className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-sm sm:p-5 dark:border-zinc-800 dark:bg-zinc-900/75">
       <div className="mb-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
@@ -63,8 +63,8 @@ export function UrlCampaignCard({
             Destination &amp; Campaign
           </h2>
         </div>
-        <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
-          GA4-Safe Normalization
+        <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+          Auto-cleans spaces &amp; casing
         </span>
       </div>
 
@@ -86,8 +86,8 @@ export function UrlCampaignCard({
             spellCheck={false}
             value={destinationUrl}
             onChange={(e) => onDestinationUrlChange(e.target.value)}
-            placeholder="https://yourproduct.com/?ref=launch#pricing"
-            className={`w-full rounded-lg border bg-zinc-50/70 py-2 pr-8 pl-9 font-mono text-xs text-zinc-900 placeholder-zinc-400 transition outline-none focus:bg-white focus:ring-2 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:bg-zinc-950 ${
+            placeholder="https://yourdomain.com/?ref=launch#pricing"
+            className={`w-full rounded-xl border bg-zinc-50/70 py-2 pr-8 pl-9 font-mono text-xs text-zinc-900 placeholder-zinc-400 transition outline-none focus:bg-white focus:ring-2 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:bg-zinc-950 ${
               parsedUrl.error
                 ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/20 dark:border-rose-700'
                 : 'border-zinc-200 focus:border-indigo-500 focus:ring-indigo-500/20 dark:border-zinc-800 dark:focus:border-indigo-500'
@@ -181,7 +181,7 @@ export function UrlCampaignCard({
             )}
             {campaignWasModified && sanitizedCampaign && (
               <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                GA4 sanitized
+                Auto-cleaned
               </span>
             )}
             {campaignTooLong && (
@@ -228,7 +228,7 @@ export function UrlCampaignCard({
             <ChevronRight className="h-3.5 w-3.5" />
           )}
           <SlidersHorizontal className="h-3 w-3" />
-          <span>Advanced GA4 &amp; Formatting Options</span>
+          <span>Advanced Formatting Options</span>
         </button>
 
         {showAdvanced && (
@@ -329,7 +329,7 @@ export function UrlCampaignCard({
                 className="h-3.5 w-3.5 rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
               />
               <span className="text-[11px] text-zinc-700 dark:text-zinc-300">
-                Force lowercase (prevents split GA4 rows like <code className="font-mono">Reddit</code> vs{' '}
+                Force lowercase (prevents duplicate analytics rows like <code className="font-mono">Reddit</code> vs{' '}
                 <code className="font-mono">reddit</code>)
               </span>
             </label>

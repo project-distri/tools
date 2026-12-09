@@ -25,7 +25,7 @@ export function LinkRow({ link, override, onUpdateOverride }: LinkRowProps) {
   const groupMeta = GROUP_META[link.group];
 
   return (
-    <article className="group rounded-xl border border-zinc-200/90 bg-white p-3.5 transition hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/70 dark:hover:border-zinc-700">
+    <article className="group rounded-2xl border border-zinc-200/90 bg-white p-3.5 shadow-2xs transition hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/75 dark:hover:border-zinc-700">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span

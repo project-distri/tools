@@ -113,10 +113,10 @@ export function OutputWorkbench({
     <div className="space-y-4">
       {/* Toolbar */}
       <div
-        className={`rounded-xl border bg-white p-3.5 shadow-xs transition sm:p-4 dark:bg-zinc-900/70 ${
+        className={`rounded-2xl border bg-white p-3.5 shadow-sm transition sm:p-4 dark:bg-zinc-900/75 ${
           highlightFlash
             ? 'border-indigo-500 ring-2 ring-indigo-500/25 dark:border-indigo-400'
-            : 'border-zinc-200 dark:border-zinc-800'
+            : 'border-zinc-200/90 dark:border-zinc-800'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -129,7 +129,7 @@ export function OutputWorkbench({
             {visibleLinks.length > 0 && (
               <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                 <CheckCircle2 className="h-3 w-3" />
-                GA4-Safe
+                Clean URLs
               </span>
             )}
           </div>
@@ -257,8 +257,8 @@ export function OutputWorkbench({
             Paste one URL to generate your launch links
           </h3>
           <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-            Existing query parameters and <code className="font-mono">#hash</code> fragments stay
-            intact while every channel gets GA4-safe <code className="font-mono">utm_*</code> tags.
+            Your existing query parameters and <code className="font-mono">#hash</code> links stay
+            intact while every channel gets clean campaign tags.
           </p>
           <button
             type="button"
