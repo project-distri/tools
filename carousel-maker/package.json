@@ -1,0 +1,43 @@
+{
+  "name": "carousel-maker",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Free, zero-watermark LinkedIn PDF, Instagram 3:4/4:5 & X carousel studio by DistriDash",
+  "type": "module",
+  "distridash": {
+    "title": "LinkedIn & X Carousel Maker",
+    "tag": "Social & Content",
+    "description": "Write or paste Markdown outlines, pick editorial themes with auto WCAG contrast, and export watermark-free LinkedIn PDFs and Instagram/X ZIPs.",
+    "ctaLabel": "Open Carousel Studio"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2",
+    "idb-keyval": "^6.2.2",
+    "immer": "^11.1.4",
+    "jspdf": "^2.5.2",
+    "lucide-react": "^1.89.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zundo": "^2.3.0",
+    "zustand": "^5.0.8"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

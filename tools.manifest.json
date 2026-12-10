@@ -27,6 +27,13 @@
       "tag": "Visuals & Mockups",
       "description": "Paste any screenshot (Ctrl+V), frame it on curated mesh gradients with macOS or browser chrome, add arrows or irreversible blur, and export 2x/3x PNG or WebP.",
       "ctaLabel": "Open Mockup Studio"
+    },
+    {
+      "slug": "carousel-maker",
+      "title": "LinkedIn & X Carousel Maker",
+      "tag": "Social & Content",
+      "description": "Write or paste Markdown outlines, pick editorial themes with auto WCAG contrast, and export watermark-free LinkedIn PDFs and Instagram/X ZIPs.",
+      "ctaLabel": "Open Carousel Studio"
     }
   ]
 }
