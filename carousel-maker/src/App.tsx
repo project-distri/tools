@@ -1,23 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getInitialEmbedTheme, isEmbedMode, subscribeToParentTheme } from '../../shared/embed';
+import { DistriDashBridge } from './components/DistriDashBridge';
+import { ImageToPdfModal } from './components/ImageToPdfModal';
 import { ByoAiDrawer } from './components/LeftRail/ByoAiDrawer';
 import { CaptionComposer } from './components/LeftRail/CaptionComposer';
 import { CsvImportModal } from './components/LeftRail/CsvImportModal';
 import { MarkdownImportModal } from './components/LeftRail/MarkdownImportModal';
 import { OutlineEditor } from './components/LeftRail/OutlineEditor';
+import { PostExportToast, type PostExportNotice } from './components/PostExportToast';
 import { BrandKitPanel } from './components/RightRail/BrandKitPanel';
-import { LayoutSwitcher } from './components/RightRail/LayoutSwitcher';
-import { ThemeContrastPanel } from './components/RightRail/ThemeContrastPanel';
 import { Filmstrip } from './components/Stage/Filmstrip';
 import { SlideStage } from './components/Stage/SlideStage';
-import { ImageToPdfModal } from './components/ImageToPdfModal';
-import { PostExportToast, type PostExportNotice } from './components/PostExportToast';
+import { TemplatesPanel } from './components/TemplatesPanel';
 import { TopBar } from './components/TopBar';
 import {
   exportCarouselPdf,
   exportCarouselZip,
   triggerBrowserDownload,
 } from './engine/exporter';
+import { PLATFORM_SPECS } from './presets/platforms';
 import { resolveBootPreset } from './state/bootPresets';
 import {
   loadPersistedBrandKits,
@@ -28,25 +29,32 @@ import {
 import { useCarouselStore } from './state/store';
 import type { TypographyGuardrailReport } from './types/carousel';
 
+type EditorTab = 'write' | 'templates' | 'brand' | 'caption';
+
 export function App() {
   const deck = useCarouselStore((s) => s.deck);
   const brandKits = useCarouselStore((s) => s.brandKits);
   const leftTab = useCarouselStore((s) => s.ui.leftTab);
   const setUi = useCarouselStore((s) => s.setUi);
+  const setPlatform = useCarouselStore((s) => s.setPlatform);
   const hydrateState = useCarouselStore((s) => s.hydrateState);
 
   const [uiTheme, setUiTheme] = useState<'dark' | 'light'>(() => {
     const emb = getInitialEmbedTheme();
     if (emb) return emb;
-    return 'dark';
+    return 'light';
   });
+  const [activeTab, setActiveTab] = useState<EditorTab>('write');
   const [hydrated, setHydrated] = useState(false);
   const [guardrailReport, setGuardrailReport] = useState<TypographyGuardrailReport | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [postExportNotice, setPostExportNotice] = useState<PostExportNotice | null>(null);
-  const [mobileTab, setMobileTab] = useState<'stage' | 'outline' | 'brand'>('stage');
 
-  // Theme sync with host iframe (?embed=1) & standalone root attribute
+  useEffect(() => {
+    if (leftTab === 'caption') setActiveTab('caption');
+    else if (leftTab === 'outline' && activeTab === 'caption') setActiveTab('write');
+  }, [leftTab, activeTab]);
+
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('light', 'dark');
@@ -55,13 +63,11 @@ export function App() {
   }, [uiTheme]);
 
   useEffect(() => {
-    const unsub = subscribeToParentTheme((theme) => {
+    return subscribeToParentTheme((theme) => {
       setUiTheme(theme);
     });
-    return unsub;
   }, []);
 
-  // Hydrate persisted IndexedDB / localStorage + apply ?preset= SEO spoke overrides
   useEffect(() => {
     let active = true;
     const init = async () => {
@@ -81,6 +87,7 @@ export function App() {
         setUi({ markdownModalOpen: true });
       } else if (boot.focusCaptionTab) {
         setUi({ leftTab: 'caption' });
+        setActiveTab('caption');
       }
       setHydrated(true);
     };
@@ -90,7 +97,6 @@ export function App() {
     };
   }, [hydrateState, setUi]);
 
-  // Persist deck & Brand Kits smoothly after edits
   useEffect(() => {
     if (!hydrated) return;
     const t = setTimeout(() => {
@@ -100,7 +106,7 @@ export function App() {
     return () => clearTimeout(t);
   }, [deck, brandKits, hydrated]);
 
-  // Global Cmd/Ctrl + Z Undo / Redo outside editable inputs
+  // Global Cmd/Ctrl + Z Undo / Redo outside editable fields
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const activeEl = document.activeElement;
@@ -153,13 +159,11 @@ export function App() {
 
   return (
     <div
-      className="flex flex-col"
-      style={{
-        minHeight: embedded ? '820px' : '100vh',
-        height: embedded ? '860px' : '100vh',
-        backgroundColor: 'var(--surface-canvas)',
-        color: 'var(--text-primary)',
-      }}
+      className={
+        embedded
+          ? 'bg-transparent text-zinc-950 dark:text-zinc-50'
+          : 'min-h-screen bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50'
+      }
     >
       <TopBar
         onExportPrimary={(mode) => {
@@ -170,114 +174,95 @@ export function App() {
         onToggleTheme={() => setUiTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
 
-      {/* Mobile Tab Selector (< lg) */}
-      <div
-        className="flex border-b px-2 py-1 lg:hidden"
-        style={{
-          backgroundColor: 'var(--surface-panel)',
-          borderColor: 'var(--border-hairline)',
-        }}
-      >
-        {(
-          [
-            { id: 'stage', label: 'Preview & Slides' },
-            { id: 'outline', label: 'Write Outline' },
-            { id: 'brand', label: 'Brand & Layout' },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setMobileTab(tab.id)}
-            className="flex-1 rounded-md py-1.5 text-xs font-semibold"
-            style={{
-              backgroundColor: mobileTab === tab.id ? 'var(--accent-primary)' : 'transparent',
-              color: mobileTab === tab.id ? 'var(--accent-foreground)' : 'var(--text-secondary)',
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Main 3-Column Split-Screen Studio */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Panel: Text-First Outline & Post Caption */}
-        <aside
-          className={`${
-            mobileTab === 'outline' ? 'flex w-full' : 'hidden'
-          } studio-scroll w-80 shrink-0 flex-col overflow-y-auto border-r lg:flex`}
-          style={{
-            backgroundColor: 'var(--surface-panel)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          <div
-            className="flex border-b p-1.5"
-            role="tablist"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            {(
-              [
-                { id: 'outline', label: 'Slide Outline' },
-                { id: 'caption', label: 'Post Caption' },
-              ] as const
-            ).map((t) => (
+      {/* Mobile/Tablet Platform Switcher */}
+      <div className="border-b border-zinc-200 bg-white px-3 py-2 lg:hidden dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="studio-scroll flex gap-1 overflow-x-auto">
+          {PLATFORM_SPECS.map((p) => {
+            const active = deck.platformId === p.id;
+            return (
               <button
-                key={t.id}
+                key={p.id}
                 type="button"
-                role="tab"
-                aria-selected={leftTab === t.id}
-                onClick={() => setUi({ leftTab: t.id })}
-                className="flex-1 rounded-lg py-1.5 text-xs font-semibold transition"
-                style={{
-                  backgroundColor: leftTab === t.id ? 'var(--surface-raised)' : 'transparent',
-                  color: leftTab === t.id ? 'var(--text-primary)' : 'var(--text-secondary)',
-                }}
+                onClick={() => setPlatform(p.id)}
+                className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium ${
+                  active
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                }`}
               >
-                {t.label}
+                {p.shortLabel}
               </button>
-            ))}
-          </div>
-
-          {leftTab === 'outline' ? (
-            <OutlineEditor guardrailReport={guardrailReport} />
-          ) : (
-            <CaptionComposer />
-          )}
-        </aside>
-
-        {/* Center Stage + Bottom Filmstrip */}
-        <main
-          className={`${
-            mobileTab === 'stage' ? 'flex' : 'hidden'
-          } min-h-0 flex-1 flex-col overflow-hidden lg:flex`}
-        >
-          <SlideStage onGuardrailUpdate={setGuardrailReport} />
-          <Filmstrip />
-        </main>
-
-        {/* Right Panel: Brand Kits, Theme & Constrained Layouts */}
-        <aside
-          className={`${
-            mobileTab === 'brand' ? 'flex w-full' : 'hidden'
-          } studio-scroll w-80 shrink-0 flex-col overflow-y-auto border-l p-3 lg:flex`}
-          style={{
-            backgroundColor: 'var(--surface-panel)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          <BrandKitPanel />
-          <div className="pt-3">
-            <ThemeContrastPanel />
-          </div>
-          <div className="pt-2">
-            <LayoutSwitcher />
-          </div>
-        </aside>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Modals & Non-Blocking Post-Export Attribution Toast */}
+      {/* Main 12-Column Studio Workspace matching sibling tools */}
+      <main className={embedded ? 'w-full px-[4px] pt-3 pb-4' : 'mx-auto max-w-7xl px-4 py-6 sm:px-6'}>
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+          {/* Left Tabbed Studio Card: Write | Templates | Brand | Caption */}
+          <section className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-xs lg:col-span-5 dark:border-zinc-800 dark:bg-zinc-900/70">
+            <div
+              className="grid grid-cols-4 border-b border-zinc-200 bg-zinc-50/70 p-1.5 dark:border-zinc-800 dark:bg-zinc-950/60"
+              role="tablist"
+              aria-label="Carousel editor tabs"
+            >
+              {(
+                [
+                  { id: 'write', label: 'Write' },
+                  { id: 'templates', label: 'Templates' },
+                  { id: 'brand', label: 'Brand' },
+                  { id: 'caption', label: 'Caption' },
+                ] as const
+              ).map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      if (tab.id === 'write') setUi({ leftTab: 'outline' });
+                      else if (tab.id === 'caption') setUi({ leftTab: 'caption' });
+                    }}
+                    className={`studio-focus rounded-xl py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className={activeTab === 'templates' || activeTab === 'brand' ? 'p-4' : ''}>
+              {activeTab === 'write' && <OutlineEditor guardrailReport={guardrailReport} />}
+              {activeTab === 'templates' && <TemplatesPanel />}
+              {activeTab === 'brand' && <BrandKitPanel />}
+              {activeTab === 'caption' && <CaptionComposer />}
+            </div>
+          </section>
+
+          {/* Right Column: Live Preview Stage Card + Permanent Bottom-Right DistriDash Card */}
+          <div className="space-y-5 lg:col-span-7">
+            <section className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-xs dark:border-zinc-800 dark:bg-zinc-900/70">
+              <SlideStage
+                onGuardrailUpdate={setGuardrailReport}
+                onSelectHeadlineField={() => setActiveTab('write')}
+              />
+              <Filmstrip />
+            </section>
+
+            {/* Permanent Bottom-Right Spotlight Banner matching OG & QR tools */}
+            <DistriDashBridge />
+          </div>
+        </div>
+      </main>
+
       <MarkdownImportModal />
       <ByoAiDrawer />
       <CsvImportModal />

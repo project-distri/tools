@@ -1,18 +1,20 @@
 import {
+  ArrowRight,
   Download,
   FileJson,
   ImagePlus,
   Moon,
   Redo2,
+  Sparkles,
   Sun,
   Undo2,
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { PLATFORM_SPECS, getPlatformSpec } from '../presets/platforms';
-import { serializeBackupJson, parseBackupJson } from '../state/persistence';
-import { useCarouselStore } from '../state/store';
 import { estimatePdfSizeMb, triggerBrowserDownload } from '../engine/exporter';
+import { PLATFORM_SPECS, getPlatformSpec } from '../presets/platforms';
+import { parseBackupJson, serializeBackupJson } from '../state/persistence';
+import { useCarouselStore } from '../state/store';
 
 interface TopBarProps {
   onExportPrimary: (mode: 'pdf' | 'zip') => void;
@@ -34,6 +36,7 @@ export function TopBar({
   const setDeck = useCarouselStore((s) => s.setDeck);
   const setUi = useCarouselStore((s) => s.setUi);
   const restoreBackup = useCarouselStore((s) => s.restoreBackup);
+  const loadExampleDeck = useCarouselStore((s) => s.loadExampleDeck);
 
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -73,301 +76,263 @@ export function TopBar({
 
   const handleImportBackup = async (file: File | undefined) => {
     if (!file) return;
-    const text = await file.text();
-    const parsed = parseBackupJson(text);
-    if (parsed) {
-      restoreBackup(parsed.deck, parsed.brandKits);
-    }
+    const parsed = parseBackupJson(await file.text());
+    if (parsed) restoreBackup(parsed.deck, parsed.brandKits);
   };
 
   return (
-    <header
-      className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3"
-      style={{
-        backgroundColor: 'var(--surface-panel)',
-        borderColor: 'var(--border-hairline)',
-      }}
-    >
-      {/* Left Brand + Undo/Redo */}
-      <div className="flex items-center gap-2">
-        <a
-          data-embed-hide
-          href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=carousel_maker"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="studio-focus flex items-center gap-2 rounded-md px-1.5 py-1 text-xs font-bold tracking-tight"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          <span
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[11px] font-black"
-            style={{
-              backgroundColor: 'var(--accent-primary)',
-              color: 'var(--accent-foreground)',
-            }}
+    <header className="relative z-30 border-b border-zinc-200/80 bg-white dark:border-zinc-800 dark:bg-zinc-950">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2.5 px-4 sm:px-6">
+        {/* Left: Title + Try Example + Undo/Redo */}
+        <div className="flex shrink-0 items-center gap-2">
+          <a
+            data-embed-hide
+            href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=carousel_maker"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="studio-focus flex shrink-0 items-center gap-2 rounded-lg py-1 pr-0.5 whitespace-nowrap"
           >
-            C
-          </span>
-          <span className="hidden sm:inline">Carousel Studio</span>
-        </a>
-
-        <div
-          className="hidden items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium lg:inline-flex"
-          style={{
-            backgroundColor: 'var(--surface-raised)',
-            color: 'var(--status-success)',
-            border: '1px solid var(--border-hairline)',
-          }}
-        >
-          <span>No Watermark · 100% Free</span>
-        </div>
-
-        <div className="ml-1 flex items-center gap-0.5">
-          <button
-            type="button"
-            disabled={!canUndo}
-            onClick={() => useCarouselStore.temporal.getState().undo()}
-            title="Undo (Cmd/Ctrl+Z)"
-            aria-label="Undo"
-            className="studio-focus rounded-md p-1.5 transition hover:opacity-80 disabled:opacity-30"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={!canRedo}
-            onClick={() => useCarouselStore.temporal.getState().redo()}
-            title="Redo (Cmd/Ctrl+Shift+Z)"
-            aria-label="Redo"
-            className="studio-focus rounded-md p-1.5 transition hover:opacity-80 disabled:opacity-30"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Center 2026 Platform Preset Switcher */}
-      <div
-        className="studio-scroll flex max-w-[46vw] items-center gap-1 overflow-x-auto rounded-lg p-1"
-        role="group"
-        aria-label="Platform preset switcher"
-        style={{
-          backgroundColor: 'var(--surface-canvas)',
-          border: '1px solid var(--border-hairline)',
-        }}
-      >
-        {PLATFORM_SPECS.map((p) => {
-          const active = deck.platformId === p.id;
-          return (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => setPlatform(p.id)}
-              title={p.label}
-              className="studio-focus shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition"
-              style={{
-                backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
-                color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
-              }}
-            >
-              {p.shortLabel}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Right Tools & Split Export */}
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setUi({ imageToPdfOpen: true })}
-          title="Bundle existing PNG/JPG images into a LinkedIn PDF"
-          className="studio-focus hidden h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition hover:opacity-90 md:inline-flex"
-          style={{
-            backgroundColor: 'var(--surface-raised)',
-            border: '1px solid var(--border-hairline)',
-            color: 'var(--text-primary)',
-          }}
-        >
-          <ImagePlus className="h-3.5 w-3.5" />
-          <span>Images → PDF</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={handleDownloadBackup}
-          title="Download Deck + Brand Kits (.json)"
-          aria-label="Export JSON backup"
-          className="studio-focus hidden h-8 items-center rounded-lg px-2 text-xs transition hover:opacity-90 xl:inline-flex"
-          style={{
-            backgroundColor: 'var(--surface-raised)',
-            border: '1px solid var(--border-hairline)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <FileJson className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => jsonInputRef.current?.click()}
-          title="Restore Deck + Brand Kits (.json)"
-          aria-label="Import JSON backup"
-          className="studio-focus hidden h-8 items-center rounded-lg px-2 text-xs transition hover:opacity-90 xl:inline-flex"
-          style={{
-            backgroundColor: 'var(--surface-raised)',
-            border: '1px solid var(--border-hairline)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <Upload className="h-3.5 w-3.5" />
-        </button>
-        <input
-          ref={jsonInputRef}
-          type="file"
-          accept=".json,application/json"
-          className="hidden"
-          onChange={(e) => {
-            void handleImportBackup(e.target.files?.[0]);
-            e.target.value = '';
-          }}
-        />
-
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          title="Switch workspace UI theme"
-          aria-label="Switch workspace UI theme"
-          className="studio-focus flex h-8 w-8 items-center justify-center rounded-lg transition hover:opacity-90"
-          style={{
-            backgroundColor: 'var(--surface-raised)',
-            border: '1px solid var(--border-hairline)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          {uiTheme === 'dark' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
-        </button>
-
-        {/* Primary Export Split Button */}
-        <div className="relative flex items-center" ref={menuRef}>
-          <button
-            type="button"
-            disabled={isExporting}
-            onClick={() => onExportPrimary(spec.defaultExportFormat)}
-            className="studio-focus inline-flex h-8 items-center gap-1.5 rounded-l-lg px-3 text-xs font-semibold transition hover:opacity-95 disabled:opacity-60"
-            style={{
-              backgroundColor: 'var(--accent-primary)',
-              color: 'var(--accent-foreground)',
-            }}
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>
-              {isExporting && exportProgress
-                ? `${exportProgress.current}/${exportProgress.total}`
-                : spec.defaultExportFormat === 'pdf'
-                  ? 'Export PDF'
-                  : 'Export ZIP'}
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-xs font-black text-white shadow-xs">
+              C
             </span>
-          </button>
-          <button
-            type="button"
-            aria-label="Export options"
-            aria-expanded={exportMenuOpen}
-            onClick={() => setExportMenuOpen((v) => !v)}
-            className="studio-focus flex h-8 items-center rounded-r-lg border-l border-white/20 px-1.5 text-xs font-semibold transition hover:opacity-95"
-            style={{
-              backgroundColor: 'var(--accent-primary)',
-              color: 'var(--accent-foreground)',
-            }}
-          >
-            ▾
-          </button>
-
-          {exportMenuOpen && (
-            <div
-              className="absolute right-0 top-10 z-50 w-68 rounded-xl p-3 shadow-2xl"
-              style={{
-                backgroundColor: 'var(--surface-popover)',
-                border: '1px solid var(--border-strong)',
-              }}
-            >
-              <div className="mb-2 flex items-center justify-between text-[11px] font-semibold">
-                <span>Export Targets ({spec.width}×{spec.height})</span>
-                <span className="font-mono-num text-[10px]" style={{ color: 'var(--status-success)' }}>
-                  0 Watermarks
-                </span>
+            <div className="hidden leading-tight sm:block">
+              <div className="whitespace-nowrap text-xs font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
+                Carousel Studio
               </div>
-
-              <div className="space-y-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    onExportPrimary('pdf');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition hover:opacity-90"
-                  style={{ backgroundColor: 'var(--surface-raised)' }}
-                >
-                  <div>
-                    <div className="font-semibold">LinkedIn Multi-Page PDF</div>
-                    <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-                      2× JPEG 0.92 · ~{estPdfMb} MB (&lt;100 MB cap)
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-mono-num">PDF</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    onExportPrimary('zip');
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition hover:opacity-90"
-                  style={{ backgroundColor: 'var(--surface-raised)' }}
-                >
-                  <div>
-                    <div className="font-semibold">Slides Image ZIP ({spec.width}px)</div>
-                    <div className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-                      Exact {spec.width}×{spec.height} for IG / X replies
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-mono-num">ZIP</span>
-                </button>
-
-                <div className="flex items-center justify-between pt-1 text-[11px]">
-                  <span style={{ color: 'var(--text-secondary)' }}>ZIP Slide Format</span>
-                  <div className="flex gap-1">
-                    {(['jpeg', 'png'] as const).map((fmt) => (
-                      <button
-                        key={fmt}
-                        type="button"
-                        onClick={() =>
-                          setDeck((d) => {
-                            d.zipImageFormat = fmt;
-                          })
-                        }
-                        className="rounded px-2 py-0.5 text-[10px] font-medium uppercase"
-                        style={{
-                          backgroundColor:
-                            deck.zipImageFormat === fmt
-                              ? 'var(--accent-primary)'
-                              : 'var(--surface-raised)',
-                          color:
-                            deck.zipImageFormat === fmt
-                              ? 'var(--accent-foreground)'
-                              : 'var(--text-secondary)',
-                        }}
-                      >
-                        {fmt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              <div className="whitespace-nowrap text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                Zero Watermark
               </div>
             </div>
-          )}
+          </a>
+
+          <button
+            type="button"
+            onClick={loadExampleDeck}
+            className="studio-focus inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100/80 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span>Try Example</span>
+          </button>
+
+          <div className="hidden shrink-0 items-center gap-0.5 border-l border-zinc-200 pl-1.5 sm:flex dark:border-zinc-800">
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={() => useCarouselStore.temporal.getState().undo()}
+              title="Undo (Cmd/Ctrl+Z)"
+              aria-label="Undo"
+              className="studio-focus rounded-md p-1.5 text-zinc-500 transition hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!canRedo}
+              onClick={() => useCarouselStore.temporal.getState().redo()}
+              title="Redo (Cmd/Ctrl+Shift+Z)"
+              aria-label="Redo"
+              className="studio-focus rounded-md p-1.5 text-zinc-500 transition hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Center: Clean 2026 Platform Preset Switcher */}
+        <div
+          className="studio-scroll hidden min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-zinc-200 bg-zinc-100/80 p-1 lg:flex dark:border-zinc-800 dark:bg-zinc-900"
+          role="group"
+          aria-label="Platform preset switcher"
+        >
+          {PLATFORM_SPECS.map((p) => {
+            const active = deck.platformId === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setPlatform(p.id)}
+                title={p.label}
+                className={`studio-focus shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                  active
+                    ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
+                    : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+              >
+                {p.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Right: Utilities & Primary Export */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setUi({ imageToPdfOpen: true })}
+            title="Bundle existing PNG/JPG images into a LinkedIn PDF"
+            className="studio-focus hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 md:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            <ImagePlus className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+            <span>Images → PDF</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadBackup}
+            title="Download Deck + Brand Kits (.json)"
+            aria-label="Export JSON backup"
+            className="studio-focus hidden h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition hover:bg-zinc-50 xl:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+          >
+            <FileJson className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => jsonInputRef.current?.click()}
+            title="Restore Deck + Brand Kits (.json)"
+            aria-label="Import JSON backup"
+            className="studio-focus hidden h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition hover:bg-zinc-50 xl:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+          >
+            <Upload className="h-3.5 w-3.5" />
+          </button>
+          <input
+            id="top-import-json"
+            name="top-import-json"
+            ref={jsonInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              void handleImportBackup(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            title="Switch workspace UI theme"
+            aria-label="Switch workspace UI theme"
+            className="studio-focus flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+          >
+            {uiTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
+
+          <div className="relative flex shrink-0 items-center" ref={menuRef}>
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={() => onExportPrimary(spec.defaultExportFormat)}
+              className="studio-focus inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-l-lg bg-indigo-600 px-3 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-60"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {isExporting && exportProgress
+                  ? `${exportProgress.current}/${exportProgress.total}`
+                  : spec.defaultExportFormat === 'pdf'
+                    ? 'Export PDF'
+                    : 'Export ZIP'}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label="Export options"
+              aria-expanded={exportMenuOpen}
+              onClick={() => setExportMenuOpen((v) => !v)}
+              className="studio-focus flex h-8 items-center rounded-r-lg border-l border-indigo-500 bg-indigo-600 px-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700"
+            >
+              ▾
+            </button>
+
+            {exportMenuOpen && (
+              <div className="absolute right-0 top-10 z-50 w-72 rounded-xl border border-zinc-200 bg-white p-3 shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-zinc-800 dark:text-zinc-200">
+                  <span>Export Targets ({spec.width}×{spec.height})</span>
+                  <span className="font-mono-num text-[10px] text-emerald-600 dark:text-emerald-400">
+                    0 Watermarks
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      onExportPrimary('pdf');
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg bg-zinc-50 px-2.5 py-2 text-left text-xs transition hover:bg-zinc-100 dark:bg-zinc-950 dark:hover:bg-zinc-800"
+                  >
+                    <div>
+                      <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+                        LinkedIn Multi-Page PDF
+                      </div>
+                      <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                        2× JPEG 0.92 · ~{estPdfMb} MB (&lt;100 MB cap)
+                      </div>
+                    </div>
+                    <span className="font-mono-num text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                      PDF
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      onExportPrimary('zip');
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg bg-zinc-50 px-2.5 py-2 text-left text-xs transition hover:bg-zinc-100 dark:bg-zinc-950 dark:hover:bg-zinc-800"
+                  >
+                    <div>
+                      <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+                        Slides Image ZIP ({spec.width}px)
+                      </div>
+                      <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                        Exact {spec.width}×{spec.height} for IG / X replies
+                      </div>
+                    </div>
+                    <span className="font-mono-num text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                      ZIP
+                    </span>
+                  </button>
+
+                  <div className="flex items-center justify-between pt-1 text-[11px]">
+                    <span className="text-zinc-500 dark:text-zinc-400">ZIP Format</span>
+                    <div className="flex gap-1">
+                      {(['jpeg', 'png'] as const).map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          onClick={() =>
+                            setDeck((d) => {
+                              d.zipImageFormat = fmt;
+                            })
+                          }
+                          className={`rounded px-2 py-0.5 text-[10px] font-medium uppercase ${
+                            deck.zipImageFormat === fmt
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                          }`}
+                        >
+                          {fmt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <a
+                    href="https://distridash.com/?utm_source=tools&utm_medium=export_popover&utm_campaign=carousel_maker"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 flex items-center justify-between border-t border-zinc-200 pt-2 text-[11px] font-semibold text-indigo-600 hover:underline dark:border-zinc-800 dark:text-indigo-400"
+                  >
+                    <span>Track carousel revenue on DistriDash</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>

@@ -141,7 +141,7 @@ export interface CarouselDeck {
   showSwipeCue: boolean;
   autoFitText: boolean;
   brandKitId: string;
-  themePresetId: string;
+  templateId: string;
   slides: SlideItem[];
   activeSlideId: string;
   captionText: string;

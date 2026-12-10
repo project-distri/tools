@@ -26,15 +26,8 @@ export function Filmstrip() {
   const inSweetSpot = visibleCount >= 7 && visibleCount <= 12;
 
   return (
-    <div
-      className="shrink-0 border-t px-3 py-2"
-      style={{
-        backgroundColor: 'var(--surface-panel)',
-        borderColor: 'var(--border-hairline)',
-      }}
-    >
-      {/* Horizontal Scrollable Slide Cards */}
-      <div className="studio-scroll flex items-center gap-2 overflow-x-auto pb-1.5">
+    <div className="border-t border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="studio-scroll flex items-center gap-2.5 overflow-x-auto pb-2">
         {deck.slides.map((slide, idx) => {
           const active = slide.id === deck.activeSlideId;
           return (
@@ -59,29 +52,23 @@ export function Filmstrip() {
                   setActiveSlide(slide.id);
                 }
               }}
-              className="group relative flex w-36 shrink-0 cursor-pointer flex-col justify-between rounded-xl p-2 text-left transition"
-              style={{
-                backgroundColor: active ? 'var(--surface-raised)' : 'var(--surface-canvas)',
-                border: active
-                  ? '2px solid var(--accent-primary)'
-                  : '1px solid var(--border-hairline)',
-                opacity: slide.hidden ? 0.45 : 1,
-              }}
+              className={`flex w-32 shrink-0 cursor-pointer flex-col justify-between rounded-xl border p-2 text-left transition ${
+                active
+                  ? 'border-indigo-600 bg-indigo-50/40 ring-2 ring-indigo-500/20 dark:border-indigo-400 dark:bg-indigo-500/10'
+                  : 'border-zinc-200 bg-zinc-50 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-zinc-700'
+              } ${slide.hidden ? 'opacity-45' : ''}`}
             >
               <div className="mb-1 flex items-center justify-between gap-1">
-                <span className="font-mono-num text-[10px] font-bold" style={{ color: 'var(--accent-primary)' }}>
+                <span className="font-mono-num text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
                   #{idx + 1} · {slide.archetype.split('-')[0]}
                 </span>
-                <div
-                  className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
                     aria-label={`Move slide ${idx + 1} left`}
                     disabled={idx === 0}
                     onClick={() => reorderSlides(idx, idx - 1)}
-                    className="rounded p-0.5 hover:bg-white/10 disabled:opacity-25"
+                    className="rounded p-0.5 text-zinc-500 hover:bg-zinc-200/70 disabled:opacity-25 dark:hover:bg-zinc-800"
                   >
                     <ChevronLeft className="h-3 w-3" />
                   </button>
@@ -90,20 +77,27 @@ export function Filmstrip() {
                     aria-label={`Move slide ${idx + 1} right`}
                     disabled={idx === deck.slides.length - 1}
                     onClick={() => reorderSlides(idx, idx + 1)}
-                    className="rounded p-0.5 hover:bg-white/10 disabled:opacity-25"
+                    className="rounded p-0.5 text-zinc-500 hover:bg-zinc-200/70 disabled:opacity-25 dark:hover:bg-zinc-800"
                   >
                     <ChevronRight className="h-3 w-3" />
                   </button>
                 </div>
               </div>
 
-              <div className="line-clamp-2 min-h-[28px] text-[11px] font-medium leading-tight">
-                {slide.headline.replace(/\*\*/g, '') || 'Untitled Slide'}
+              <div className="line-clamp-2 min-h-[28px] text-[11px] font-medium leading-tight text-zinc-800 dark:text-zinc-200">
+                {slide.headline.replace(/\*\*/g, '') || (
+                  <span className="text-zinc-400 dark:text-zinc-500">
+                    {slide.archetype === 'cover-hook'
+                      ? 'Cover Hook'
+                      : slide.archetype === 'cta-qr'
+                        ? 'Final CTA'
+                        : `Slide ${idx + 1}`}
+                  </span>
+                )}
               </div>
 
               <div
-                className="mt-1.5 flex items-center justify-end gap-1 border-t pt-1"
-                style={{ borderColor: 'var(--border-hairline)' }}
+                className="mt-1.5 flex items-center justify-end gap-1 border-t border-zinc-200/80 pt-1 dark:border-zinc-800"
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
@@ -111,16 +105,16 @@ export function Filmstrip() {
                   title="Duplicate slide"
                   aria-label={`Duplicate slide ${idx + 1}`}
                   onClick={() => duplicateSlide(slide.id)}
-                  className="rounded p-1 hover:bg-white/10"
+                  className="rounded p-1 text-zinc-500 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
                 >
                   <CopyPlus className="h-3 w-3" />
                 </button>
                 <button
                   type="button"
-                  title={slide.hidden ? 'Unhide slide in export' : 'Hide slide from export'}
+                  title={slide.hidden ? 'Show slide in export' : 'Hide slide from export'}
                   aria-label={slide.hidden ? `Show slide ${idx + 1}` : `Hide slide ${idx + 1}`}
                   onClick={() => toggleHideSlide(slide.id)}
-                  className="rounded p-1 hover:bg-white/10"
+                  className="rounded p-1 text-zinc-500 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
                 >
                   {slide.hidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
                 </button>
@@ -130,7 +124,7 @@ export function Filmstrip() {
                     title="Delete slide"
                     aria-label={`Delete slide ${idx + 1}`}
                     onClick={() => deleteSlide(slide.id)}
-                    className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                    className="rounded p-1 text-rose-500 hover:bg-rose-500/10"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -143,43 +137,34 @@ export function Filmstrip() {
         <button
           type="button"
           onClick={() => addSlide(deck.activeSlideId)}
-          className="studio-focus flex h-24 w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium transition hover:opacity-90"
-          style={{
-            backgroundColor: 'var(--surface-canvas)',
-            border: '1px dashed var(--border-strong)',
-            color: 'var(--accent-primary)',
-          }}
+          className="studio-focus flex h-[92px] w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/70 text-[11px] font-semibold text-indigo-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-indigo-400 dark:hover:bg-zinc-800"
         >
           <Plus className="h-4 w-4" />
           <span>Add Slide</span>
         </button>
       </div>
 
-      {/* Footer Status Pill (Slide-Count Engine Rule) */}
+      {/* Footer Slide-Count Guidance Bar */}
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-2">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+            inSweetSpot
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
+              : 'border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400'
+          }`}
+        >
           <span
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
-            style={{
-              backgroundColor: 'var(--surface-raised)',
-              color: inSweetSpot ? 'var(--status-success)' : 'var(--text-secondary)',
-              border: '1px solid var(--border-hairline)',
-            }}
-          >
-            <span
-              className="h-1.5 w-1.5 rounded-full"
-              style={{
-                backgroundColor: inSweetSpot ? 'var(--status-success)' : 'var(--text-muted)',
-              }}
-            />
-            <span>
-              Sweet Spot: 7–12 slides ({visibleCount} active · ~{estDwellSec}s est. dwell)
-            </span>
+            className={`h-1.5 w-1.5 rounded-full ${
+              inSweetSpot ? 'bg-emerald-500' : 'bg-zinc-400'
+            }`}
+          />
+          <span>
+            Sweet Spot: 7–12 slides ({visibleCount} active · ~{estDwellSec}s est. dwell)
           </span>
-        </div>
+        </span>
 
-        <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-          Unlimited slides · Drag cards to reorder · Hidden slides skipped on export
+        <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
+          Unlimited slides · Drag to reorder
         </span>
       </div>
     </div>

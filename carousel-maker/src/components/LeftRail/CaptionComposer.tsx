@@ -43,6 +43,8 @@ export function CaptionComposer() {
       </div>
 
       <textarea
+        id="companion-post-caption"
+        name="companion-post-caption"
         rows={9}
         aria-label="Companion social post caption"
         value={captionText}
@@ -51,7 +53,7 @@ export function CaptionComposer() {
             d.captionText = e.target.value;
           })
         }
-        placeholder="Write your LinkedIn post body or X launch thread lead..."
+        placeholder="Write your LinkedIn post copy or X launch thread lead..."
         className="studio-focus w-full resize-none rounded-lg p-2.5 text-xs leading-relaxed"
         style={{
           backgroundColor: 'var(--surface-canvas)',

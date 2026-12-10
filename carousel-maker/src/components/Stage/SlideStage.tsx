@@ -1,7 +1,11 @@
 import { Eye, Layers, MonitorSmartphone, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { buildTrackedCtaUrl, generateQrMatrix } from '../../engine/qrHelper';
-import { preloadDeckImages, renderSlideToCanvas, type RenderedSlideTelemetry } from '../../engine/slideRenderer';
+import {
+  preloadDeckImages,
+  renderSlideToCanvas,
+  type RenderedSlideTelemetry,
+} from '../../engine/slideRenderer';
 import { getPlatformSpec } from '../../presets/platforms';
 import { ensureFontPairingReady } from '../../presets/themes';
 import { useCarouselStore } from '../../state/store';
@@ -9,17 +13,21 @@ import type { TypographyGuardrailReport } from '../../types/carousel';
 
 interface SlideStageProps {
   onGuardrailUpdate: (report: TypographyGuardrailReport) => void;
+  onSelectHeadlineField?: () => void;
 }
 
-export function SlideStage({ onGuardrailUpdate }: SlideStageProps) {
+export function SlideStage({
+  onGuardrailUpdate,
+  onSelectHeadlineField,
+}: SlideStageProps) {
   const deck = useCarouselStore((s) => s.deck);
   const brandKits = useCarouselStore((s) => s.brandKits);
   const setDeck = useCarouselStore((s) => s.setDeck);
   const setUi = useCarouselStore((s) => s.setUi);
+  const loadExampleDeck = useCarouselStore((s) => s.loadExampleDeck);
   const resetDeck = useCarouselStore((s) => s.resetDeck);
 
-  const activeKit =
-    brandKits.find((k) => k.id === deck.brandKitId) ?? brandKits[0]!;
+  const activeKit = brandKits.find((k) => k.id === deck.brandKitId) ?? brandKits[0]!;
   const spec = getPlatformSpec(deck.platformId);
   const activeSlideIndex = Math.max(
     0,
@@ -44,14 +52,12 @@ export function SlideStage({ onGuardrailUpdate }: SlideStageProps) {
         (f): f is NonNullable<typeof f> => Boolean(f)
       );
 
-      // Resolve all async fonts, Base64 images, and QR matrix BEFORE touching canvas size
-      // so the live preview never flashes blank between frames.
       const trackedUrl =
-        activeSlide.archetype === 'cta-qr' && activeSlide.ctaShowQr
+        activeSlide.archetype === 'cta-qr' && activeSlide.ctaShowQr && activeSlide.ctaUrl.trim()
           ? buildTrackedCtaUrl(
               activeSlide.ctaUrl,
               deck.platformId,
-              deck.title,
+              deck.title || 'carousel',
               activeSlide.trackWithDistriDash
             )
           : null;
@@ -98,7 +104,7 @@ export function SlideStage({ onGuardrailUpdate }: SlideStageProps) {
   }, [deck, activeKit, activeSlide, activeSlideIndex, spec, onGuardrailUpdate]);
 
   const handleStageClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef?.current;
+    const canvas = canvasRef.current;
     const t = telemetryRef.current;
     if (!canvas || !t) return;
     const rect = canvas.getBoundingClientRect();
@@ -109,48 +115,46 @@ export function SlideStage({ onGuardrailUpdate }: SlideStageProps) {
       Boolean(box && sx >= box.x && sx <= box.x + box.w && sy >= box.y && sy <= box.y + box.h);
 
     if (hit(t.headlineBox)) {
+      onSelectHeadlineField?.();
       setUi({ leftTab: 'outline', focusField: 'headline' });
     } else if (hit(t.bodyBox)) {
+      onSelectHeadlineField?.();
       setUi({ leftTab: 'outline', focusField: 'body' });
     }
   };
 
+  const isBlankSlide =
+    !activeSlide.headline.trim() &&
+    !activeSlide.body.trim() &&
+    !activeSlide.statValue.trim() &&
+    !activeSlide.mythText.trim();
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {/* Contextual Top Stage Strip */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5"
-        style={{
-          backgroundColor: 'var(--surface-panel)',
-          borderColor: 'var(--border-hairline)',
-        }}
-      >
-        <div className="flex items-center gap-2 text-[11px]">
-          <span className="font-mono-num font-semibold" style={{ color: 'var(--text-primary)' }}>
+    <div className="flex flex-col">
+      {/* Top Stage Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50/70 px-4 py-2.5 dark:border-zinc-800 dark:bg-zinc-950/60">
+        <div className="flex items-center gap-2 text-xs">
+          <span className="font-mono-num font-bold text-zinc-900 dark:text-zinc-100">
             Slide {activeSlideIndex + 1} / {deck.slides.length}
           </span>
-          <span style={{ color: 'var(--text-muted)' }}>·</span>
-          <span className="font-mono-num" style={{ color: 'var(--text-secondary)' }}>
+          <span className="text-zinc-300 dark:text-zinc-700">·</span>
+          <span className="font-mono-num text-[11px] text-zinc-500 dark:text-zinc-400">
             {spec.width}×{spec.height} ({spec.ratioLabel})
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Zoom selector */}
-          <div
-            className="flex rounded-md p-0.5 text-[10px]"
-            style={{ backgroundColor: 'var(--surface-canvas)' }}
-          >
+          <div className="flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[10px] dark:border-zinc-800 dark:bg-zinc-900">
             {(['fit', '75', '100'] as const).map((z) => (
               <button
                 key={z}
                 type="button"
                 onClick={() => setZoom(z)}
-                className="rounded px-2 py-0.5 font-medium capitalize"
-                style={{
-                  backgroundColor: zoom === z ? 'var(--surface-raised)' : 'transparent',
-                  color: zoom === z ? 'var(--text-primary)' : 'var(--text-secondary)',
-                }}
+                className={`rounded-md px-2 py-0.5 font-medium transition ${
+                  zoom === z
+                    ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
               >
                 {z === 'fit' ? 'Fit' : `${z}%`}
               </button>
@@ -164,14 +168,11 @@ export function SlideStage({ onGuardrailUpdate }: SlideStageProps) {
                 d.showSafeZones = !d.showSafeZones;
               })
             }
-            className="studio-focus inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition"
-            style={{
-              backgroundColor: deck.showSafeZones
-                ? 'var(--accent-primary)'
-                : 'var(--surface-raised)',
-              color: deck.showSafeZones ? 'var(--accent-foreground)' : 'var(--text-secondary)',
-              border: '1px solid var(--border-hairline)',
-            }}
+            className={`studio-focus inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition ${
+              deck.showSafeZones
+                ? 'border-indigo-600 bg-indigo-600 text-white'
+                : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
+            }`}
           >
             <Layers className="h-3.5 w-3.5" />
             <span>Safe Zones</span>
@@ -185,76 +186,56 @@ export function SlideStage({ onGuardrailUpdate }: SlideStageProps) {
                   d.showMockPlatformUi = !d.showMockPlatformUi;
                 })
               }
-              className="studio-focus inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition"
-              style={{
-                backgroundColor: deck.showMockPlatformUi
-                  ? 'var(--accent-primary)'
-                  : 'var(--surface-raised)',
-                color: deck.showMockPlatformUi
-                  ? 'var(--accent-foreground)'
-                  : 'var(--text-secondary)',
-                border: '1px solid var(--border-hairline)',
-              }}
+              className={`studio-focus inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition ${
+                deck.showMockPlatformUi
+                  ? 'border-indigo-600 bg-indigo-600 text-white'
+                  : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
+              }`}
             >
               <MonitorSmartphone className="h-3.5 w-3.5" />
-              <span>Mock Feed UI</span>
+              <span>Mock UI</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={resetDeck}
-            title="Reset slides back to 8-slide sample starter"
-            className="studio-focus inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition hover:opacity-90"
-            style={{
-              backgroundColor: 'var(--surface-raised)',
-              color: 'var(--text-secondary)',
-              border: '1px solid var(--border-hairline)',
-            }}
+            title="Clear deck and reset back to blank layout"
+            className="studio-focus inline-flex h-7 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 text-[11px] text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
           >
             <RotateCcw className="h-3 w-3" />
-            <span className="hidden sm:inline">Reset</span>
+            <span>Reset</span>
           </button>
         </div>
       </div>
 
-      {/* Platform Spec Hint Banner */}
+      {/* Platform Spec Guidance */}
       {spec.platformWarning && (
-        <div
-          className="flex items-center justify-between gap-2 border-b px-3 py-1 text-[10px]"
-          style={{
-            backgroundColor: 'var(--surface-canvas)',
-            borderColor: 'var(--border-hairline)',
-            color: 'var(--text-secondary)',
-          }}
-        >
+        <div className="flex items-center justify-between gap-2 border-b border-zinc-200/80 bg-zinc-50/40 px-4 py-1.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/40 dark:text-zinc-400">
           <div className="flex items-center gap-1.5">
-            <Eye className="h-3 w-3 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+            <Eye className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
             <span>{spec.platformWarning}</span>
           </div>
-          <span className="hidden shrink-0 font-mono-num opacity-75 sm:inline">
+          <span className="hidden shrink-0 font-mono-num text-[10px] opacity-80 sm:inline">
             {spec.maxSlidesNote}
           </span>
         </div>
       )}
 
-      {/* Stage Viewport */}
-      <div
-        className="studio-scroll relative flex flex-1 overflow-auto p-4 sm:p-6"
-        style={{ backgroundColor: 'var(--surface-canvas)' }}
-      >
-        <div className="m-auto flex flex-col items-center">
+      {/* Generous Neutral Matte Stage */}
+      <div className="studio-scroll flex justify-center overflow-auto bg-zinc-100/80 p-5 sm:p-7 dark:bg-zinc-950">
+        <div className="flex flex-col items-center">
           <canvas
             ref={canvasRef}
             onClick={handleStageClick}
             aria-label="Carousel slide live preview canvas"
-            title="Click headline or body copy to edit in left outline"
-            className="cursor-pointer rounded-xl shadow-2xl transition-all"
+            title="Click headline or body copy to edit in Write tab"
+            className="cursor-pointer rounded-xl shadow-xl ring-1 ring-black/5 transition-all dark:ring-white/10"
             style={
               zoom === 'fit'
                 ? {
                     maxWidth: '100%',
-                    maxHeight: '56vh',
+                    maxHeight: '520px',
                     width: 'auto',
                     height: 'auto',
                     aspectRatio: `${spec.width} / ${spec.height}`,
@@ -265,9 +246,23 @@ export function SlideStage({ onGuardrailUpdate }: SlideStageProps) {
                   }
             }
           />
-          <p className="mt-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-            Tip: Click any headline/body on canvas to jump to its editor · Exports omit Safe Zone lines cleanly
-          </p>
+
+          {isBlankSlide ? (
+            <p className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+              <span>Showing blank wireframe — write in the left panel or</span>
+              <button
+                type="button"
+                onClick={loadExampleDeck}
+                className="font-semibold text-indigo-600 underline hover:text-indigo-700 dark:text-indigo-400"
+              >
+                load a DistriDash example
+              </button>
+            </p>
+          ) : (
+            <p className="mt-3 text-[11px] text-zinc-500 dark:text-zinc-400">
+              Click any region to edit · Safe zones automatically stripped on PDF/ZIP export
+            </p>
+          )}
         </div>
       </div>
     </div>

@@ -111,6 +111,8 @@ export function BrandKitPanel() {
           )}
         </button>
         <input
+          id="brand-avatar-file"
+          name="brand-avatar-file"
           ref={avatarInputRef}
           type="file"
           accept="image/*"
@@ -159,11 +161,13 @@ export function BrandKitPanel() {
       {/* Display Name / Handle / Website / Bio */}
       <div className="grid grid-cols-2 gap-1.5 text-[11px]">
         <input
+          id="brand-display-name"
+          name="brand-display-name"
           type="text"
           aria-label="Display name"
           value={activeKit.displayName}
           onChange={(e) => updateActiveBrandKit({ displayName: e.target.value })}
-          placeholder="Display Name"
+          placeholder="Your Display Name"
           className="studio-focus h-7 rounded px-2 text-[11px]"
           style={{
             backgroundColor: 'var(--surface-canvas)',
@@ -171,11 +175,13 @@ export function BrandKitPanel() {
           }}
         />
         <input
+          id="brand-handle"
+          name="brand-handle"
           type="text"
           aria-label="Social handle"
           value={activeKit.handle}
           onChange={(e) => updateActiveBrandKit({ handle: e.target.value })}
-          placeholder="@handle"
+          placeholder="@yourhandle"
           className="studio-focus h-7 rounded px-2 text-[11px]"
           style={{
             backgroundColor: 'var(--surface-canvas)',
@@ -183,11 +189,13 @@ export function BrandKitPanel() {
           }}
         />
         <input
+          id="brand-website"
+          name="brand-website"
           type="text"
           aria-label="Website domain"
           value={activeKit.website}
           onChange={(e) => updateActiveBrandKit({ website: e.target.value })}
-          placeholder="example.com"
+          placeholder="yourdomain.com"
           className="studio-focus col-span-2 h-7 rounded px-2 text-[11px]"
           style={{
             backgroundColor: 'var(--surface-canvas)',
@@ -238,6 +246,8 @@ export function BrandKitPanel() {
             <Upload className="h-3 w-3" />
           </button>
           <input
+            id="brand-kit-json-file"
+            name="brand-kit-json-file"
             ref={kitJsonInputRef}
             type="file"
             accept=".json,application/json"

@@ -47,18 +47,38 @@ describe('Platform Specifications, Attribution URLs, SEO Spokes & Undoable Store
     expect(resolveBootPreset('?preset=safe-zone-checker').deckPatch.showMockPlatformUi).toBe(true);
   });
 
-  it('supports unlimited slides, default 8-slide deck, hide/reorder, and single-click Undo/Redo', () => {
+  it('starts clean without annoying prefilled copy, loads DistriDash example on demand, and supports undo/hide', () => {
     const store = useCarouselStore.getState();
     store.resetDeck();
     useCarouselStore.temporal.getState().clear();
 
+    // Default state starts with 5 completely clean blank slides (0 prefilled words)
+    expect(useCarouselStore.getState().deck.slides.length).toBe(5);
+    expect(useCarouselStore.getState().deck.slides[0]!.headline).toBe('');
+    expect(useCarouselStore.getState().deck.slides[1]!.indexLabel).toBe('');
+    expect(useCarouselStore.getState().deck.slides[1]!.mythLabel).toBe('');
+    expect(useCarouselStore.getState().deck.captionText).toBe('');
+
+    // Clicking "Try Example" populates 8 realistic DistriDash slides and restores cleanly on Undo
+    store.loadExampleDeck();
     expect(useCarouselStore.getState().deck.slides.length).toBe(8);
+    expect(useCarouselStore.getState().deck.slides[7]!.ctaUrl).toBe('https://distridash.com');
+    useCarouselStore.temporal.getState().undo();
+    expect(useCarouselStore.getState().deck.slides.length).toBe(5);
+    expect(useCarouselStore.getState().deck.slides[0]!.headline).toBe('');
+
+    // Switching CarouselTemplate changes visual style without altering any slide copy
+    store.updateActiveSlide({ headline: 'Keep This Exact Copy' });
+    store.applyTemplate('swiss-bold');
+    expect(useCarouselStore.getState().deck.templateId).toBe('swiss-bold');
+    expect(useCarouselStore.getState().brandKits[0]!.backgroundColor).toBe('#F4F4F0');
+    expect(useCarouselStore.getState().deck.slides[0]!.headline).toBe('Keep This Exact Copy');
 
     // Unlimited slide creation beyond freemium 5-slide caps
     for (let i = 0; i < 6; i++) {
       store.addSlide();
     }
-    expect(useCarouselStore.getState().deck.slides.length).toBe(14);
+    expect(useCarouselStore.getState().deck.slides.length).toBe(11);
 
     // Reorder + Hide + Undo verification
     const firstId = useCarouselStore.getState().deck.slides[0]!.id;

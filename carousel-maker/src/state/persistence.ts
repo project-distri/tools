@@ -2,10 +2,10 @@ import { get, set } from 'idb-keyval';
 import { createDefaultBrandKit, createInitialDeck } from '../presets/starterDeck';
 import type { BrandKit, CarouselDeck } from '../types/carousel';
 
-const IDB_BRAND_KITS_KEY = 'distridash_carousel_brand_kits_v1';
-const IDB_DECK_KEY = 'distridash_carousel_deck_v1';
-const LS_BRAND_KITS_KEY = 'dd_carousel_kits_v1';
-const LS_DECK_KEY = 'dd_carousel_deck_v1';
+const IDB_BRAND_KITS_KEY = 'distridash_carousel_brand_kits_v3';
+const IDB_DECK_KEY = 'distridash_carousel_deck_v3';
+const LS_BRAND_KITS_KEY = 'dd_carousel_kits_v3';
+const LS_DECK_KEY = 'dd_carousel_deck_v3';
 
 export interface StudioBackupPayload {
   version: 1;
@@ -15,6 +15,16 @@ export interface StudioBackupPayload {
 }
 
 export async function loadPersistedBrandKits(): Promise<BrandKit[]> {
+  // Clean up legacy v1 keys containing prefilled starter persona
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem('dd_carousel_kits_v1');
+      localStorage.removeItem('dd_carousel_deck_v1');
+      localStorage.removeItem('dd_carousel_kits_v2');
+      localStorage.removeItem('dd_carousel_deck_v2');
+    } catch {}
+  }
+
   try {
     const idb = await get<BrandKit[]>(IDB_BRAND_KITS_KEY);
     if (Array.isArray(idb) && idb.length > 0) return idb;

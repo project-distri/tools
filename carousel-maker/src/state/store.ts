@@ -2,8 +2,8 @@ import { create } from 'zustand';
 import { temporal } from 'zundo';
 import { immer } from 'zustand/middleware/immer';
 import { autoFixBrandContrast } from '../engine/contrast';
-import { createDefaultBrandKit, createEmptySlide, createInitialDeck } from '../presets/starterDeck';
-import { getThemePreset } from '../presets/themes';
+import { createDefaultBrandKit, createEmptySlide, createExampleDeckAndBrand, createInitialDeck } from '../presets/starterDeck';
+import { getCarouselTemplate } from '../templates/registry';
 import type { BrandKit, CarouselDeck, SlideItem } from '../types/carousel';
 
 export type LeftRailTab = 'outline' | 'caption';
@@ -32,7 +32,7 @@ export interface CarouselStoreState {
   reorderSlides: (fromIndex: number, toIndex: number) => void;
   replaceSlides: (slides: SlideItem[], deckTitle?: string) => void;
 
-  applyEditorialTheme: (themeId: string) => void;
+  applyTemplate: (templateId: string) => void;
   updateActiveBrandKit: (patch: Partial<BrandKit>) => void;
   createBrandKit: (name?: string) => void;
   selectBrandKit: (id: string) => void;
@@ -41,6 +41,7 @@ export interface CarouselStoreState {
 
   restoreBackup: (deck: CarouselDeck, brandKits: BrandKit[]) => void;
   hydrateState: (deck: CarouselDeck, brandKits: BrandKit[]) => void;
+  loadExampleDeck: () => void;
   resetDeck: () => void;
   setUi: (patch: Partial<CarouselStoreState['ui']>) => void;
 }
@@ -167,19 +168,19 @@ export const useCarouselStore = create<CarouselStoreState>()(
           if (deckTitle) draft.deck.title = deckTitle;
         }),
 
-      applyEditorialTheme: (themeId) =>
+      applyTemplate: (templateId) =>
         set((draft) => {
-          const theme = getThemePreset(themeId);
-          draft.deck.themePresetId = theme.id;
+          const tpl = getCarouselTemplate(templateId);
+          draft.deck.templateId = tpl.id;
           const kit = draft.brandKits.find((k) => k.id === draft.deck.brandKitId) ?? draft.brandKits[0];
           if (kit) {
-            kit.backgroundColor = theme.backgroundColor;
-            kit.surfaceColor = theme.surfaceColor;
-            kit.textColor = theme.textColor;
-            kit.accentColor = theme.accentColor;
-            kit.texture = theme.texture;
-            kit.fontPairingId = theme.fontPairingId;
-            kit.emphasisStyle = theme.emphasisStyle;
+            kit.backgroundColor = tpl.palette.background;
+            kit.surfaceColor = tpl.palette.surface;
+            kit.textColor = tpl.palette.text;
+            kit.accentColor = tpl.palette.accent;
+            kit.texture = tpl.chrome.texture;
+            kit.fontPairingId = tpl.chrome.fontPairingId;
+            kit.emphasisStyle = tpl.chrome.emphasisStyle;
           }
         }),
 
@@ -243,6 +244,21 @@ export const useCarouselStore = create<CarouselStoreState>()(
         set((draft) => {
           draft.deck = deck;
           draft.brandKits = brandKits;
+        }),
+
+      loadExampleDeck: () =>
+        set((draft) => {
+          const ex = createExampleDeckAndBrand();
+          draft.deck.title = ex.title;
+          draft.deck.templateId = 'obsidian-glass';
+          draft.deck.slides = ex.slides;
+          draft.deck.activeSlideId = ex.slides[0]!.id;
+          draft.deck.captionText = ex.captionText;
+          const kit =
+            draft.brandKits.find((k) => k.id === draft.deck.brandKitId) ?? draft.brandKits[0];
+          if (kit) {
+            Object.assign(kit, ex.brandPatch);
+          }
         }),
 
       resetDeck: () =>
