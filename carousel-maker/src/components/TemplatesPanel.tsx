@@ -136,14 +136,63 @@ export function TemplatesPanel() {
         </div>
       </div>
 
-      {/* Collapsible Palette, Texture & Swipe Polish Overrides */}
+      {/* Quick Deck Display Toggles (always visible) */}
+      <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+        <button
+          type="button"
+          onClick={() =>
+            setDeck((d) => {
+              d.showProgressBar = !d.showProgressBar;
+            })
+          }
+          className={`rounded-lg border px-2 py-1.5 font-medium transition ${
+            deck.showProgressBar
+              ? 'border-indigo-600 bg-indigo-50/80 text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300'
+              : 'border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400'
+          }`}
+        >
+          Progress Bar
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            setDeck((d) => {
+              d.showSwipeCue = !d.showSwipeCue;
+            })
+          }
+          className={`rounded-lg border px-2 py-1.5 font-medium transition ${
+            deck.showSwipeCue
+              ? 'border-indigo-600 bg-indigo-50/80 text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300'
+              : 'border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400'
+          }`}
+        >
+          Swipe → Cue
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            setDeck((d) => {
+              d.autoFitText = !d.autoFitText;
+            })
+          }
+          className={`rounded-lg border px-2 py-1.5 font-medium transition ${
+            deck.autoFitText
+              ? 'border-indigo-600 bg-indigo-50/80 text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-300'
+              : 'border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400'
+          }`}
+        >
+          Auto-Fit Text
+        </button>
+      </div>
+
+      {/* Collapsible Palette, Texture & Typography Overrides */}
       <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950/60">
         <button
           type="button"
           onClick={() => setShowCustomize((v) => !v)}
           className="flex w-full items-center justify-between text-xs font-semibold text-zinc-800 dark:text-zinc-200"
         >
-          <span>Fine-Tune Colors, Texture &amp; Polish</span>
+          <span>Fine-Tune Colors, Texture &amp; Fonts</span>
           <span className="text-[11px] text-indigo-600 dark:text-indigo-400">
             {showCustomize ? 'Hide' : 'Customize'}
           </span>
@@ -274,52 +323,6 @@ export function TemplatesPanel() {
                   </option>
                 ))}
               </select>
-            </div>
-
-            {/* Polish Toggles */}
-            <div className="space-y-1.5 border-t border-zinc-200 pt-2.5 text-[11px] dark:border-zinc-800">
-              <label className="flex items-center justify-between">
-                <span className="text-zinc-600 dark:text-zinc-400">Progress Indicator</span>
-                <input
-                  id="polish-progress-bar"
-                  name="polish-progress-bar"
-                  type="checkbox"
-                  checked={deck.showProgressBar}
-                  onChange={(e) =>
-                    setDeck((d) => {
-                      d.showProgressBar = e.target.checked;
-                    })
-                  }
-                />
-              </label>
-              <label className="flex items-center justify-between">
-                <span className="text-zinc-600 dark:text-zinc-400">&ldquo;Swipe →&rdquo; Edge Cue</span>
-                <input
-                  id="polish-swipe-cue"
-                  name="polish-swipe-cue"
-                  type="checkbox"
-                  checked={deck.showSwipeCue}
-                  onChange={(e) =>
-                    setDeck((d) => {
-                      d.showSwipeCue = e.target.checked;
-                    })
-                  }
-                />
-              </label>
-              <label className="flex items-center justify-between">
-                <span className="text-zinc-600 dark:text-zinc-400">Auto-Fit Long Copy</span>
-                <input
-                  id="polish-auto-fit"
-                  name="polish-auto-fit"
-                  type="checkbox"
-                  checked={deck.autoFitText}
-                  onChange={(e) =>
-                    setDeck((d) => {
-                      d.autoFitText = e.target.checked;
-                    })
-                  }
-                />
-              </label>
             </div>
           </div>
         )}

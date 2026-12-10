@@ -4,6 +4,7 @@ import {
   parseCsvRows,
   parseCsvToSlides,
   parseMarkdownOutlineToSlides,
+  serializeSlidesToMarkdown,
 } from '../engine/parsers';
 
 describe('Markdown Outline & CSV Bulk Importers', () => {
@@ -43,6 +44,11 @@ CTA: https://example.com/start`;
     expect(slides[3]!.checklistItems.length).toBe(3);
     expect(slides[4]!.archetype).toBe('cta-qr');
     expect(slides[4]!.ctaUrl).toBe('https://example.com/start');
+
+    const serialized = serializeSlidesToMarkdown(slides);
+    expect(serialized).toContain('# Launch Faster With **Zero Clutter**');
+    const reparsed = parseMarkdownOutlineToSlides(serialized);
+    expect(reparsed.length).toBe(slides.length);
   });
 
   it('splits by # Heading boundaries when --- delimiters are omitted', () => {

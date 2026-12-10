@@ -11,7 +11,7 @@ export function buildTrackedCtaUrl(
   trackWithDistriDash: boolean
 ): string {
   const trimmed = rawUrl.trim();
-  if (!trimmed) return 'https://example.com';
+  if (!trimmed) return '';
   const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   if (!trackWithDistriDash) return withProtocol;
 
@@ -39,6 +39,24 @@ export function buildTrackedCtaUrl(
   }
 }
 
+/**
+ * Formats CTA URL cleanly for slide display (strips protocol and noisy UTM params already encoded in QR).
+ */
+export function formatDisplayCtaUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProtocol);
+    const path = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+    const combined = `${parsed.host}${path}`;
+    return combined.length > 44 ? `${combined.slice(0, 41)}…` : combined;
+  } catch {
+    const stripped = trimmed.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    return stripped.length > 44 ? `${stripped.slice(0, 41)}…` : stripped;
+  }
+}
+
 export interface QrMatrix {
   size: number;
   modules: Uint8Array;
@@ -56,8 +74,19 @@ export async function generateQrMatrix(url: string): Promise<QrMatrix | null> {
   if (cached) return cached;
 
   try {
-    const QRCode = await import('qrcode');
-    const created = QRCode.create(key, { errorCorrectionLevel: 'M' });
+    const mod = (await import('qrcode')) as unknown as {
+      create?: (text: string, opts?: { errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H' }) => {
+        modules: { size: number; data: ArrayLike<number> };
+      };
+      default?: {
+        create?: (text: string, opts?: { errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H' }) => {
+          modules: { size: number; data: ArrayLike<number> };
+        };
+      };
+    };
+    const createFn = mod.create ?? mod.default?.create;
+    if (!createFn) return null;
+    const created = createFn(key, { errorCorrectionLevel: 'M' });
     const matrix: QrMatrix = {
       size: created.modules.size,
       modules: new Uint8Array(created.modules.data),

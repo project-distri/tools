@@ -1,10 +1,16 @@
 import {
   AlertTriangle,
   BarChart3,
+  BookOpen,
   Bot,
+  Check,
   CheckCircle2,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Columns2,
+  Copy,
+  CopyPlus,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
@@ -16,7 +22,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { buildTrackedCtaUrl } from '../../engine/qrHelper';
 import { fileToBase64DataUrl } from '../../state/persistence';
 import { useCarouselStore } from '../../state/store';
@@ -39,17 +45,28 @@ interface OutlineEditorProps {
 
 export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
   const deck = useCarouselStore((s) => s.deck);
+  const brandKits = useCarouselStore((s) => s.brandKits);
   const focusField = useCarouselStore((s) => s.ui.focusField);
   const updateActiveSlide = useCarouselStore((s) => s.updateActiveSlide);
+  const setActiveSlide = useCarouselStore((s) => s.setActiveSlide);
+  const addSlide = useCarouselStore((s) => s.addSlide);
+  const duplicateSlide = useCarouselStore((s) => s.duplicateSlide);
+  const deleteSlide = useCarouselStore((s) => s.deleteSlide);
   const setDeck = useCarouselStore((s) => s.setDeck);
   const setUi = useCarouselStore((s) => s.setUi);
 
-  const slide =
-    deck.slides.find((s) => s.id === deck.activeSlideId) ?? deck.slides[0]!;
+  const activeKit = brandKits.find((k) => k.id === deck.brandKitId) ?? brandKits[0]!;
+  const activeSlideIdx = Math.max(
+    0,
+    deck.slides.findIndex((s) => s.id === deck.activeSlideId)
+  );
+  const slide = deck.slides[activeSlideIdx] ?? deck.slides[0]!;
 
   const headlineRef = useRef<HTMLTextAreaElement | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
   const slideImageRef = useRef<HTMLInputElement | null>(null);
+  const checklistRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const [copiedCta, setCopiedCta] = useState(false);
 
   useEffect(() => {
     if (focusField === 'headline') {
@@ -90,8 +107,86 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
 
   return (
     <div className="space-y-3 p-3">
-      {/* Quick Importers Toolbar */}
-      <div className="grid grid-cols-3 gap-1.5">
+      {/* Inline Slide Navigator Bar (prevents bouncing back and forth to bottom filmstrip) */}
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/90 bg-zinc-50/80 px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-950/60">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={activeSlideIdx === 0}
+            aria-label="Previous slide"
+            onClick={() => {
+              const prev = deck.slides[activeSlideIdx - 1];
+              if (prev) setActiveSlide(prev.id);
+            }}
+            className="studio-focus rounded-md p-1 text-zinc-600 transition hover:bg-zinc-200/70 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <span className="font-mono-num px-1 text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+            Slide {activeSlideIdx + 1} / {deck.slides.length}
+          </span>
+          <button
+            type="button"
+            disabled={activeSlideIdx >= deck.slides.length - 1}
+            aria-label="Next slide"
+            onClick={() => {
+              const next = deck.slides[activeSlideIdx + 1];
+              if (next) setActiveSlide(next.id);
+            }}
+            className="studio-focus rounded-md p-1 text-zinc-600 transition hover:bg-zinc-200/70 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => addSlide(slide.id)}
+            title="Insert new slide after current"
+            className="studio-focus inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300"
+          >
+            <Plus className="h-3 w-3" />
+            <span>Add</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => duplicateSlide(slide.id)}
+            aria-label="Duplicate active slide"
+            title="Duplicate current slide"
+            className="studio-focus rounded-md p-1 text-zinc-500 transition hover:bg-zinc-200/70 dark:text-zinc-400 dark:hover:bg-zinc-800"
+          >
+            <CopyPlus className="h-3.5 w-3.5" />
+          </button>
+          {deck.slides.length > 1 && (
+            <button
+              type="button"
+              onClick={() => deleteSlide(slide.id)}
+              aria-label="Delete active slide"
+              title="Delete current slide"
+              className="studio-focus rounded-md p-1 text-rose-500 transition hover:bg-rose-500/10"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Quick Importers & Blueprints Toolbar */}
+      <div className="grid grid-cols-4 gap-1.5">
+        <button
+          type="button"
+          onClick={() => setUi({ blueprintModalOpen: true })}
+          className="studio-focus flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition hover:opacity-90"
+          style={{
+            backgroundColor: 'var(--surface-raised)',
+            border: '1px solid var(--border-hairline)',
+          }}
+        >
+          <BookOpen className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+          <span>Blueprints</span>
+        </button>
+
         <button
           type="button"
           onClick={() => setUi({ markdownModalOpen: true })}
@@ -128,7 +223,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
           }}
         >
           <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
-          <span>CSV Bulk</span>
+          <span>CSV</span>
         </button>
       </div>
 
@@ -364,20 +459,36 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
         )}
 
         {slide.archetype === 'myth-vs-fact' ? (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div>
-              <label
-                htmlFor="slide-myth-label"
-                className="mb-1 block text-[11px] font-medium text-rose-400"
-              >
-                Left / Avoid Card ({slide.mythLabel || 'Avoid'})
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="slide-myth-title"
+                  className="text-[11px] font-medium text-rose-500"
+                >
+                  Left Card Title &amp; Copy
+                </label>
+                <input
+                  id="slide-myth-title"
+                  name="slide-myth-title"
+                  type="text"
+                  value={slide.mythLabel}
+                  placeholder="Avoid"
+                  onChange={(e) => updateActiveSlide({ mythLabel: e.target.value })}
+                  className="studio-focus h-6 w-28 rounded px-1.5 text-[10px] font-semibold"
+                  style={{
+                    backgroundColor: 'var(--surface-canvas)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                />
+              </div>
               <textarea
                 id="slide-myth-label"
                 rows={2}
                 value={slide.mythText}
+                placeholder="Describe the old way or pitfall..."
                 onChange={(e) => updateActiveSlide({ mythText: e.target.value })}
-                className="studio-focus w-full resize-none rounded-lg px-2.5 py-1.5 text-xs"
+                className="studio-focus w-full resize-none rounded-lg px-2.5 py-1.5 text-xs placeholder:opacity-50"
                 style={{
                   backgroundColor: 'var(--surface-canvas)',
                   border: '1px solid var(--border-hairline)',
@@ -385,18 +496,34 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
               />
             </div>
             <div>
-              <label
-                htmlFor="slide-fact-label"
-                className="mb-1 block text-[11px] font-medium text-emerald-400"
-              >
-                Right / Recommended Card ({slide.factLabel || 'Recommended'})
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="slide-fact-title"
+                  className="text-[11px] font-medium text-emerald-500"
+                >
+                  Right Card Title &amp; Copy
+                </label>
+                <input
+                  id="slide-fact-title"
+                  name="slide-fact-title"
+                  type="text"
+                  value={slide.factLabel}
+                  placeholder="Do This"
+                  onChange={(e) => updateActiveSlide({ factLabel: e.target.value })}
+                  className="studio-focus h-6 w-28 rounded px-1.5 text-[10px] font-semibold"
+                  style={{
+                    backgroundColor: 'var(--surface-canvas)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                />
+              </div>
               <textarea
                 id="slide-fact-label"
                 rows={2}
                 value={slide.factText}
+                placeholder="Describe the recommended approach..."
                 onChange={(e) => updateActiveSlide({ factText: e.target.value })}
-                className="studio-focus w-full resize-none rounded-lg px-2.5 py-1.5 text-xs"
+                className="studio-focus w-full resize-none rounded-lg px-2.5 py-1.5 text-xs placeholder:opacity-50"
                 style={{
                   backgroundColor: 'var(--surface-canvas)',
                   border: '1px solid var(--border-hairline)',
@@ -408,14 +535,14 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                Checklist Rows (up to 5)
+                Checklist Rows (up to 5 · Enter adds next)
               </span>
               {slide.checklistItems.length < 5 && (
                 <button
                   type="button"
                   onClick={() =>
                     updateActiveSlide({
-                      checklistItems: [...slide.checklistItems, 'Next actionable point'],
+                      checklistItems: [...slide.checklistItems, ''],
                     })
                   }
                   className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium"
@@ -428,16 +555,29 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
             {slide.checklistItems.map((item, idx) => (
               <div key={idx} className="flex items-center gap-1.5">
                 <input
+                  ref={(el) => {
+                    checklistRefs.current[idx] = el;
+                  }}
                   id={`checklist-row-${idx}`}
                   name={`checklist-row-${idx}`}
                   type="text"
                   aria-label={`Checklist item ${idx + 1}`}
                   value={item}
-                  placeholder={`Step ${idx + 1}...`}
+                  placeholder={`Item ${idx + 1}...`}
                   onChange={(e) => {
                     const next = [...slide.checklistItems];
                     next[idx] = e.target.value;
                     updateActiveSlide({ checklistItems: next });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    if (idx + 1 < slide.checklistItems.length) {
+                      checklistRefs.current[idx + 1]?.focus();
+                    } else if (slide.checklistItems.length < 5) {
+                      updateActiveSlide({ checklistItems: [...slide.checklistItems, ''] });
+                      setTimeout(() => checklistRefs.current[idx + 1]?.focus(), 20);
+                    }
                   }}
                   className="studio-focus h-8 flex-1 rounded-lg px-2.5 text-xs placeholder:opacity-50"
                   style={{
@@ -590,13 +730,24 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
             </div>
 
             <div>
-              <label
-                htmlFor="cta-url-input"
-                className="mb-1 block text-[11px] font-medium"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Destination URL
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label
+                  htmlFor="cta-url-input"
+                  className="text-[11px] font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Destination URL
+                </label>
+                {!slide.ctaUrl.trim() && activeKit.website.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => updateActiveSlide({ ctaUrl: activeKit.website.trim() })}
+                    className="text-[10px] font-semibold text-indigo-600 underline dark:text-indigo-400"
+                  >
+                    Use {activeKit.website.trim()}
+                  </button>
+                )}
+              </div>
               <input
                 id="cta-url-input"
                 name="cta-url-input"
@@ -647,21 +798,48 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
               </span>
             </label>
 
-            {slide.trackWithDistriDash && (
+            {trackedCta ? (
               <div className="space-y-1 text-[10px]">
-                <div className="truncate font-mono-num opacity-80" title={trackedCta}>
-                  QR Target: {trackedCta}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 truncate font-mono-num opacity-80" title={trackedCta}>
+                    QR encodes: {trackedCta}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(trackedCta);
+                        setCopiedCta(true);
+                        setTimeout(() => setCopiedCta(false), 1500);
+                      } catch {
+                        // Clipboard unavailable
+                      }
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    style={{ backgroundColor: 'var(--surface-canvas)' }}
+                  >
+                    {copiedCta ? <Check className="h-2.5 w-2.5 text-emerald-500" /> : <Copy className="h-2.5 w-2.5" />}
+                    <span>{copiedCta ? 'Copied' : 'Copy'}</span>
+                  </button>
                 </div>
-                <a
-                  href="https://distridash.com/?utm_source=tools&utm_medium=carousel_cta&utm_campaign=carousel_maker"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-block font-semibold underline"
-                  style={{ color: 'var(--accent-primary)' }}
-                >
-                  Open DistriDash Attribution Dashboard →
-                </a>
+                {slide.trackWithDistriDash && (
+                  <a
+                    href="https://distridash.com/?utm_source=tools&utm_medium=carousel_cta&utm_campaign=carousel_maker"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block font-semibold underline"
+                    style={{ color: 'var(--accent-primary)' }}
+                  >
+                    Open DistriDash Attribution Dashboard →
+                  </a>
+                )}
               </div>
+            ) : (
+              slide.ctaShowQr && (
+                <div className="text-[10px] text-amber-600 dark:text-amber-400">
+                  Enter a Destination URL above to generate your scannable static QR code.
+                </div>
+              )
             )}
           </div>
         )}

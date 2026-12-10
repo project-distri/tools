@@ -44,7 +44,7 @@ export function parseMarkdownOutlineToSlides(rawInput: string): SlideItem[] {
 
     const urlMatch = chunk.match(/https?:\/\/[^\s)]+/i);
     const ctaLineIdx = lines.findIndex((l) => /^(?:cta|link|url)\s*:/i.test(l));
-    let extractedCtaUrl = urlMatch ? urlMatch[0] : 'https://example.com';
+    let extractedCtaUrl = urlMatch ? urlMatch[0] : '';
     if (ctaLineIdx >= 0) {
       const afterColon = lines[ctaLineIdx]!.replace(/^(?:cta|link|url)\s*:/i, '').trim();
       if (afterColon) {
@@ -131,10 +131,44 @@ export function parseMarkdownOutlineToSlides(rawInput: string): SlideItem[] {
         checklistItems.length > 0
           ? checklistItems
           : createEmptySlide(makeSlideId(idx)).checklistItems,
+      ctaButtonText: archetype === 'cta-qr' && extractedCtaUrl ? 'Learn More →' : '',
       ctaUrl: extractedCtaUrl,
       ctaShowQr: archetype === 'cta-qr',
     });
   });
+}
+
+/**
+ * Serializes existing carousel slides back into clean `---` Markdown for rapid bulk editing.
+ */
+export function serializeSlidesToMarkdown(slides: SlideItem[]): string {
+  return slides
+    .map((s) => {
+      const lines: string[] = [];
+      const prefix = s.archetype === 'classic-point' && s.indexLabel.trim() ? `${s.indexLabel.trim()}. ` : '';
+      const head =
+        s.archetype === 'big-stat' &&
+        s.statValue.trim() &&
+        !s.headline.trim().toLowerCase().startsWith(s.statValue.trim().toLowerCase())
+          ? `${s.statValue.trim()} ${s.headline.trim()}`.trim()
+          : s.headline.trim() || 'Slide Headline';
+      lines.push(`# ${prefix}${head}`);
+      if (s.archetype === 'checklist') {
+        for (const item of s.checklistItems) {
+          if (item.trim()) lines.push(`- [ ] ${item.trim()}`);
+        }
+      } else if (s.archetype === 'myth-vs-fact') {
+        lines.push(`${s.mythLabel || 'Avoid'}: ${s.mythText || ''}`);
+        lines.push(`${s.factLabel || 'Do'}: ${s.factText || ''}`);
+      } else if (s.body.trim()) {
+        lines.push(s.body.trim());
+      }
+      if (s.archetype === 'cta-qr' && s.ctaUrl.trim()) {
+        lines.push(`CTA: ${s.ctaUrl.trim()}`);
+      }
+      return lines.join('\n');
+    })
+    .join('\n\n---\n\n');
 }
 
 /**

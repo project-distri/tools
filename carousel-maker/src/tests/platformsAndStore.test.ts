@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { estimatePdfSizeMb } from '../engine/exporter';
-import { buildTrackedCtaUrl } from '../engine/qrHelper';
+import { buildTrackedCtaUrl, formatDisplayCtaUrl, generateQrMatrix } from '../engine/qrHelper';
 import { getPlatformSpec, PLATFORM_SPECS } from '../presets/platforms';
+import { DECK_BLUEPRINTS } from '../presets/starterDeck';
 import { resolveBootPreset } from '../state/bootPresets';
 import { useCarouselStore } from '../state/store';
 
@@ -29,7 +30,17 @@ describe('Platform Specifications, Attribution URLs, SEO Spokes & Undoable Store
     expect(estimatePdfSizeMb(20)).toBeLessThan(15);
   });
 
-  it('appends GA4/DistriDash UTMs only when explicit attribution toggle is enabled', () => {
+  it('appends GA4/DistriDash UTMs only when explicit attribution toggle is enabled', async () => {
+    expect(buildTrackedCtaUrl('', 'linkedin-4x5', 'Launch Guide', true)).toBe('');
+    expect(formatDisplayCtaUrl('https://distridash.com/?utm_source=linkedin&utm_medium=carousel')).toBe(
+      'distridash.com'
+    );
+
+    const qr = await generateQrMatrix('https://distridash.com');
+    expect(qr).not.toBeNull();
+    expect(qr!.size).toBeGreaterThanOrEqual(21);
+    expect(qr!.modules.length).toBe(qr!.size * qr!.size);
+
     const clean = buildTrackedCtaUrl('https://acme.io/demo', 'linkedin-4x5', 'Launch Guide', false);
     expect(clean).toBe('https://acme.io/demo');
 
@@ -74,11 +85,19 @@ describe('Platform Specifications, Attribution URLs, SEO Spokes & Undoable Store
     expect(useCarouselStore.getState().brandKits[0]!.backgroundColor).toBe('#F4F4F0');
     expect(useCarouselStore.getState().deck.slides[0]!.headline).toBe('Keep This Exact Copy');
 
-    // Unlimited slide creation beyond freemium 5-slide caps
+    // Unlimited slide creation beyond freemium 5-slide caps (clean blank slides)
     for (let i = 0; i < 6; i++) {
       store.addSlide();
     }
     expect(useCarouselStore.getState().deck.slides.length).toBe(11);
+    expect(useCarouselStore.getState().deck.slides[10]!.headline).toBe('');
+
+    // Blueprint deck assembly
+    const bp = DECK_BLUEPRINTS[0]!;
+    store.applyBlueprint(bp.buildSlides(false));
+    expect(useCarouselStore.getState().deck.slides.length).toBe(bp.slidesCount);
+    expect(useCarouselStore.getState().deck.slides[0]!.archetype).toBe('cover-hook');
+    expect(useCarouselStore.getState().deck.slides[bp.slidesCount - 1]!.archetype).toBe('cta-qr');
 
     // Reorder + Hide + Undo verification
     const firstId = useCarouselStore.getState().deck.slides[0]!.id;

@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useState } from 'react';
-import { parseMarkdownOutlineToSlides } from '../../engine/parsers';
+import { parseMarkdownOutlineToSlides, serializeSlidesToMarkdown } from '../../engine/parsers';
 import { useCarouselStore } from '../../state/store';
 
 const SAMPLE_MD = `# How **Solo Founders** Ship 10x Faster
@@ -27,6 +27,7 @@ CTA: https://example.com`;
 
 export function MarkdownImportModal() {
   const open = useCarouselStore((s) => s.ui.markdownModalOpen);
+  const slides = useCarouselStore((s) => s.deck.slides);
   const replaceSlides = useCarouselStore((s) => s.replaceSlides);
   const setUi = useCarouselStore((s) => s.setUi);
   const [text, setText] = useState(SAMPLE_MD);
@@ -72,10 +73,19 @@ export function MarkdownImportModal() {
           }}
         />
 
-        <div className="mt-4 flex items-center justify-between">
-          <span className="text-xs" style={{ color: 'var(--status-success)' }}>
-            Detected <strong>{previewSlides.length}</strong> slides
-          </span>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs" style={{ color: 'var(--status-success)' }}>
+              Detected <strong>{previewSlides.length}</strong> slides
+            </span>
+            <button
+              type="button"
+              onClick={() => setText(serializeSlidesToMarkdown(slides))}
+              className="rounded-lg border border-zinc-200 px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              Load Current Deck
+            </button>
+          </div>
 
           <div className="flex gap-2">
             <button

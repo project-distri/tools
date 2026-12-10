@@ -13,6 +13,7 @@ export interface CarouselStoreState {
   brandKits: BrandKit[];
   ui: {
     leftTab: LeftRailTab;
+    blueprintModalOpen: boolean;
     markdownModalOpen: boolean;
     byoAiOpen: boolean;
     csvModalOpen: boolean;
@@ -31,6 +32,7 @@ export interface CarouselStoreState {
   deleteSlide: (slideId: string) => void;
   reorderSlides: (fromIndex: number, toIndex: number) => void;
   replaceSlides: (slides: SlideItem[], deckTitle?: string) => void;
+  applyBlueprint: (slides: SlideItem[]) => void;
 
   applyTemplate: (templateId: string) => void;
   updateActiveBrandKit: (patch: Partial<BrandKit>) => void;
@@ -58,6 +60,7 @@ export const useCarouselStore = create<CarouselStoreState>()(
       brandKits: [initialKit],
       ui: {
         leftTab: 'outline',
+        blueprintModalOpen: false,
         markdownModalOpen: false,
         byoAiOpen: false,
         csvModalOpen: false,
@@ -98,11 +101,8 @@ export const useCarouselStore = create<CarouselStoreState>()(
             : draft.deck.slides.length - 1;
           const insertAt = idx >= 0 ? idx + 1 : draft.deck.slides.length;
           const newId = `slide-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-          const nextNum = String(insertAt).padStart(2, '0');
           const created = createEmptySlide(newId, {
-            indexLabel: nextNum,
-            eyebrow: `POINT ${nextNum}`,
-            headline: 'New Focused Idea',
+            archetype: 'classic-point',
           });
           draft.deck.slides.splice(insertAt, 0, created);
           draft.deck.activeSlideId = newId;
@@ -166,6 +166,13 @@ export const useCarouselStore = create<CarouselStoreState>()(
           draft.deck.slides = slides;
           draft.deck.activeSlideId = slides[0]!.id;
           if (deckTitle) draft.deck.title = deckTitle;
+        }),
+
+      applyBlueprint: (slides) =>
+        set((draft) => {
+          if (slides.length === 0) return;
+          draft.deck.slides = slides;
+          draft.deck.activeSlideId = slides[0]!.id;
         }),
 
       applyTemplate: (templateId) =>

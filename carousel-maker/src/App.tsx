@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getInitialEmbedTheme, isEmbedMode, subscribeToParentTheme } from '../../shared/embed';
 import { DistriDashBridge } from './components/DistriDashBridge';
 import { ImageToPdfModal } from './components/ImageToPdfModal';
+import { BlueprintModal } from './components/LeftRail/BlueprintModal';
 import { ByoAiDrawer } from './components/LeftRail/ByoAiDrawer';
 import { CaptionComposer } from './components/LeftRail/CaptionComposer';
 import { CsvImportModal } from './components/LeftRail/CsvImportModal';
@@ -263,6 +264,7 @@ export function App() {
         </div>
       </main>
 
+      <BlueprintModal />
       <MarkdownImportModal />
       <ByoAiDrawer />
       <CsvImportModal />

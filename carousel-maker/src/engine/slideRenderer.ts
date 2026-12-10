@@ -11,7 +11,12 @@ import type {
 import { drawRoundedRect, drawSlideBackground } from './backgrounds';
 import { parseHexRgb, relativeLuminance } from './contrast';
 import { countDeckWords } from './parsers';
-import { buildTrackedCtaUrl, generateQrMatrix, type QrMatrix } from './qrHelper';
+import {
+  buildTrackedCtaUrl,
+  formatDisplayCtaUrl,
+  generateQrMatrix,
+  type QrMatrix,
+} from './qrHelper';
 import { fitStyledTextBlock, type WrappedLine } from './textLayout';
 
 export interface RenderedSlideTelemetry {
@@ -230,27 +235,29 @@ function drawQrMatrix(
   y: number,
   sizePx: number
 ): void {
-  const pad = 14;
+  const pad = Math.max(12, Math.round(sizePx * 0.08));
   ctx.save();
   ctx.fillStyle = '#FFFFFF';
   drawRoundedRect(ctx, x, y, sizePx, sizePx, 16);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(15,23,42,0.12)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(15,23,42,0.14)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
   const innerSize = sizePx - pad * 2;
   const cellSize = innerSize / matrix.size;
+  const originX = x + pad;
+  const originY = y + pad;
   ctx.fillStyle = '#09090B';
   for (let row = 0; row < matrix.size; row++) {
+    const y0 = Math.round(originY + row * cellSize);
+    const y1 = Math.round(originY + (row + 1) * cellSize);
+    const mh = Math.max(1, y1 - y0);
     for (let col = 0; col < matrix.size; col++) {
       if (matrix.modules[row * matrix.size + col]) {
-        ctx.fillRect(
-          x + pad + col * cellSize,
-          y + pad + row * cellSize,
-          Math.ceil(cellSize),
-          Math.ceil(cellSize)
-        );
+        const x0 = Math.round(originX + col * cellSize);
+        const x1 = Math.round(originX + (col + 1) * cellSize);
+        ctx.fillRect(x0, y0, Math.max(1, x1 - x0), mh);
       }
     }
   }
@@ -1101,7 +1108,7 @@ export async function renderSlideToCanvas(
       slide.trackWithDistriDash
     );
     const qrMatrix =
-      slide.ctaShowQr && slide.ctaUrl.trim()
+      slide.ctaShowQr && trackedUrl
         ? precomputedQr !== undefined
           ? precomputedQr
           : await generateQrMatrix(trackedUrl)
@@ -1109,28 +1116,50 @@ export async function renderSlideToCanvas(
 
     const headFit = fitStyledTextBlock({
       text: slide.headline,
-      startFontPx: isCompactLandscape ? 42 : 60,
+      startFontPx: isCompactLandscape ? 38 : 58,
       minFontPx: headMinSearch,
       maxWidth: contentW,
-      maxHeight: availH * 0.34,
+      maxHeight: availH * (isCompactLandscape ? 0.28 : 0.32),
       lineHeightRatio: 1.18,
       measure: measureWithFont(headingFont),
     });
     const bodyFit = fitStyledTextBlock({
       text: slide.body,
-      startFontPx: isCompactLandscape ? 24 : 30,
+      startFontPx: isCompactLandscape ? 22 : 30,
       minFontPx: bodyMinSearch,
       maxWidth: contentW,
-      maxHeight: availH * 0.22,
+      maxHeight: availH * (isCompactLandscape ? 0.16 : 0.2),
       lineHeightRatio: 1.35,
       measure: measureWithFont(bodyFont),
     });
     resolvedHeadingPx = headFit.fontSizePx;
     resolvedBodyPx = bodyFit.fontSizePx;
 
-    let y = topContentY + (isCompactLandscape ? 4 : 18);
+    const showCtaIdentity = Boolean(
+      (brandKit.avatarDataUrl ? images.get(brandKit.avatarDataUrl) : undefined) ||
+        brandKit.displayName.trim() ||
+        brandKit.handle.trim() ||
+        brandKit.website.trim()
+    );
+    const desiredCardH = isCompactLandscape
+      ? 210
+      : showCtaIdentity
+        ? 272
+        : 224;
+    const headBlockH = headFit.lines.length * headFit.lineHeightPx;
+    const bodyBlockH = bodyFit.lines.length * bodyFit.lineHeightPx;
+    const eyebrowEstH = slide.eyebrow.trim() ? 48 : 0;
+    const estTotalH =
+      eyebrowEstH +
+      headBlockH +
+      (bodyBlockH > 0 ? 16 + bodyBlockH : 0) +
+      28 +
+      desiredCardH;
+    const verticalSlack = Math.max(0, availH - estTotalH);
+    let y = topContentY + (isCompactLandscape ? 2 : Math.round(verticalSlack * 0.35));
+
     y = drawEyebrow(y, slide.eyebrow);
-    headlineBox = { x: padL, y, w: contentW, h: headFit.lines.length * headFit.lineHeightPx };
+    headlineBox = { x: padL, y, w: contentW, h: headBlockH };
     y = drawStyledLines(
       ctx,
       headFit.lines,
@@ -1144,34 +1173,41 @@ export async function renderSlideToCanvas(
       chrome.emphasisStyle,
       Boolean(chrome.headingUppercase)
     );
-    y += 16;
-    bodyBox = { x: padL, y, w: contentW, h: bodyFit.lines.length * bodyFit.lineHeightPx };
-    y = drawStyledLines(
-      ctx,
-      bodyFit.lines,
-      padL,
-      y,
-      bodyFit.lineHeightPx,
-      bodyFit.fontSizePx,
-      bodyFont,
-      mutedText,
-      palette.accent,
-      chrome.emphasisStyle
-    );
-    y += 28;
+    if (bodyFit.lines.length > 0) {
+      y += 16;
+      bodyBox = { x: padL, y, w: contentW, h: bodyBlockH };
+      y = drawStyledLines(
+        ctx,
+        bodyFit.lines,
+        padL,
+        y,
+        bodyFit.lineHeightPx,
+        bodyFit.fontSizePx,
+        bodyFont,
+        mutedText,
+        palette.accent,
+        chrome.emphasisStyle
+      );
+    }
+    y += isCompactLandscape ? 16 : 28;
 
-    const cardH = Math.max(180, contentBottomY - y);
+    const maxAvailCardH = Math.max(132, contentBottomY - y);
+    const cardH = Math.min(maxAvailCardH, Math.max(isCompactLandscape ? 132 : 210, desiredCardH));
     drawTemplateCard(ctx, padL, y, contentW, cardH, tpl);
 
-    const qrSize = qrMatrix ? Math.min(196, cardH - 40) : 0;
-    const textColW = qrMatrix ? contentW - qrSize - 80 : contentW - 64;
-    const avatarSize = 56;
+    const hasQrSlot = Boolean(qrMatrix || slide.ctaShowQr);
+    const qrSize = hasQrSlot
+      ? Math.max(92, Math.min(isCompactLandscape ? 156 : 204, cardH - 36))
+      : 0;
+    const textColW = hasQrSlot ? contentW - qrSize - 84 : contentW - 64;
+    const avatarSize = isCompactLandscape ? 46 : 56;
     const avatarImg = brandKit.avatarDataUrl ? images.get(brandKit.avatarDataUrl) : undefined;
     const ax = padL + 32;
-    const ay = y + 32;
-    const showCtaIdentity = Boolean(
-      avatarImg || brandKit.displayName.trim() || brandKit.handle.trim() || brandKit.website.trim()
-    );
+    const contentBlockH =
+      (showCtaIdentity ? avatarSize + 24 : 0) +
+      (slide.ctaButtonText.trim() ? 54 : 0) +
+      (slide.ctaUrl.trim() ? 26 : 0);
+    const ay = y + Math.max(22, Math.round((cardH - contentBlockH) / 2));
 
     if (showCtaIdentity) {
       if (avatarImg) {
@@ -1187,7 +1223,7 @@ export async function renderSlideToCanvas(
         ctx.arc(ax + avatarSize / 2, ay + avatarSize / 2, avatarSize / 2, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = getContrastingOnColor(palette.accent);
-        ctx.font = `800 22px ${headingFont}`;
+        ctx.font = `800 ${isCompactLandscape ? 18 : 22}px ${headingFont}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(
@@ -1201,49 +1237,62 @@ export async function renderSlideToCanvas(
       const tx = avatarImg || brandKit.displayName.trim() ? ax + avatarSize + 16 : ax;
       if (brandKit.displayName.trim()) {
         ctx.fillStyle = palette.text;
-        ctx.font = `700 24px ${bodyFont}`;
+        ctx.font = `700 ${isCompactLandscape ? 21 : 24}px ${bodyFont}`;
         ctx.textBaseline = 'top';
         ctx.fillText(brandKit.displayName.trim(), tx, ay + 2);
       }
       ctx.fillStyle = mutedText;
-      ctx.font = `500 20px ${bodyFont}`;
+      ctx.font = `500 ${isCompactLandscape ? 17 : 19}px ${bodyFont}`;
       ctx.fillText(
         [brandKit.handle, brandKit.website].filter(Boolean).join(' · '),
         tx,
-        brandKit.displayName.trim() ? ay + 32 : ay + 14
+        brandKit.displayName.trim() ? ay + (isCompactLandscape ? 26 : 31) : ay + 12
       );
     }
 
     const btnY = showCtaIdentity
-      ? Math.min(y + cardH - 110, ay + avatarSize + 28)
-      : y + Math.max(28, (cardH - 94) / 2);
+      ? ay + avatarSize + 20
+      : ay;
     if (slide.ctaButtonText.trim()) {
       ctx.font = `700 22px ${bodyFont}`;
       const btnW = Math.min(textColW, ctx.measureText(slide.ctaButtonText).width + 44);
       ctx.fillStyle = palette.accent;
-      drawRoundedRect(ctx, ax, btnY, btnW, 54, chrome.cardRadius > 0 ? 14 : 0);
+      drawRoundedRect(ctx, ax, btnY, btnW, 52, chrome.cardRadius > 0 ? 14 : 0);
       ctx.fill();
       ctx.fillStyle = getContrastingOnColor(palette.accent);
       ctx.textBaseline = 'middle';
-      ctx.fillText(slide.ctaButtonText, ax + 22, btnY + 28);
+      ctx.fillText(slide.ctaButtonText, ax + 22, btnY + 27);
     }
 
-    if (slide.ctaUrl.trim()) {
+    const cleanDisplayUrl = formatDisplayCtaUrl(slide.ctaUrl);
+    if (cleanDisplayUrl) {
       ctx.fillStyle = mutedText;
-      ctx.font = `500 18px ${bodyFont}`;
+      ctx.font = `600 18px ${bodyFont}`;
       ctx.textBaseline = 'top';
-      const displayUrl = trackedUrl.replace(/^https?:\/\//i, '').slice(0, 48);
-      ctx.fillText(displayUrl, ax, btnY + 66);
+      const urlY = slide.ctaButtonText.trim() ? btnY + 62 : btnY + 6;
+      ctx.fillText(cleanDisplayUrl, ax, urlY);
     }
 
+    const qx = padL + contentW - qrSize - 28;
+    const qy = y + (cardH - qrSize) / 2;
     if (qrMatrix && qrSize > 80) {
-      drawQrMatrix(
-        ctx,
-        qrMatrix,
-        padL + contentW - qrSize - 28,
-        y + (cardH - qrSize) / 2,
-        qrSize
-      );
+      drawQrMatrix(ctx, qrMatrix, qx, qy, qrSize);
+    } else if (slide.ctaShowQr && qrSize > 80) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, 0.45)`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      drawRoundedRect(ctx, qx, qy, qrSize, qrSize, 14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = mutedText;
+      ctx.font = `600 15px ${bodyFont}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Add URL', qx + qrSize / 2, qy + qrSize / 2 - 10);
+      ctx.fillText('for QR', qx + qrSize / 2, qy + qrSize / 2 + 12);
+      ctx.restore();
+      ctx.textAlign = 'left';
     }
   } else {
     // Classic Point

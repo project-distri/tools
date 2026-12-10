@@ -38,6 +38,13 @@ export function SlideStage({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const telemetryRef = useRef<RenderedSlideTelemetry | null>(null);
   const [zoom, setZoom] = useState<'fit' | '75' | '100'>('fit');
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    const t = setTimeout(() => setConfirmReset(false), 3000);
+    return () => clearTimeout(t);
+  }, [confirmReset]);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,10 +131,18 @@ export function SlideStage({
   };
 
   const isBlankSlide =
+    !activeSlide.eyebrow.trim() &&
     !activeSlide.headline.trim() &&
     !activeSlide.body.trim() &&
     !activeSlide.statValue.trim() &&
-    !activeSlide.mythText.trim();
+    !activeSlide.mythText.trim() &&
+    !activeSlide.factText.trim() &&
+    !activeSlide.quoteAuthor.trim() &&
+    !activeSlide.imageDataUrl &&
+    !activeSlide.imageCaption.trim() &&
+    !activeSlide.ctaButtonText.trim() &&
+    !activeSlide.ctaUrl.trim() &&
+    !activeSlide.checklistItems.some((item) => item.trim().length > 0);
 
   return (
     <div className="flex flex-col">
@@ -199,12 +214,23 @@ export function SlideStage({
 
           <button
             type="button"
-            onClick={resetDeck}
+            onClick={() => {
+              if (!confirmReset) {
+                setConfirmReset(true);
+                return;
+              }
+              setConfirmReset(false);
+              resetDeck();
+            }}
             title="Clear deck and reset back to blank layout"
-            className="studio-focus inline-flex h-7 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 text-[11px] text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+            className={`studio-focus inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] transition ${
+              confirmReset
+                ? 'border-rose-500 bg-rose-600 font-semibold text-white'
+                : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
+            }`}
           >
             <RotateCcw className="h-3 w-3" />
-            <span>Reset</span>
+            <span>{confirmReset ? 'Confirm?' : 'Reset'}</span>
           </button>
         </div>
       </div>
