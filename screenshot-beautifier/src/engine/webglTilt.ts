@@ -1,5 +1,5 @@
-import type { MockupSubject } from '../types/studio';
-import { computeTintedShadowRgb } from './shadows';
+import type { MockupSubject, ShadowConfig } from '../types/studio';
+import { computeGlowShadowRgb, computeTintedShadowRgb } from './shadows';
 
 const VERT_SRC = `#version 300 es
 precision highp float;
@@ -121,7 +121,8 @@ let cachedProgram: WebGLProgram | null = null;
 export function renderWebglTiltedQuad(
   flatSubjectCanvas: HTMLCanvasElement,
   subject: MockupSubject,
-  backdropTintHex: string
+  backdropTintHex: string,
+  shadow?: ShadowConfig
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
 
@@ -205,8 +206,10 @@ export function renderWebglTiltedQuad(
 
   const fovRad = (32 * Math.PI) / 180;
   const distToFillHeight = 1 / Math.tan(fovRad / 2);
-  const perspScale = Math.max(0.65, Math.min(1.35, 1400 / Math.max(600, subject.perspective)));
-  const zOffset = -distToFillHeight * (0.94 + perspScale * 0.14);
+  const perspScale = Math.max(0.65, Math.min(1.4, 1400 / Math.max(600, subject.perspective)));
+  // Pull camera gently back proportional to max tilt angle so corners never clip offstage
+  const tiltMargin = (Math.abs(subject.tiltX) + Math.abs(subject.tiltY)) * 0.0085;
+  const zOffset = -distToFillHeight * (1.02 + perspScale * 0.14 + tiltMargin);
 
   const proj = createMat4Perspective(fovRad, aspect, 0.1, 100);
   const model = mulMat4(
@@ -223,7 +226,7 @@ export function renderWebglTiltedQuad(
   gl.uniform1f(gl.getUniformLocation(cachedProgram, 'uGlare'), subject.screenGlare);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-  // Composite onto a 2D canvas carrying a grounded ambient cast shadow beneath the 3D quad
+  // Composite onto a 2D canvas carrying a grounded ambient cast shadow honoring doc.shadow
   const composite = document.createElement('canvas');
   composite.width = w;
   composite.height = h;
@@ -234,18 +237,38 @@ export function renderWebglTiltedQuad(
     return null;
   }
 
-  const shadowRgb = computeTintedShadowRgb(backdropTintHex);
-  const shadowGrad = cCtx.createRadialGradient(w * 0.5, h * 0.88, 0, w * 0.5, h * 0.88, w * 0.36);
-  shadowGrad.addColorStop(0, `rgba(${shadowRgb.r}, ${shadowRgb.g}, ${shadowRgb.b}, 0.42)`);
-  shadowGrad.addColorStop(0.55, `rgba(${shadowRgb.r}, ${shadowRgb.g}, ${shadowRgb.b}, 0.14)`);
-  shadowGrad.addColorStop(1, 'transparent');
-  cCtx.save();
-  cCtx.translate(w * 0.5, h * 0.88);
-  cCtx.scale(1.15, 0.22);
-  cCtx.translate(-w * 0.5, -h * 0.88);
-  cCtx.fillStyle = shadowGrad;
-  cCtx.fillRect(0, 0, w, h);
-  cCtx.restore();
+  const shOpacity = shadow?.opacity ?? 0.85;
+  const shElev = shadow?.elevation ?? 62;
+  const shPreset = shadow?.preset ?? 'spread';
+  if (shPreset !== 'none' && shOpacity > 0 && shElev > 0) {
+    const rawRgb =
+      shPreset === 'glow'
+        ? computeGlowShadowRgb(backdropTintHex)
+        : computeTintedShadowRgb(backdropTintHex);
+    const shRgb =
+      shPreset === 'glow'
+        ? rawRgb
+        : {
+            r: Math.round(rawRgb.r * 0.25),
+            g: Math.round(rawRgb.g * 0.25),
+            b: Math.round(rawRgb.b * 0.25),
+          };
+    const radiusScale = 0.22 + (shElev / 100) * 0.34;
+    const radiusPx = w * radiusScale;
+    const peakAlpha = Math.min(0.85, shOpacity * (shPreset === 'hug' ? 0.42 : 0.68));
+    // Draw in centered ellipse space so the bounding rect always encloses 100% of the radial falloff
+    // without hard horizontal or vertical seam clipping near the floor plane.
+    cCtx.save();
+    cCtx.translate(w * 0.5, h * 0.88);
+    cCtx.scale(shPreset === 'glow' ? 1.25 : 1.15, shPreset === 'glow' ? 0.36 : 0.22);
+    const shadowGrad = cCtx.createRadialGradient(0, 0, 0, 0, 0, radiusPx);
+    shadowGrad.addColorStop(0, `rgba(${shRgb.r}, ${shRgb.g}, ${shRgb.b}, ${peakAlpha})`);
+    shadowGrad.addColorStop(0.55, `rgba(${shRgb.r}, ${shRgb.g}, ${shRgb.b}, ${peakAlpha * 0.36})`);
+    shadowGrad.addColorStop(1, `rgba(${shRgb.r}, ${shRgb.g}, ${shRgb.b}, 0)`);
+    cCtx.fillStyle = shadowGrad;
+    cCtx.fillRect(-radiusPx, -radiusPx, radiusPx * 2, radiusPx * 2);
+    cCtx.restore();
+  }
 
   cCtx.drawImage(cachedGlCanvas, 0, 0);
 

@@ -62,44 +62,45 @@ export function traceSquircleRect(
   const rBL = Math.max(0, Math.min(maxR, bl));
 
   const s = Math.max(0, Math.min(0.6, smoothing));
-  // Cubic bezier kappa (0.55228) stretched subtly by squircle smoothing factor
-  const k = 0.55228 + s * 0.24;
+  // Cubic bezier kappa (0.55228) stretches smoothly toward continuous Apple superellipse at 60%
+  const k = 0.55228 + s * 0.65;
+  const shoulder = 1 + s * 0.45;
 
-  ctx.moveTo(x + rTL * (1 + s * 0.3), y);
-  ctx.lineTo(x + w - rTR * (1 + s * 0.3), y);
+  ctx.moveTo(x + rTL * shoulder, y);
+  ctx.lineTo(x + w - rTR * shoulder, y);
   ctx.bezierCurveTo(
-    x + w - rTR * (1 - k * 0.45),
+    x + w - rTR * (1 - k * 0.6),
     y,
     x + w,
-    y + rTR * (1 - k * 0.45),
+    y + rTR * (1 - k * 0.6),
     x + w,
-    y + rTR * (1 + s * 0.3)
+    y + rTR * shoulder
   );
-  ctx.lineTo(x + w, y + h - rBR * (1 + s * 0.3));
+  ctx.lineTo(x + w, y + h - rBR * shoulder);
   ctx.bezierCurveTo(
     x + w,
-    y + h - rBR * (1 - k * 0.45),
-    x + w - rBR * (1 - k * 0.45),
+    y + h - rBR * (1 - k * 0.6),
+    x + w - rBR * (1 - k * 0.6),
     y + h,
-    x + w - rBR * (1 + s * 0.3),
+    x + w - rBR * shoulder,
     y + h
   );
-  ctx.lineTo(x + rBL * (1 + s * 0.3), y + h);
+  ctx.lineTo(x + rBL * shoulder, y + h);
   ctx.bezierCurveTo(
-    x + rBL * (1 - k * 0.45),
+    x + rBL * (1 - k * 0.6),
     y + h,
     x,
-    y + h - rBL * (1 - k * 0.45),
+    y + h - rBL * (1 - k * 0.6),
     x,
-    y + h - rBL * (1 + s * 0.3)
+    y + h - rBL * shoulder
   );
-  ctx.lineTo(x, y + rTL * (1 + s * 0.3));
+  ctx.lineTo(x, y + rTL * shoulder);
   ctx.bezierCurveTo(
     x,
-    y + rTL * (1 - k * 0.45),
-    x + rTL * (1 - k * 0.45),
+    y + rTL * (1 - k * 0.6),
+    x + rTL * (1 - k * 0.6),
     y,
-    x + rTL * (1 + s * 0.3),
+    x + rTL * shoulder,
     y
   );
   ctx.closePath();
@@ -214,7 +215,7 @@ export function computeSubjectLayout(
     subject.borderTreatment === 'light-glass' ||
     subject.borderTreatment === 'dark-glass' ||
     subject.borderTreatment === 'liquid'
-      ? Math.max(6, subject.borderWidth)
+      ? Math.max(14, subject.borderWidth * 8)
       : 0;
 
   const baseInsetTop = subject.inset.top + bezelInset;

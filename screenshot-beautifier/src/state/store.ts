@@ -237,6 +237,9 @@ export interface UiEphemeralState {
   displayCaptureSupported: boolean;
   directoryPickerSupported: boolean;
   extractedSwatches: string[];
+  sampleBannerDismissed: boolean;
+  motionPlaying: boolean;
+  motionProgress: number;
 }
 
 export interface StudioStore extends StudioDocumentState {
@@ -301,12 +304,30 @@ export const useStudioStore = create<StudioStore>()(
           typeof window !== 'undefined' &&
           typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function',
         extractedSwatches: ['#6366F1', '#3B82F6', '#8B5CF6', '#34D399', '#F59E0B', '#0F172A'],
+        sampleBannerDismissed: false,
+        motionPlaying: true,
+        motionProgress: 0,
       },
 
       setMode: (mode) =>
         set((draft) => {
           draft.mode = mode;
           draft.ui.isCropping = false;
+          if (mode === 'multi' && draft.subjects.length < 2) {
+            draft.subjects.push(
+              normalizeDefaultSubject(
+                createDefaultSubject({
+                  id: 'subject-companion',
+                  assetId: 'sample-mobile',
+                  name: 'Mobile Pulse',
+                  naturalWidth: 780,
+                  naturalHeight: 1520,
+                  declaredPpi: 144,
+                  frameStyle: 'device-iphone-17-pro',
+                })
+              )
+            );
+          }
           if (mode === 'code' && draft.exportPrefs.format !== 'png' && draft.exportPrefs.format !== 'webp' && draft.exportPrefs.format !== 'svg') {
             draft.exportPrefs.format = 'png';
           }

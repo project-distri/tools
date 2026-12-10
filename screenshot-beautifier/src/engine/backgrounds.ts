@@ -22,7 +22,7 @@ export function getCached256NoiseTile(): HTMLCanvasElement | null {
   let seed = 0x5a7b9c11;
   for (let i = 0; i < d.length; i += 4) {
     seed = (seed * 1664525 + 1013904223) >>> 0;
-    const centered = 98 + ((seed >>> 24) % 60);
+    const centered = 56 + ((seed >>> 24) % 144);
     d[i] = centered;
     d[i + 1] = centered;
     d[i + 2] = centered;
@@ -230,7 +230,7 @@ export function drawBackdrop(
   }
 
   // Anti-banding tileable 256x256 film grain (Section 5.3)
-  const grain = Math.max(0, Math.min(0.25, config.grainOpacity));
+  const grain = Math.max(0, Math.min(0.4, config.grainOpacity));
   if (grain > 0) {
     const noiseTile = getCached256NoiseTile();
     if (noiseTile) {

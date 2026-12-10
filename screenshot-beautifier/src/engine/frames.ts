@@ -298,6 +298,35 @@ export function drawDeviceForegroundOverlay(
   subject: MockupSubject,
   box: SubjectRenderBox
 ): void {
+  // Subtle 2D glass specular screen sheen when flat (WebGL2 handles rotated glare in 3D)
+  if (subject.screenGlare > 0.005 && subject.tiltX === 0 && subject.tiltY === 0) {
+    ctx.save();
+    ctx.beginPath();
+    traceSquircleRect(
+      ctx,
+      box.screenX,
+      box.screenY,
+      box.screenWidth,
+      box.screenHeight,
+      box.innerRadius,
+      subject.squircleSmoothing
+    );
+    ctx.clip();
+    const sheen = ctx.createLinearGradient(
+      box.screenX,
+      box.screenY,
+      box.screenX + box.screenWidth * 0.72,
+      box.screenY + box.screenHeight * 0.68
+    );
+    const alpha = Math.min(0.32, subject.screenGlare * 0.34);
+    sheen.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+    sheen.addColorStop(0.45, `rgba(255, 255, 255, ${alpha * 0.28})`);
+    sheen.addColorStop(0.65, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(box.screenX, box.screenY, box.screenWidth, box.screenHeight);
+    ctx.restore();
+  }
+
   const spec = isHardwareDeviceFrame(subject.frameStyle)
     ? DEVICE_FRAME_SPECS[subject.frameStyle]
     : undefined;

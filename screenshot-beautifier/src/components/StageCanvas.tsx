@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Pause, Sparkles } from 'lucide-react';
+import { Play, Pause, Sparkles, X } from 'lucide-react';
 import type { LoadedAssetEntry } from '../engine/renderer2d';
 import { renderScene } from '../engine/renderer2d';
 import { computeSubjectLayout } from '../engine/geometry';
@@ -39,8 +39,8 @@ export function StageCanvas({
   const [dpr, setDpr] = useState(() =>
     typeof window !== 'undefined' ? Math.min(3, window.devicePixelRatio || 1) : 1
   );
-  const [motionPlaying, setMotionPlaying] = useState(true);
-  const [motionProgress, setMotionProgress] = useState(0);
+  const motionPlaying = doc.ui.motionPlaying;
+  const motionProgress = doc.ui.motionProgress;
 
   const activeSubject = useMemo(() => {
     const base = doc.subjects.find((s) => s.id === doc.ui.activeSubjectId) ?? doc.subjects[0]!;
@@ -92,16 +92,17 @@ export function StageCanvas({
   useEffect(() => {
     if (doc.mode !== 'motion' || !motionPlaying) return;
     let rafId = 0;
-    const start = performance.now();
     const durationMs = Math.max(1000, doc.motion.durationSec * 1000);
+    const startOffset = useStudioStore.getState().ui.motionProgress * durationMs;
+    const start = performance.now() - startOffset;
     const tick = (now: number) => {
       const elapsed = (now - start) % durationMs;
-      setMotionProgress(elapsed / durationMs);
+      setUi({ motionProgress: elapsed / durationMs });
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [doc.mode, doc.motion.durationSec, motionPlaying]);
+  }, [doc.mode, doc.motion.durationSec, motionPlaying, setUi]);
 
   // Compute CSS preview frame size inside available viewport
   const cssFrame = useMemo(() => {
@@ -160,12 +161,14 @@ export function StageCanvas({
   const isTransparentPreview =
     doc.background.mode === 'transparent' || doc.exportPrefs.transparentBackground;
   const showSampleHint =
-    doc.mode === 'screenshot' && activeSubject.assetId === 'sample-dashboard';
+    doc.mode === 'screenshot' &&
+    activeSubject.assetId === 'sample-dashboard' &&
+    !doc.ui.sampleBannerDismissed;
 
   return (
     <div
       ref={stageViewportRef}
-      className="relative flex flex-1 items-center justify-center overflow-auto p-6"
+      className="studio-scroll relative flex flex-1 overflow-auto p-6"
       style={{
         backgroundColor: 'var(--surface-canvas)',
         backgroundImage:
@@ -199,12 +202,21 @@ export function StageCanvas({
           >
             replace
           </button>
+          <button
+            type="button"
+            onClick={() => setUi({ sampleBannerDismissed: true })}
+            aria-label="Dismiss sample hint"
+            className="ml-0.5 rounded p-0.5 opacity-60 hover:opacity-100"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <X className="h-3 w-3" />
+          </button>
         </div>
       )}
 
-      {/* Main Preview Canvas Container */}
+      {/* Main Preview Canvas Container (m-auto keeps 100%/200% zoom scrollable on all 4 edges) */}
       <div
-        className="relative shrink-0 overflow-hidden rounded-lg shadow-2xl"
+        className="relative m-auto shrink-0 overflow-hidden rounded-lg shadow-2xl"
         style={{
           width: `${cssFrame.width}px`,
           height: `${cssFrame.height}px`,
@@ -260,7 +272,7 @@ export function StageCanvas({
         >
           <button
             type="button"
-            onClick={() => setMotionPlaying((p) => !p)}
+            onClick={() => setUi({ motionPlaying: !motionPlaying })}
             className="inline-flex items-center gap-1 font-medium"
           >
             {motionPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}

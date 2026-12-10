@@ -53,10 +53,33 @@ export function buildSixShadowSteps(shadow: ShadowConfig, fastMode = false): Sha
     return {
       dx: shadow.preset === 'glow' ? 0 : Math.cos(rad) * m * 0.5,
       dy: shadow.preset === 'glow' ? 0 : Math.sin(rad) * m,
-      blur: m * 1.15,
-      alpha: Math.min(0.65, shadow.opacity * (0.11 - 0.012 * k)),
+      blur: m * 1.18,
+      alpha: Math.min(0.82, shadow.opacity * (0.21 - 0.024 * k)),
     };
   });
+}
+
+export function computeGlowShadowRgb(hex: string): { r: number; g: number; b: number } {
+  const { r, g, b } = hexToRgb(hex);
+  const { h, s } = rgbToHsl(r, g, b);
+  const sat = Math.min(85, Math.max(45, s)) / 100;
+  const lig = 0.52;
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const hp = h / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  let r1 = 0, g1 = 0, b1 = 0;
+  if (hp < 1) [r1, g1, b1] = [c, x, 0];
+  else if (hp < 2) [r1, g1, b1] = [x, c, 0];
+  else if (hp < 3) [r1, g1, b1] = [0, c, x];
+  else if (hp < 4) [r1, g1, b1] = [0, x, c];
+  else if (hp < 5) [r1, g1, b1] = [x, 0, c];
+  else [r1, g1, b1] = [c, 0, x];
+  const m = lig - c / 2;
+  return {
+    r: Math.round((r1 + m) * 255),
+    g: Math.round((g1 + m) * 255),
+    b: Math.round((b1 + m) * 255),
+  };
 }
 
 /**
@@ -81,9 +104,22 @@ export function drawSixLayerShadow(
   const steps = buildSixShadowSteps(shadow, fastMode);
   if (steps.length === 0) return;
 
-  const tintRgb = shadow.tintFromBackdrop
-    ? computeTintedShadowRgb(backdropTintHex)
-    : hexToRgb(shadow.customColor || '#090D16');
+  const baseRgb =
+    shadow.preset === 'glow'
+      ? computeGlowShadowRgb(backdropTintHex)
+      : shadow.tintFromBackdrop
+        ? computeTintedShadowRgb(backdropTintHex)
+        : hexToRgb(shadow.customColor || '#090D16');
+
+  // Anchor spread/hug shadows deeper toward ambient black so depth stays crisp on dark backdrops
+  const tintRgb =
+    shadow.preset === 'glow'
+      ? baseRgb
+      : {
+          r: Math.round(baseRgb.r * 0.32),
+          g: Math.round(baseRgb.g * 0.32),
+          b: Math.round(baseRgb.b * 0.32),
+        };
 
   if (glassSafeCutout && typeof document !== 'undefined') {
     const off = document.createElement('canvas');

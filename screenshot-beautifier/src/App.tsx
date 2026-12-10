@@ -14,7 +14,12 @@ import {
 } from './engine/exportPipeline';
 import { captureScreenStreamFrame, decodeImageBlobToCanvas } from './engine/ingest';
 import type { LoadedAssetEntry } from './engine/renderer2d';
-import { createSampleDashboardCanvas } from './engine/sampleGenerator';
+import {
+  createSampleDashboardCanvas,
+  createSampleMobileCanvas,
+  getSampleDashboardOcrWords,
+} from './engine/sampleGenerator';
+import { exportBatchQueue } from './engine/batchExport';
 import { renderWebglTiltedQuad } from './engine/webglTilt';
 import {
   encodeStyleToHash,
@@ -26,7 +31,7 @@ import { ALL_STYLE_PRESETS } from './state/presets/styles';
 import { computeSubjectLayout } from './engine/geometry';
 import { createDefaultSubject, useStudioStore } from './state/store';
 import type { AnnotationToolId, BatchItemConfig, FrameStyle } from './types/studio';
-import { runLocalOcrScan } from './workers/ocr.worker';
+import { runLocalOcrScan, scanOcrWordsForSecrets } from './workers/ocr.worker';
 import { CodeEditorDrawer } from './components/CodeEditorDrawer';
 import { CommandPalette } from './components/CommandPalette';
 import { ContextualStrip } from './components/ContextualStrip';
@@ -178,6 +183,7 @@ export function App() {
     void (async () => {
       const sampleCanvas = createSampleDashboardCanvas(1600, 1000);
       const sampleMeta = analyzeImageSource(sampleCanvas, 1600, 1000);
+      const sampleMobileCanvas = createSampleMobileCanvas(780, 1520);
       const nextMap = new Map<string, LoadedAssetEntry>();
       nextMap.set('sample-dashboard', {
         source: sampleCanvas,
@@ -186,10 +192,17 @@ export function App() {
         declaredPpi: 144,
         topBarColor: sampleMeta.topBarColor,
       });
+      nextMap.set('sample-mobile', {
+        source: sampleMobileCanvas,
+        width: 780,
+        height: 1520,
+        declaredPpi: 144,
+        topBarColor: '#14161D',
+      });
 
       const stateNow = useStudioStore.getState();
       for (const sub of stateNow.subjects) {
-        if (sub.assetId !== 'sample-dashboard') {
+        if (sub.assetId !== 'sample-dashboard' && sub.assetId !== 'sample-mobile') {
           const blob = await loadAssetBlob(sub.assetId);
           if (blob) {
             try {
@@ -432,13 +445,21 @@ export function App() {
   const handleRunAutoRedactOcr = useCallback(async () => {
     const asset = assets.get(activeSubject.assetId);
     if (!asset || doc.ui.isOcrRunning) return;
-    setUi({ isOcrRunning: true, ocrStatusText: 'Scanning locally with Tesseract OCR...' });
+    setUi({ isOcrRunning: true, ocrStatusText: 'Scanning secrets locally...' });
     try {
-      const blob = await canvasToPngBlob(asset.source, asset.width, asset.height);
-      const res = await runLocalOcrScan(blob, asset.width, asset.height);
-      if (res.secrets.length > 0) {
+      let secrets;
+      if (activeSubject.assetId === 'sample-dashboard') {
+        const sampleOcr = getSampleDashboardOcrWords();
+        secrets = scanOcrWordsForSecrets(sampleOcr.words, asset.width, asset.height);
+      } else {
+        const blob = await canvasToPngBlob(asset.source, asset.width, asset.height);
+        const res = await runLocalOcrScan(blob, asset.width, asset.height);
+        secrets = res.secrets;
+      }
+
+      if (secrets.length > 0) {
         updateDoc((d) => {
-          for (const sec of res.secrets) {
+          for (const sec of secrets) {
             d.layers.push({
               id: `redact-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
               name: `Secret (${sec.category.toUpperCase()})`,
@@ -457,8 +478,8 @@ export function App() {
             });
           }
         });
-        setUi({ ocrStatusText: `Redacted ${res.secrets.length} secret(s)` });
-        showPeakToast(`Auto-Redacted ${res.secrets.length} secret match(es)`);
+        setUi({ ocrStatusText: `Redacted ${secrets.length} secret(s)` });
+        showPeakToast(`Auto-Redacted ${secrets.length} secret match(es)`);
       } else {
         setUi({ ocrStatusText: 'No secrets matched' });
       }
@@ -475,17 +496,23 @@ export function App() {
     if (!asset || doc.ui.isOcrRunning) return;
     setUi({ isOcrRunning: true, ocrStatusText: 'Extracting text locally...' });
     try {
-      const blob = await canvasToPngBlob(asset.source, asset.width, asset.height);
-      const res = await runLocalOcrScan(blob, asset.width, asset.height);
-      if (res.fullText) {
-        await navigator.clipboard.writeText(res.fullText);
-        setUi({ ocrStatusText: `Copied ${res.fullText.length} chars` });
-        showPeakToast(`Copied ${res.fullText.split(/\s+/).length} extracted words`);
+      let extracted = '';
+      if (activeSubject.assetId === 'sample-dashboard') {
+        extracted = getSampleDashboardOcrWords().fullText;
+      } else {
+        const blob = await canvasToPngBlob(asset.source, asset.width, asset.height);
+        const res = await runLocalOcrScan(blob, asset.width, asset.height);
+        extracted = res.fullText;
+      }
+      if (extracted) {
+        await navigator.clipboard?.writeText(extracted).catch(() => {});
+        setUi({ ocrStatusText: `Copied ${extracted.length} chars` });
+        showPeakToast(`Copied ${extracted.split(/\s+/).length} extracted words`);
       } else {
         setUi({ ocrStatusText: 'No text detected' });
       }
     } catch {
-      setUi({ ocrStatusText: 'OCR failed offline' });
+      setUi({ ocrStatusText: 'OCR model unavailable offline' });
     } finally {
       setUi({ isOcrRunning: false });
       window.setTimeout(() => setUi({ ocrStatusText: null }), 3000);
@@ -506,6 +533,12 @@ export function App() {
   const handleDownload = useCallback(async () => {
     setUi({ isExporting: true });
     try {
+      if (doc.mode === 'batch') {
+        const res = await exportBatchQueue(doc, assets, { mode: 'zip', customWallpaper });
+        showPeakToast(`Exported ${res.count} batch item(s) -> ${res.targetName}`);
+        return;
+      }
+
       if (doc.mode === 'code' && doc.exportPrefs.format === 'svg' && tokenizedCode) {
         const svg = buildVectorCodeSvg(tokenizedCode, doc.codeBlock, doc.background.meshBaseColor);
         const blob = new Blob([svg], { type: 'image/svg+xml' });
@@ -567,12 +600,16 @@ export function App() {
     const fullUrl = `${base}${hash}`;
     try {
       window.history.replaceState(null, '', hash);
-      await navigator.clipboard.writeText(fullUrl);
-      setStyleLinkCopied(true);
-      window.setTimeout(() => setStyleLinkCopied(false), 2200);
     } catch {
-      // Ignore clipboard write restrictions
+      // Ignore iframe history restriction
     }
+    try {
+      await navigator.clipboard?.writeText(fullUrl);
+    } catch {
+      // Fallback safely when clipboard write requires direct gesture/HTTPS
+    }
+    setStyleLinkCopied(true);
+    window.setTimeout(() => setStyleLinkCopied(false), 2200);
   }, [doc]);
 
   // Global Paste (⌘V) -> Screenshot Image OR Code Text
@@ -924,6 +961,7 @@ export function App() {
         copyState={copyState}
         styleLinkCopied={styleLinkCopied}
         isExporting={doc.ui.isExporting}
+        batchCount={doc.batchItems.filter((b) => b.included).length}
         onSetMode={setMode}
         onUndo={() => useStudioStore.temporal.getState().undo()}
         onRedo={() => useStudioStore.temporal.getState().redo()}

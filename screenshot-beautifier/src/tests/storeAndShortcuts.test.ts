@@ -98,6 +98,38 @@ describe('Zustand Store, Store Compliance & Shareable Hash Roundtrip', () => {
     expect(decoded!.subjectStyle?.frameStyle).toBe('device-iphone-17-pro');
     expect(decoded!.subjectStyle?.tiltY).toBe(-18);
 
+    // Switching into Multi-Screen mode auto-pairs companion mobile frame so all 6 templates work immediately
+    store.resetDocument();
+    expect(useStudioStore.getState().subjects.length).toBe(1);
+    store.setMode('multi');
+    expect(useStudioStore.getState().subjects.length).toBe(2);
+    expect(useStudioStore.getState().subjects[1]?.assetId).toBe('sample-mobile');
+
+    // Continuous slider scrub pattern: commit first sample BEFORE pause(), stay paused through drag, resume() on release
+    useStudioStore.temporal.getState().clear();
+    const initialElevation = useStudioStore.getState().shadow.elevation;
+    store.updateDoc((d) => {
+      d.shadow.elevation = 20;
+    });
+    useStudioStore.temporal.getState().pause();
+    store.updateDoc((d) => {
+      d.shadow.elevation = 55;
+      d.shadow.angleDeg = 135;
+      d.background.grainOpacity = 0.35;
+    });
+    store.updateDoc((d) => {
+      d.shadow.elevation = 92;
+    });
+    useStudioStore.temporal.getState().resume();
+
+    expect(useStudioStore.getState().shadow.elevation).toBe(92);
+    expect(useStudioStore.getState().shadow.angleDeg).toBe(135);
+    expect(useStudioStore.getState().background.grainOpacity).toBe(0.35);
+
+    // One undo reverts the entire scrubbed slider gesture cleanly back to initialElevation
+    useStudioStore.temporal.getState().undo();
+    expect(useStudioStore.getState().shadow.elevation).toBe(initialElevation);
+
     store.resetDocument();
   });
 });

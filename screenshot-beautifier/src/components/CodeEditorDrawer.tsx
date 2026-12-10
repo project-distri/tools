@@ -121,6 +121,30 @@ export function CodeEditorDrawer({
         # Lines
       </button>
 
+      <select
+        id="studio-code-fontsize"
+        name="codeFontSize"
+        value={codeBlock.fontSize}
+        onChange={(e) =>
+          updateDoc((d) => {
+            d.codeBlock.fontSize = Number(e.target.value);
+          })
+        }
+        aria-label="Code font size"
+        className="studio-focus h-7 rounded-md px-1.5 font-mono text-[11px]"
+        style={{
+          backgroundColor: 'var(--surface-raised)',
+          border: '1px solid var(--border-hairline)',
+          color: 'var(--text-primary)',
+        }}
+      >
+        {[12, 13, 14, 15, 16, 18, 20, 22].map((sz) => (
+          <option key={sz} value={sz}>
+            {sz}px
+          </option>
+        ))}
+      </select>
+
       <input
         type="text"
         defaultValue={codeBlock.highlightLines.join(',')}

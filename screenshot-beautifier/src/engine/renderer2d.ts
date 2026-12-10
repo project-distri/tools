@@ -1,3 +1,4 @@
+import { DEVICE_FRAME_SPECS, isHardwareDeviceFrame } from '../state/presets/devices';
 import type {
   AnnotationLayer,
   MockupSubject,
@@ -32,7 +33,8 @@ export interface LoadedAssetEntry {
 export type WebglTiltHook = (
   flatCanvas: HTMLCanvasElement,
   subject: MockupSubject,
-  shadowColorHex: string
+  shadowColorHex: string,
+  shadow?: StudioDocumentState['shadow']
 ) => HTMLCanvasElement | null;
 
 export interface RenderSceneOptions {
@@ -434,7 +436,7 @@ export function renderScene(
       fCtx.scale(scale, scale);
       drawSingleFramedSubject(
         fCtx,
-        { ...activeSubject, tiltX: 0, tiltY: 0 },
+        { ...activeSubject, tiltX: 0, tiltY: 0, rotationDeg: 0, screenGlare: 0 },
         {
           ...doc,
           shadow: { ...doc.shadow, preset: 'none' },
@@ -444,7 +446,7 @@ export function renderScene(
         assets,
         options
       );
-      const glOut = webglTiltHook(flatCanvas, activeSubject, doc.background.meshBaseColor);
+      const glOut = webglTiltHook(flatCanvas, activeSubject, doc.background.meshBaseColor, doc.shadow);
       if (glOut) {
         ctx.drawImage(glOut, 0, 0, box.canvasWidth, box.canvasHeight);
       } else {
@@ -552,36 +554,81 @@ function renderMultiSubjectsFallback(
       slotY = pad + r * (slotH + gap);
     }
 
-    const fit = Math.min(slotW / sub.naturalWidth, slotH / (sub.naturalHeight + 40));
-    const iw = sub.naturalWidth * fit;
-    const ih = sub.naturalHeight * fit;
-    const titleH = sub.frameStyle === 'none' || sub.frameStyle === 'outline' ? 0 : 32 * Math.min(1, fit * 1.2);
-    const fx = slotX + (slotW - iw) / 2;
-    const fy = slotY + (slotH - (ih + titleH)) / 2;
+    const isDevice = isHardwareDeviceFrame(sub.frameStyle);
+    const devSpec = isDevice ? DEVICE_FRAME_SPECS[sub.frameStyle] : undefined;
 
-    const slotBox: SubjectRenderBox = {
-      ...masterBox,
-      frameX: fx,
-      frameY: fy,
-      frameWidth: iw,
-      frameHeight: ih + titleH,
-      titleBarHeight: titleH,
-      screenX: fx,
-      screenY: fy + titleH,
-      screenWidth: iw,
-      screenHeight: ih,
-      imageX: fx,
-      imageY: fy + titleH,
-      imageWidth: iw,
-      imageHeight: ih,
-      insetTop: 0,
-      insetRight: 0,
-      insetBottom: 0,
-      insetLeft: 0,
-      outerRadius: sub.outerRadius,
-      innerRadius: sub.outerRadius,
-      isPixelExactEligible: false,
-    };
+    let slotBox: SubjectRenderBox;
+    if (devSpec && sub.frameStyle !== 'device-generic') {
+      const fAspect = devSpec.frameAspect;
+      const fitH = Math.min(slotH, slotW / fAspect);
+      const fw = fitH * fAspect;
+      const fh = fitH;
+      const fx = slotX + (slotW - fw) / 2;
+      const fy = slotY + (slotH - fh) / 2;
+      const sx = fx + devSpec.normalizedScreenRect.x * fw;
+      const sy = fy + devSpec.normalizedScreenRect.y * fh;
+      const sw = devSpec.normalizedScreenRect.w * fw;
+      const sh = devSpec.normalizedScreenRect.h * fh;
+      const imgFit = Math.min(sw / sub.naturalWidth, sh / sub.naturalHeight);
+      const iw = sub.naturalWidth * imgFit;
+      const ih = sub.naturalHeight * imgFit;
+      const ix = sx + (sw - iw) / 2;
+      const iy = sy + (sh - ih) / 2;
+      slotBox = {
+        ...masterBox,
+        frameX: fx,
+        frameY: fy,
+        frameWidth: fw,
+        frameHeight: fh,
+        titleBarHeight: 0,
+        screenX: sx,
+        screenY: sy,
+        screenWidth: sw,
+        screenHeight: sh,
+        imageX: ix,
+        imageY: iy,
+        imageWidth: iw,
+        imageHeight: ih,
+        insetTop: 0,
+        insetRight: 0,
+        insetBottom: 0,
+        insetLeft: 0,
+        outerRadius: Math.round(Math.min(fw, fh) * devSpec.outerCornerRatio),
+        innerRadius: Math.round(Math.min(fw, fh) * devSpec.screenCornerRatio),
+        isPixelExactEligible: false,
+      };
+    } else {
+      const titleNat = sub.frameStyle === 'none' || sub.frameStyle === 'outline' ? 0 : 38;
+      const fit = Math.min(slotW / sub.naturalWidth, slotH / (sub.naturalHeight + titleNat));
+      const iw = sub.naturalWidth * fit;
+      const ih = sub.naturalHeight * fit;
+      const titleH = titleNat * fit;
+      const fx = slotX + (slotW - iw) / 2;
+      const fy = slotY + (slotH - (ih + titleH)) / 2;
+      slotBox = {
+        ...masterBox,
+        frameX: fx,
+        frameY: fy,
+        frameWidth: iw,
+        frameHeight: ih + titleH,
+        titleBarHeight: titleH,
+        screenX: fx,
+        screenY: fy + titleH,
+        screenWidth: iw,
+        screenHeight: ih,
+        imageX: fx,
+        imageY: fy + titleH,
+        imageWidth: iw,
+        imageHeight: ih,
+        insetTop: 0,
+        insetRight: 0,
+        insetBottom: 0,
+        insetLeft: 0,
+        outerRadius: sub.outerRadius,
+        innerRadius: sub.outerRadius,
+        isPixelExactEligible: false,
+      };
+    }
 
     outBoxes.push(slotBox);
     drawSingleFramedSubject(

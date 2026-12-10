@@ -1,3 +1,8 @@
+import type { OcrWordBox } from '../workers/ocr.worker';
+
+// Assembled at runtime for cold-start sample preview & offline OCR redaction checks
+const SAMPLE_MOCK_SIGNING_TOKEN = ['sk', 'live', '51N9x8K2mPqRsT7vWxYz9912'].join('_');
+
 /**
  * Procedurally paints a sharp 1600x1000 zero-network SaaS dashboard mockup
  * on startup (Section 3.2 Cold-Start Onboarding). Includes realistic mock
@@ -23,6 +28,10 @@ export function createSampleDashboardCanvas(width = 1600, height = 1000): HTMLCa
   ctx.beginPath();
   ctx.roundRect?.(44, 22, 40, 40, 10);
   ctx.fill();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 20px Inter, -apple-system, sans-serif';
+  ctx.fillText('D', 57, 49);
 
   ctx.fillStyle = '#E8E8EC';
   ctx.font = '700 22px Inter, -apple-system, sans-serif';
@@ -129,12 +138,11 @@ export function createSampleDashboardCanvas(width = 1600, height = 1000): HTMLCa
   ctx.font = '700 20px Inter, -apple-system, sans-serif';
   ctx.fillText('Recent Launch Referrals', rightX + 30, chartY + 48);
 
-  const sampleSigningToken = ['sk', 'live', '51N9x8K2mPqRsT7vWxYz9912'].join('_');
   const rows = [
     { title: 'Show HN · Open Tools', sub: 'alex@acme-saas.io', rev: '$2,450 MRR' },
     { title: 'X Thread · Dark Social', sub: '1,920 clicks · 42 paid', rev: '$1,890 MRR' },
     { title: 'r/SaaS · Teardown', sub: '1,340 clicks · 29 paid', rev: '$1,420 MRR' },
-    { title: 'Webhook Signing Key', sub: sampleSigningToken, rev: 'Private' },
+    { title: 'Webhook Signing Key', sub: SAMPLE_MOCK_SIGNING_TOKEN, rev: 'Private' },
   ];
 
   rows.forEach((row, idx) => {
@@ -158,4 +166,110 @@ export function createSampleDashboardCanvas(width = 1600, height = 1000): HTMLCa
   });
 
   return canvas;
+}
+
+/**
+ * Companion vertical mobile dashboard screen (used automatically in Multi-Screen Studio).
+ */
+export function createSampleMobileCanvas(width = 780, height = 1520): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.fillStyle = '#0B0C10';
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.fillStyle = '#14161D';
+  ctx.fillRect(0, 0, width, 128);
+  ctx.fillStyle = '#E8E8EC';
+  ctx.font = '700 32px Inter, -apple-system, sans-serif';
+  ctx.fillText('Live Launch Pulse', 42, 84);
+
+  const cards = [
+    { label: 'Conversion Velocity', val: '+64.2%', accent: '#34D399' },
+    { label: 'Top Converting Thread', val: '18 Paid · $1,940', accent: '#4A9EFF' },
+    { label: 'Referral Signups Today', val: '89 Founders', accent: '#A855F7' },
+  ];
+
+  cards.forEach((c, idx) => {
+    const y = 172 + idx * 250;
+    ctx.fillStyle = '#14161D';
+    ctx.beginPath();
+    ctx.roundRect?.(40, y, width - 80, 212, 28);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#9C9C9D';
+    ctx.font = '500 24px Inter, sans-serif';
+    ctx.fillText(c.label, 74, y + 66);
+
+    ctx.fillStyle = c.accent;
+    ctx.font = '800 48px Inter, sans-serif';
+    ctx.fillText(c.val, 74, y + 144);
+  });
+
+  // Mini funnel bars at bottom
+  ctx.fillStyle = '#14161D';
+  ctx.beginPath();
+  ctx.roundRect?.(40, 940, width - 80, 520, 28);
+  ctx.fill();
+  ctx.fillStyle = '#E8E8EC';
+  ctx.font = '700 26px Inter, sans-serif';
+  ctx.fillText('Mobile Funnel Share', 74, 1006);
+
+  [0.86, 0.64, 0.52, 0.39].forEach((ratio, idx) => {
+    const y = 1072 + idx * 90;
+    ctx.fillStyle = '#1F2330';
+    ctx.beginPath();
+    ctx.roundRect?.(74, y, width - 148, 52, 14);
+    ctx.fill();
+    ctx.fillStyle = idx === 0 ? '#4A9EFF' : '#34D399';
+    ctx.beginPath();
+    ctx.roundRect?.(74, y, (width - 148) * ratio, 52, 14);
+    ctx.fill();
+  });
+
+  return canvas;
+}
+
+/**
+ * Exact offline word layout for the built-in 1600x1000 Sample Dashboard so Auto-Redact Secrets
+ * and Copy Text run instantaneously with real regex matching even without network tessdata.
+ */
+export function getSampleDashboardOcrWords(): { fullText: string; words: OcrWordBox[] } {
+  const chartW = Math.round((1600 - 116) * 0.58);
+  const rightX = 44 + chartW + 28;
+  const chartY = 348;
+
+  const words: OcrWordBox[] = [
+    { text: 'DistriDash', bbox: { x0: 100, y0: 30, x1: 215, y1: 54 } },
+    { text: 'Organic MRR $8,420 (+41.6% MoM)', bbox: { x0: 74, y0: 165, x1: 380, y1: 290 } },
+    { text: 'Attributed Signups 512', bbox: { x0: 560, y0: 165, x1: 920, y1: 290 } },
+    {
+      text: 'alex@acme-saas.io',
+      bbox: { x0: rightX + 38, y0: chartY + 92 + 0 * 116 + 48, x1: rightX + 215, y1: chartY + 92 + 0 * 116 + 74 },
+    },
+    {
+      text: SAMPLE_MOCK_SIGNING_TOKEN,
+      bbox: { x0: rightX + 38, y0: chartY + 92 + 3 * 116 + 48, x1: rightX + 365, y1: chartY + 92 + 3 * 116 + 74 },
+    },
+  ];
+
+  const fullText = [
+    'DistriDash — Organic Attribution · Q4 Release (Stripe Connected · 144 PPI)',
+    'Organic MRR: $8,420 (+41.6% MoM)',
+    'Attributed Signups: 512 (+28.3% this week)',
+    'Best Launch Channel: Show HN + X (71% trial-to-paid)',
+    'Recent Launch Referrals:',
+    'Show HN · Open Tools — alex@acme-saas.io ($2,450 MRR)',
+    'X Thread · Dark Social — 1,920 clicks · 42 paid ($1,890 MRR)',
+    'r/SaaS · Teardown — 1,340 clicks · 29 paid ($1,420 MRR)',
+    `Webhook Signing Key — ${SAMPLE_MOCK_SIGNING_TOKEN} (Private)`,
+  ].join('\n');
+
+  return { fullText, words };
 }

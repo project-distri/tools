@@ -81,11 +81,17 @@ export function RightInspector({
   const resetDocument = useStudioStore((s) => s.resetDocument);
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [galleryFilter, setGalleryFilter] = useState<'all' | 'mesh' | 'gradient' | 'solid' | 'pattern' | 'wallpaper'>('all');
 
   const activeSubject =
     doc.subjects.find((s) => s.id === doc.ui.activeSubjectId) ?? doc.subjects[0]!;
   const currentPreset = findPlatformPreset(doc.canvas.presetId);
   const activeTab = doc.ui.inspectorTab;
+  const activePresetDef = ALL_STYLE_PRESETS.find((p) => p.id === doc.background.presetId);
+  const filteredGalleryPresets =
+    galleryFilter === 'all'
+      ? ALL_STYLE_PRESETS
+      : ALL_STYLE_PRESETS.filter((p) => p.category === galleryFilter);
 
   const tabs: Array<{ id: InspectorTabId; label: string; Icon: typeof Palette }> = [
     { id: 'background', label: 'Backdrop', Icon: Palette },
@@ -256,20 +262,48 @@ export function RightInspector({
             {/* Curated Preset Swatch Grid (Mesh / Gradient / Solid / Pattern / Wallpaper) */}
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Curated Gallery ({ALL_STYLE_PRESETS.length})
+                <span className="truncate text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  {activePresetDef ? activePresetDef.name : `Gallery (${filteredGalleryPresets.length})`}
                 </span>
                 <button
                   type="button"
                   onClick={onPickWallpaper}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium hover:underline"
+                  className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium hover:underline"
                   style={{ color: 'var(--accent-primary)' }}
                 >
                   <Upload className="h-3 w-3" /> Custom Image
                 </button>
               </div>
+              <div className="mb-2 flex flex-wrap gap-1">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'mesh', label: 'Mesh' },
+                    { id: 'gradient', label: 'Grad' },
+                    { id: 'solid', label: 'Solid' },
+                    { id: 'pattern', label: 'Pattern' },
+                    { id: 'wallpaper', label: 'Wall' },
+                  ] as const
+                ).map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setGalleryFilter(cat.id)}
+                    className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    style={{
+                      backgroundColor:
+                        galleryFilter === cat.id ? 'var(--surface-raised)' : 'transparent',
+                      border: `1px solid ${galleryFilter === cat.id ? 'var(--border-strong)' : 'transparent'}`,
+                      color:
+                        galleryFilter === cat.id ? 'var(--text-primary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
               <div className="grid grid-cols-5 gap-1.5">
-                {ALL_STYLE_PRESETS.map((preset) => {
+                {filteredGalleryPresets.map((preset) => {
                   const selected = doc.background.presetId === preset.id;
                   return (
                     <button
@@ -354,7 +388,23 @@ export function RightInspector({
               </>
             )}
 
-            {doc.background.mode === 'wallpaper' && doc.background.imageAssetId && (
+            {doc.background.mode === 'pattern' && (
+              <ScrubbableNumberInput
+                label="Pattern Opacity"
+                value={Math.round(doc.background.patternOpacity * 100)}
+                min={0}
+                max={55}
+                unit="%"
+                defaultValue={14}
+                onChange={(v) =>
+                  updateDoc((d) => {
+                    d.background.patternOpacity = v / 100;
+                  })
+                }
+              />
+            )}
+
+            {doc.background.mode === 'wallpaper' && (
               <ScrubbableNumberInput
                 label="Wallpaper Blur"
                 value={doc.background.imageBlur}
@@ -500,16 +550,46 @@ export function RightInspector({
                 </div>
 
                 {(activeSubject.frameStyle === 'browser-full-light' ||
-                  activeSubject.frameStyle === 'browser-full-dark') && (
+                  activeSubject.frameStyle === 'browser-full-dark' ||
+                  activeSubject.frameStyle === 'browser-minimal-light' ||
+                  activeSubject.frameStyle === 'browser-minimal-dark' ||
+                  activeSubject.frameStyle === 'macos-autotint' ||
+                  activeSubject.frameStyle === 'windows11-light' ||
+                  activeSubject.frameStyle === 'windows11-dark') && (
                   <div>
-                    <label className="mb-1 block text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      Address Bar URL
+                    <label htmlFor="studio-frame-url" className="mb-1 block text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      Address Bar / Domain URL
                     </label>
                     <input
+                      id="studio-frame-url"
+                      name="frameUrlBar"
                       type="text"
                       value={activeSubject.urlBarText}
                       onChange={(e) => updateActiveSubject({ urlBarText: e.target.value })}
                       className="studio-focus h-7 w-full rounded px-2 font-mono text-[11px]"
+                      style={{
+                        backgroundColor: 'var(--surface-canvas)',
+                        border: '1px solid var(--border-hairline)',
+                      }}
+                    />
+                  </div>
+                )}
+
+                {(activeSubject.frameStyle === 'windows11-light' ||
+                  activeSubject.frameStyle === 'windows11-dark' ||
+                  activeSubject.frameStyle === 'browser-full-light' ||
+                  activeSubject.frameStyle === 'browser-full-dark') && (
+                  <div>
+                    <label htmlFor="studio-frame-title" className="mb-1 block text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      Window / Tab Title
+                    </label>
+                    <input
+                      id="studio-frame-title"
+                      name="frameWindowTitle"
+                      type="text"
+                      value={activeSubject.windowTitle}
+                      onChange={(e) => updateActiveSubject({ windowTitle: e.target.value })}
+                      className="studio-focus h-7 w-full rounded px-2 text-[11px]"
                       style={{
                         backgroundColor: 'var(--surface-canvas)',
                         border: '1px solid var(--border-hairline)',
@@ -532,100 +612,156 @@ export function RightInspector({
               </>
             )}
 
-            <div className="space-y-2.5 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
-              <div>
-                <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Glass &amp; Border Treatment
-                </span>
-                <div className="grid grid-cols-3 gap-1">
-                  {(
-                    [
-                      { id: 'solid', label: 'Rim' },
-                      { id: 'light-glass', label: 'Light Glass' },
-                      { id: 'dark-glass', label: 'Dark Glass' },
-                      { id: 'liquid', label: 'Liquid' },
-                      { id: 'outline', label: 'Hairline' },
-                      { id: 'none', label: 'None' },
-                    ] as Array<{ id: BorderTreatment; label: string }>
-                  ).map((bt) => (
-                    <button
-                      key={bt.id}
-                      type="button"
-                      onClick={() => updateActiveSubject({ borderTreatment: bt.id })}
-                      className="studio-focus h-6 rounded px-1 text-[10px] font-medium"
-                      style={{
-                        backgroundColor:
-                          activeSubject.borderTreatment === bt.id
-                            ? 'var(--accent-primary)'
-                            : 'var(--surface-raised)',
-                        color:
-                          activeSubject.borderTreatment === bt.id
-                            ? 'var(--accent-foreground)'
-                            : 'var(--text-secondary)',
-                      }}
-                    >
-                      {bt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            {(() => {
+              const isFixedHardware =
+                isHardwareDeviceFrame(activeSubject.frameStyle) &&
+                activeSubject.frameStyle !== 'device-generic';
+              return (
+                <div className="space-y-2.5 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+                  {activeSubject.frameStyle === 'device-generic' && (
+                    <ScrubbableNumberInput
+                      label="Device Bezel"
+                      value={activeSubject.genericBezelWidth}
+                      min={4}
+                      max={36}
+                      unit="px"
+                      defaultValue={14}
+                      extraRight={
+                        <input
+                          type="color"
+                          value={activeSubject.genericBezelColor}
+                          onChange={(e) =>
+                            updateActiveSubject({ genericBezelColor: e.target.value })
+                          }
+                          aria-label="Generic bezel color"
+                          className="h-4 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
+                        />
+                      }
+                      onChange={(v) => updateActiveSubject({ genericBezelWidth: v })}
+                    />
+                  )}
 
-              <ScrubbableNumberInput
-                label="Outer Corner Radius"
-                value={activeSubject.outerRadius}
-                min={0}
-                max={48}
-                unit="px"
-                defaultValue={18}
-                onChange={(v) => updateActiveSubject({ outerRadius: v })}
-              />
+                  {!isFixedHardware && (
+                    <>
+                      <div>
+                        <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                          Glass &amp; Border Treatment
+                        </span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              { id: 'solid', label: 'Rim' },
+                              { id: 'light-glass', label: 'Light Glass' },
+                              { id: 'dark-glass', label: 'Dark Glass' },
+                              { id: 'liquid', label: 'Liquid' },
+                              { id: 'outline', label: 'Hairline' },
+                              { id: 'none', label: 'None' },
+                            ] as Array<{ id: BorderTreatment; label: string }>
+                          ).map((bt) => (
+                            <button
+                              key={bt.id}
+                              type="button"
+                              onClick={() => updateActiveSubject({ borderTreatment: bt.id })}
+                              className="studio-focus h-6 rounded px-1 text-[10px] font-medium"
+                              style={{
+                                backgroundColor:
+                                  activeSubject.borderTreatment === bt.id
+                                    ? 'var(--accent-primary)'
+                                    : 'var(--surface-raised)',
+                                color:
+                                  activeSubject.borderTreatment === bt.id
+                                    ? 'var(--accent-foreground)'
+                                    : 'var(--text-secondary)',
+                              }}
+                            >
+                              {bt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
-              <label className="flex items-center justify-between text-[11px]">
-                <span style={{ color: 'var(--text-secondary)' }}>Concentric Inner Radius Lock</span>
-                <input
-                  type="checkbox"
-                  checked={activeSubject.concentricLock}
-                  onChange={(e) => updateActiveSubject({ concentricLock: e.target.checked })}
-                />
-              </label>
+                      {activeSubject.borderTreatment !== 'none' &&
+                        activeSubject.borderTreatment !== 'solid' && (
+                          <ScrubbableNumberInput
+                            label="Border / Glass Width"
+                            value={activeSubject.borderWidth}
+                            min={1}
+                            max={12}
+                            unit="px"
+                            defaultValue={1}
+                            onChange={(v) => updateActiveSubject({ borderWidth: v })}
+                          />
+                        )}
+                    </>
+                  )}
 
-              <ScrubbableNumberInput
-                label="Squircle Curvature"
-                value={Math.round(activeSubject.squircleSmoothing * 100)}
-                min={0}
-                max={60}
-                unit="%"
-                defaultValue={35}
-                onChange={(v) => updateActiveSubject({ squircleSmoothing: v / 100 })}
-              />
+                  <ScrubbableNumberInput
+                    label="Outer Corner Radius"
+                    value={activeSubject.outerRadius}
+                    min={0}
+                    max={48}
+                    unit="px"
+                    defaultValue={18}
+                    disabled={isFixedHardware}
+                    disabledHint="Fixed by selected Apple hardware bezel"
+                    onChange={(v) => updateActiveSubject({ outerRadius: v })}
+                  />
 
-              <ScrubbableNumberInput
-                label="Screenshot Inset"
-                value={activeSubject.inset.top}
-                min={0}
-                max={48}
-                unit="px"
-                defaultValue={0}
-                extraRight={
-                  <input
-                    type="color"
-                    value={activeSubject.inset.fill}
-                    onChange={(e) =>
+                  <label
+                    className="flex items-center justify-between text-[11px]"
+                    style={{ opacity: isFixedHardware ? 0.45 : 1 }}
+                  >
+                    <span style={{ color: 'var(--text-secondary)' }}>Concentric Inner Radius Lock</span>
+                    <input
+                      type="checkbox"
+                      disabled={isFixedHardware}
+                      checked={activeSubject.concentricLock}
+                      onChange={(e) => updateActiveSubject({ concentricLock: e.target.checked })}
+                    />
+                  </label>
+
+                  <ScrubbableNumberInput
+                    label="Squircle Curvature"
+                    value={Math.round(activeSubject.squircleSmoothing * 100)}
+                    min={0}
+                    max={60}
+                    unit="%"
+                    defaultValue={35}
+                    onChange={(v) => updateActiveSubject({ squircleSmoothing: v / 100 })}
+                  />
+
+                  <ScrubbableNumberInput
+                    label="Screenshot Inset"
+                    value={activeSubject.inset.top}
+                    min={0}
+                    max={48}
+                    unit="px"
+                    defaultValue={0}
+                    disabled={isFixedHardware}
+                    disabledHint="Inset disabled on fixed Apple hardware frames"
+                    extraRight={
+                      <input
+                        type="color"
+                        disabled={isFixedHardware}
+                        value={activeSubject.inset.fill}
+                        onChange={(e) =>
+                          updateActiveSubject({
+                            inset: { ...activeSubject.inset, fill: e.target.value },
+                          })
+                        }
+                        aria-label="Inset matte color"
+                        className="h-4 w-5 cursor-pointer rounded border-0 bg-transparent p-0 disabled:opacity-40"
+                      />
+                    }
+                    onChange={(v) =>
                       updateActiveSubject({
-                        inset: { ...activeSubject.inset, fill: e.target.value },
+                        inset: { ...activeSubject.inset, top: v, right: v, bottom: v, left: v },
                       })
                     }
-                    aria-label="Inset matte color"
-                    className="h-4 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
                   />
-                }
-                onChange={(v) =>
-                  updateActiveSubject({
-                    inset: { ...activeSubject.inset, top: v, right: v, bottom: v, left: v },
-                  })
-                }
-              />
-            </div>
+                </div>
+              );
+            })()}
           </>
         )}
 
@@ -814,6 +950,21 @@ export function RightInspector({
                   })
                 }
               />
+              <ScrubbableNumberInput
+                label="Shadow Angle"
+                value={doc.shadow.angleDeg}
+                min={0}
+                max={360}
+                unit="°"
+                defaultValue={115}
+                disabled={doc.shadow.preset === 'none' || doc.shadow.preset === 'glow'}
+                disabledHint="Shadow angle applies to directional Hug and Spread presets"
+                onChange={(v) =>
+                  updateDoc((d) => {
+                    d.shadow.angleDeg = v;
+                  })
+                }
+              />
             </div>
 
             {/* WebGL2 3D Tilt & ACES Glare */}
@@ -885,6 +1036,18 @@ export function RightInspector({
                 unit="%"
                 defaultValue={25}
                 onChange={(v) => updateActiveSubject({ screenGlare: v / 100 })}
+              />
+              <ScrubbableNumberInput
+                label="Perspective Depth"
+                value={activeSubject.perspective}
+                min={600}
+                max={2400}
+                step={20}
+                unit=""
+                defaultValue={1400}
+                disabled={activeSubject.tiltX === 0 && activeSubject.tiltY === 0}
+                disabledHint="Adjust Tilt X or Tilt Y above 0° to see 3D lens perspective"
+                onChange={(v) => updateActiveSubject({ perspective: v })}
               />
             </div>
           </>

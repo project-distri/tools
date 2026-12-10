@@ -6,6 +6,7 @@ import {
   computeConcentricRadius,
   computeCurveOffsetFromMidpoint,
   computeSubjectLayout,
+  traceSquircleRect,
 } from '../engine/geometry';
 import { createInitialDocumentState } from '../state/store';
 
@@ -69,5 +70,38 @@ describe('Geometry, Concentric Curves & 1:1 Pixel-Exact Math', () => {
     expect(layout.frameWidth / layout.frameHeight).toBeCloseTo(1300 / 2700, 2);
     expect(layout.imageWidth).toBeCloseTo(layout.screenWidth, 1);
     expect(layout.imageHeight).toBeLessThan(layout.screenHeight);
+  });
+
+  it('adds generous translucent rim bezel inset for glass and liquid border treatments', () => {
+    const doc = createInitialDocumentState();
+    doc.subjects[0]!.frameStyle = 'macos-dark';
+    doc.subjects[0]!.borderTreatment = 'liquid';
+    doc.subjects[0]!.borderWidth = 2;
+    const layout = computeSubjectLayout(doc.subjects[0]!, doc, 1);
+    expect(layout.insetLeft).toBeGreaterThan(10);
+  });
+
+  it('expands bezier corner shoulders noticeably as squircle smoothing increases from 0 to 0.6', () => {
+    const captureCurves = (smoothing: number) => {
+      const beziers: number[][] = [];
+      const mockCtx = {
+        moveTo: () => {},
+        lineTo: () => {},
+        bezierCurveTo: (...args: number[]) => {
+          beziers.push(args);
+        },
+        closePath: () => {},
+      } as unknown as CanvasRenderingContext2D;
+      traceSquircleRect(mockCtx, 0, 0, 400, 300, 32, smoothing);
+      return beziers;
+    };
+
+    const roundBeziers = captureCurves(0);
+    const squircleBeziers = captureCurves(0.6);
+    expect(roundBeziers.length).toBe(4);
+    expect(squircleBeziers.length).toBe(4);
+    // First top-right corner end X should pull inward further at 60% squircle curvature
+    expect(squircleBeziers[0]![0]).toBeGreaterThan(roundBeziers[0]![0]!);
+    expect(squircleBeziers[0]![1]).toBe(0);
   });
 });

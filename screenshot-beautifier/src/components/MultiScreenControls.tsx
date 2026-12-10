@@ -1,6 +1,6 @@
-import { Plus, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { MultiLayoutId } from '../types/studio';
-import { useStudioStore } from '../state/store';
+import { createDefaultSubject, useStudioStore } from '../state/store';
 
 interface MultiScreenControlsProps {
   onAddScreenshotClick: () => void;
@@ -21,6 +21,34 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
   const activeSubjectId = useStudioStore((s) => s.ui.activeSubjectId);
   const updateDoc = useStudioStore((s) => s.updateDoc);
   const setUi = useStudioStore((s) => s.setUi);
+
+  const addCompanionSample = () => {
+    const newId = `subject-companion-${Date.now().toString(36)}`;
+    const useMobile = subjects.length % 2 === 1;
+    const sub = createDefaultSubject({
+      id: newId,
+      assetId: useMobile ? 'sample-mobile' : 'sample-dashboard',
+      name: useMobile ? 'Mobile Pulse' : `Screen #${subjects.length + 1}`,
+      naturalWidth: useMobile ? 780 : 1600,
+      naturalHeight: useMobile ? 1520 : 1000,
+      declaredPpi: 144,
+      frameStyle: useMobile ? 'device-iphone-17-pro' : 'macos-dark',
+    });
+    updateDoc((d) => {
+      if (d.subjects.length < 6) {
+        d.subjects.push(sub);
+      }
+    });
+    setUi({ activeSubjectId: newId });
+  };
+
+  const swapOrder = () => {
+    if (subjects.length < 2) return;
+    updateDoc((d) => {
+      const first = d.subjects.shift();
+      if (first) d.subjects.push(first);
+    });
+  };
 
   return (
     <div
@@ -73,14 +101,15 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
             {subjects.length > 1 && (
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const remaining = subjects.filter((s) => s.id !== sub.id);
                   updateDoc((d) => {
                     d.subjects = d.subjects.filter((s) => s.id !== sub.id);
-                    if (activeSubjectId === sub.id && d.subjects[0]) {
-                      setUi({ activeSubjectId: d.subjects[0].id });
-                    }
-                  })
-                }
+                  });
+                  if (activeSubjectId === sub.id && remaining[0]) {
+                    setUi({ activeSubjectId: remaining[0].id });
+                  }
+                }}
                 aria-label="Remove slot"
                 style={{ color: 'var(--status-danger)' }}
               >
@@ -90,20 +119,52 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
           </div>
         ))}
 
-        {subjects.length < 6 && (
+        {subjects.length > 1 && (
           <button
             type="button"
-            onClick={onAddScreenshotClick}
-            className="studio-focus inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold"
+            onClick={swapOrder}
+            title="Rotate screen positions"
+            className="studio-focus inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium"
             style={{
               backgroundColor: 'var(--surface-raised)',
-              border: '1px solid var(--border-strong)',
-              color: 'var(--accent-primary)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--text-secondary)',
             }}
           >
-            <Plus className="h-3 w-3" />
-            <span>Add Screen ({subjects.length}/6)</span>
+            <ArrowLeftRight className="h-3 w-3" />
+            <span>Rotate</span>
           </button>
+        )}
+
+        {subjects.length < 6 && (
+          <>
+            <button
+              type="button"
+              onClick={addCompanionSample}
+              className="studio-focus inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium"
+              style={{
+                backgroundColor: 'var(--surface-raised)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <Sparkles className="h-3 w-3" style={{ color: 'var(--accent-primary)' }} />
+              <span>+ Sample</span>
+            </button>
+            <button
+              type="button"
+              onClick={onAddScreenshotClick}
+              className="studio-focus inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold"
+              style={{
+                backgroundColor: 'var(--surface-raised)',
+                border: '1px solid var(--border-strong)',
+                color: 'var(--accent-primary)',
+              }}
+            >
+              <Plus className="h-3 w-3" />
+              <span>Upload ({subjects.length}/6)</span>
+            </button>
+          </>
         )}
       </div>
     </div>

@@ -105,8 +105,10 @@ type DragState =
   | {
       kind: 'crop-handle';
       handle: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'move';
-      startNx: number;
-      startNy: number;
+      startClientX: number;
+      startClientY: number;
+      origScreenImgW: number;
+      origScreenImgH: number;
       origCrop: { x: number; y: number; w: number; h: number };
       committedGesture: boolean;
     };
@@ -402,9 +404,13 @@ export function AnnotationOverlay({
                     targetY: Math.max(0.05, Math.min(0.95, ny)),
                   });
                 } else {
-                  const dist = Math.hypot(nx - drag.origTargetX, ny - drag.origTargetY);
+                  const targetPxX = subjectBox.imageX + drag.origTargetX * subjectBox.imageWidth;
+                  const targetPxY = subjectBox.imageY + drag.origTargetY * subjectBox.imageHeight;
+                  const ptrPx = toCanvasCoords(e.clientX, e.clientY);
+                  const distPx = Math.hypot(ptrPx.cx - targetPxX, ptrPx.cy - targetPxY);
+                  const normR = distPx / Math.max(1, Math.min(subjectBox.imageWidth, subjectBox.imageHeight));
                   updateLayer(drag.layerId, {
-                    radius: Math.max(0.06, Math.min(0.24, Number(dist.toFixed(3)))),
+                    radius: Math.max(0.06, Math.min(0.28, Number(normR.toFixed(3)))),
                   });
                 }
               })
@@ -439,24 +445,21 @@ export function AnnotationOverlay({
       }
 
       if (drag.kind === 'crop-handle') {
-        const dx = nx - drag.startNx;
-        const dy = ny - drag.startNy;
+        const dxCrop = ((e.clientX - drag.startClientX) / Math.max(1, drag.origScreenImgW)) * drag.origCrop.w;
+        const dyCrop = ((e.clientY - drag.startClientY) / Math.max(1, drag.origScreenImgH)) * drag.origCrop.h;
         const o = drag.origCrop;
         let next = { ...o };
         if (drag.handle === 'move') {
-          next = clampCrop({ x: o.x + dx * o.w, y: o.y + dy * o.h, w: o.w, h: o.h });
+          next = clampCrop({ x: o.x + dxCrop, y: o.y + dyCrop, w: o.w, h: o.h });
         } else {
-          // Convert relative pointer inside whole image space approx via visible crop box
-          const imgX = Math.max(0, Math.min(1, o.x + nx * o.w));
-          const imgY = Math.max(0, Math.min(1, o.y + ny * o.h));
           let left = o.x;
           let top = o.y;
           let right = o.x + o.w;
           let bottom = o.y + o.h;
-          if (drag.handle.includes('w')) left = Math.min(right - 0.1, imgX);
-          if (drag.handle.includes('e')) right = Math.max(left + 0.1, imgX);
-          if (drag.handle.includes('n')) top = Math.min(bottom - 0.1, imgY);
-          if (drag.handle.includes('s')) bottom = Math.max(top + 0.1, imgY);
+          if (drag.handle.includes('w')) left = Math.max(0, Math.min(right - 0.08, o.x + dxCrop));
+          if (drag.handle.includes('e')) right = Math.min(1, Math.max(left + 0.08, o.x + o.w + dxCrop));
+          if (drag.handle.includes('n')) top = Math.max(0, Math.min(bottom - 0.08, o.y + dyCrop));
+          if (drag.handle.includes('s')) bottom = Math.min(1, Math.max(top + 0.08, o.y + o.h + dyCrop));
           next = clampCrop({ x: left, y: top, w: right - left, h: bottom - top });
         }
         setDrag((prev) =>
@@ -814,12 +817,18 @@ export function AnnotationOverlay({
                 key={h}
                 onPointerDown={(e) => {
                   e.stopPropagation();
-                  const { nx, ny } = toCanvasCoords(e.clientX, e.clientY);
+                  const overlayRect = overlayRef.current?.getBoundingClientRect();
+                  const origScreenImgW =
+                    ((subjectBox.imageWidth / Math.max(1, canvasWidth)) * (overlayRect?.width ?? canvasWidth));
+                  const origScreenImgH =
+                    ((subjectBox.imageHeight / Math.max(1, canvasHeight)) * (overlayRect?.height ?? canvasHeight));
                   setDrag({
                     kind: 'crop-handle',
                     handle: h,
-                    startNx: nx,
-                    startNy: ny,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    origScreenImgW,
+                    origScreenImgH,
                     origCrop: { ...subject.crop },
                     committedGesture: false,
                   });
@@ -1214,14 +1223,17 @@ export function AnnotationOverlay({
           );
         })()}
 
-      {/* Contextual Floating Mini-Toolbar above selected annotation */}
+      {/* Contextual Floating Mini-Toolbar above (or below when near top) */}
       {selectedLayer && toolbarPos && !editingTextId && !isCropping && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           style={{
             left: `${toolbarPos.leftPct}%`,
             top: `${toolbarPos.topPct}%`,
-            transform: 'translate(-50%, calc(-100% - 12px))',
+            transform:
+              toolbarPos.topPct < 24
+                ? 'translate(-50%, 16px)'
+                : 'translate(-50%, calc(-100% - 12px))',
             backgroundColor: 'var(--surface-popover)',
             border: '1px solid var(--border-strong)',
             color: 'var(--text-primary)',
@@ -1433,6 +1445,71 @@ export function AnnotationOverlay({
                 </button>
               )}
             </>
+          )}
+
+          {/* Rect / Ellipse stroke & fill tint */}
+          {(selectedLayer.type === 'rect' || selectedLayer.type === 'ellipse') && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  updateLayer(selectedLayer.id, {
+                    backgroundFill: selectedLayer.backgroundFill ? null : `${selectedLayer.color}2E`,
+                  })
+                }
+                className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                style={{
+                  backgroundColor: selectedLayer.backgroundFill ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                  color: selectedLayer.backgroundFill ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                }}
+              >
+                Fill
+              </button>
+              <select
+                value={selectedLayer.strokeWidth ?? 4}
+                onChange={(e) => updateLayer(selectedLayer.id, { strokeWidth: Number(e.target.value) })}
+                aria-label="Shape stroke width"
+                className="h-6 rounded px-1 font-mono text-[11px]"
+                style={{ backgroundColor: 'var(--surface-raised)', color: 'var(--text-primary)' }}
+              >
+                {[2, 4, 6, 8].map((w) => (
+                  <option key={w} value={w}>
+                    {w}px
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
+          {/* Step badge number stepper */}
+          {selectedLayer.type === 'step-badge' && (
+            <div className="flex items-center gap-1 px-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() =>
+                  updateLayer(selectedLayer.id, {
+                    stepNumber: Math.max(1, (selectedLayer.stepNumber ?? 1) - 1),
+                  })
+                }
+                className="h-5 w-5 rounded font-mono"
+                style={{ backgroundColor: 'var(--surface-raised)' }}
+              >
+                -
+              </button>
+              <span className="font-mono font-semibold">#{selectedLayer.stepNumber ?? 1}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateLayer(selectedLayer.id, {
+                    stepNumber: Math.min(99, (selectedLayer.stepNumber ?? 1) + 1),
+                  })
+                }
+                className="h-5 w-5 rounded font-mono"
+                style={{ backgroundColor: 'var(--surface-raised)' }}
+              >
+                +
+              </button>
+            </div>
           )}
 
           {/* Shared Color Swatches where applicable */}

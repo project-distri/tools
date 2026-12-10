@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getSampleDashboardOcrWords } from '../engine/sampleGenerator';
 import { scanOcrWordsForSecrets, type OcrWordBox } from '../workers/ocr.worker';
 
 describe('OCR Bounding Box Secret Redaction Scanner', () => {
@@ -25,5 +26,12 @@ describe('OCR Bounding Box Secret Redaction Scanner', () => {
     expect(stripeRect.h).toBeGreaterThan((224 - 200) / 500);
     expect(stripeRect.x).toBeGreaterThanOrEqual(0);
     expect(stripeRect.y + stripeRect.h).toBeLessThanOrEqual(1);
+  });
+
+  it('detects both mock email and Stripe test secret on built-in sample dashboard deterministically offline', () => {
+    const sample = getSampleDashboardOcrWords();
+    const secrets = scanOcrWordsForSecrets(sample.words, 1600, 1000);
+    expect(secrets.map((s) => s.category)).toEqual(['email', 'stripe']);
+    expect(sample.fullText).toContain('$8,420');
   });
 });

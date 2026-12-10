@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rgbToHsl } from '../engine/analysis';
 import { resolveEffectiveTheme } from '../engine/frames';
-import { buildSixShadowSteps, computeTintedShadowRgb } from '../engine/shadows';
+import { buildSixShadowSteps, computeGlowShadowRgb, computeTintedShadowRgb } from '../engine/shadows';
 import { createDefaultSubject } from '../state/store';
 
 describe('Frames & Multi-Layer Tinted Shadow Engine', () => {
@@ -80,5 +80,35 @@ describe('Frames & Multi-Layer Tinted Shadow Engine', () => {
 
     expect(resolveEffectiveTheme(createDefaultSubject({ frameStyle: 'macos-light' }), '#000').isDark).toBe(false);
     expect(resolveEffectiveTheme(createDefaultSubject({ frameStyle: 'windows11-dark' }), '#FFF').isDark).toBe(true);
+  });
+
+  it('produces luminous glow halos, suppresses opacity=0 shadows, and keeps dark-backdrop directional contrast', () => {
+    const glowRgb = computeGlowShadowRgb('#6366F1');
+    const tintedRgb = computeTintedShadowRgb('#6366F1');
+    const glowHsl = rgbToHsl(glowRgb.r, glowRgb.g, glowRgb.b);
+    const tintedHsl = rgbToHsl(tintedRgb.r, tintedRgb.g, tintedRgb.b);
+    expect(glowHsl.l).toBeGreaterThan(tintedHsl.l);
+    expect(glowHsl.l).toBeGreaterThanOrEqual(40);
+
+    expect(
+      buildSixShadowSteps({
+        preset: 'hug',
+        elevation: 50,
+        angleDeg: 90,
+        opacity: 0,
+        tintFromBackdrop: true,
+        customColor: '#000000',
+      })
+    ).toEqual([]);
+
+    const spreadSteps = buildSixShadowSteps({
+      preset: 'spread',
+      elevation: 60,
+      angleDeg: 90,
+      opacity: 0.8,
+      tintFromBackdrop: true,
+      customColor: '#090D16',
+    });
+    expect(spreadSteps[0]!.alpha).toBeGreaterThanOrEqual(0.15);
   });
 });

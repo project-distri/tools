@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -38,6 +38,7 @@ interface TopActionBarProps {
   copyState: 'idle' | 'copied' | 'fallback';
   styleLinkCopied: boolean;
   isExporting: boolean;
+  batchCount?: number;
   onSetMode: (mode: AppMode) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -68,6 +69,7 @@ export function TopActionBar({
   copyState,
   styleLinkCopied,
   isExporting,
+  batchCount = 0,
   onSetMode,
   onUndo,
   onRedo,
@@ -82,6 +84,25 @@ export function TopActionBar({
   onOpenShortcuts,
 }: TopActionBarProps) {
   const [savePopoverOpen, setSavePopoverOpen] = useState(false);
+  const savePopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!savePopoverOpen) return;
+    const onDocDown = (e: PointerEvent) => {
+      if (savePopoverRef.current && !savePopoverRef.current.contains(e.target as Node)) {
+        setSavePopoverOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSavePopoverOpen(false);
+    };
+    window.addEventListener('pointerdown', onDocDown);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('pointerdown', onDocDown);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [savePopoverOpen]);
 
   const modes: Array<{ id: AppMode; label: string; Icon: typeof LayoutGrid }> = [
     { id: 'screenshot', label: 'Screenshot', Icon: Sparkles },
@@ -184,7 +205,7 @@ export function TopActionBar({
       </div>
 
       {/* Center: History, Zoom & Density Readout */}
-      <div className="hidden items-center gap-1.5 xl:flex">
+      <div className="hidden items-center gap-1.5 md:flex">
         <button
           type="button"
           onClick={onUndo}
@@ -317,12 +338,13 @@ export function TopActionBar({
 
         <button
           type="button"
+          disabled={mode === 'batch'}
           onClick={() => {
             setSavePopoverOpen(false);
             onCopy();
           }}
-          title="Copy PNG to clipboard (Cmd/Ctrl+C)"
-          className="studio-focus inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition"
+          title={mode === 'batch' ? 'Copy disabled in Batch Queue mode' : 'Copy PNG to clipboard (Cmd/Ctrl+C)'}
+          className="studio-focus inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition disabled:opacity-40"
           style={{
             backgroundColor: 'var(--surface-raised)',
             border: '1px solid var(--border-strong)',
@@ -333,7 +355,7 @@ export function TopActionBar({
           <span className="hidden sm:inline">{copyState === 'copied' ? 'Copied' : 'Copy'}</span>
         </button>
 
-        <div className="relative flex items-stretch">
+        <div ref={savePopoverRef} className="relative flex items-stretch">
           <button
             type="button"
             disabled={isExporting}
@@ -352,7 +374,9 @@ export function TopActionBar({
             <span>
               {isExporting
                 ? 'Exporting…'
-                : `${exportPrefs.format.toUpperCase()} · ${exportPrefs.scale}×`}
+                : mode === 'batch'
+                  ? `Batch ZIP (${batchCount})`
+                  : `${exportPrefs.format.toUpperCase()} · ${exportPrefs.scale}×`}
             </span>
           </button>
           <button
