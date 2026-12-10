@@ -1,6 +1,6 @@
 import { createInitialStudioState, resolvePreset } from '../data/presets';
 import type { StudioState, ThemeMode } from '../types/studio';
-import { getInitialEmbedTheme, isEmbedMode } from './embed';
+import { getInitialEmbedTheme, isEmbedMode } from '../../../shared/embed';
 
 const STATE_KEY = 'distridash:screenshot-beautifier:state:v1';
 const THEME_KEY = 'distridash:screenshot-beautifier:theme:v1';

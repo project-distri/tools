@@ -15,7 +15,7 @@ import {
   isEmbedMode,
   observeEmbedHeight,
   subscribeToParentTheme,
-} from './lib/embed';
+} from '../../shared/embed';
 import { sanitizeUtmValue } from './lib/sanitize';
 import { generateAllLinks, inspectDestinationUrl } from './lib/urlBuilder';
 import {

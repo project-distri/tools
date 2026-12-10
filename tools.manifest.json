@@ -1,0 +1,32 @@
+{
+  "tools": [
+    {
+      "slug": "bulk-organic-utm-generator",
+      "title": "Bulk Organic UTM Generator",
+      "tag": "Attribution & Links",
+      "description": "Paste one URL, set a campaign, and generate GA4-safe UTM links across Reddit, X, Show HN, and email in one click.",
+      "ctaLabel": "Open UTM Generator"
+    },
+    {
+      "slug": "og-image-generator",
+      "title": "Social Card (og:image) & Meta Tag Generator",
+      "tag": "Social & CTR",
+      "description": "Design crisp 1200x630 Open Graph preview images and copy ready-to-paste HTML and X Card meta tags.",
+      "ctaLabel": "Open Card Builder"
+    },
+    {
+      "slug": "qr-code-generator",
+      "title": "Static QR Code Generator",
+      "tag": "QR & Offline",
+      "description": "Generate custom styled SVG and PNG QR codes with built-in UTMs and a center logo that never expire.",
+      "ctaLabel": "Open QR Generator"
+    },
+    {
+      "slug": "screenshot-beautifier",
+      "title": "Screenshot Beautifier & Browser Mockup Studio",
+      "tag": "Visuals & Mockups",
+      "description": "Paste any screenshot (Ctrl+V), frame it on curated mesh gradients with macOS or browser chrome, add arrows or irreversible blur, and export 2x/3x PNG or WebP.",
+      "ctaLabel": "Open Mockup Studio"
+    }
+  ]
+}

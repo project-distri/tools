@@ -1,6 +1,6 @@
 import { createInitialToolState } from '../data/presets';
 import type { SocialCardToolState, ThemeMode } from '../types/socialCard';
-import { getInitialEmbedTheme, getInitialHashFromContext } from './embed';
+import { getInitialEmbedTheme, getInitialHashFromContext } from '../../../shared/embed';
 
 const STORAGE_KEY = 'distridash_og_image_state_v1';
 const THEME_STORAGE_KEY = 'distridash_og_image_theme_v1';

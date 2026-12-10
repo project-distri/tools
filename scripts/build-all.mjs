@@ -2,74 +2,83 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { discoverTools } from './tool-discovery.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const outDir = path.join(rootDir, 'dist');
-
-const TOOLS = [
-  {
-    slug: 'bulk-organic-utm-generator',
-    title: 'Bulk Organic UTM Generator',
-    description:
-      'Generate standardized campaign links for Reddit, X, Show HN, and email in one click with query preservation and CSV export.',
-    tag: 'UTM Links',
-  },
-  {
-    slug: 'og-image-generator',
-    title: 'Social Card & Meta Tag Generator',
-    description:
-      'Design crisp 1200×630 share cards and copy ready-to-paste Open Graph and X Card tags in seconds.',
-    tag: 'Social Cards',
-  },
-  {
-    slug: 'qr-code-generator',
-    title: 'Static QR Code Generator',
-    description:
-      'Create custom SVG and PNG QR codes with your brand colors, logo, and optional UTM tracking that never expire.',
-    tag: 'QR Codes',
-  },
-  {
-    slug: 'screenshot-beautifier',
-    title: 'Screenshot Beautifier & Mockup Studio',
-    description:
-      'Paste any screenshot onto curated mesh gradients, auto-matched macOS or browser chrome, curved arrows, and irreversible blur, then export at 2×/3×.',
-    tag: 'Mockups',
-  },
-];
+const bridgeSourcePath = path.join(__dirname, 'embed-bridge.js');
 
 function runNpm(cwd, args) {
   const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   execFileSync(npmCmd, args, { cwd, stdio: 'inherit' });
 }
 
-fs.rmSync(outDir, { recursive: true, force: true });
-fs.mkdirSync(outDir, { recursive: true });
+function injectEmbedBridge(htmlPath) {
+  if (!fs.existsSync(htmlPath)) return;
+  let html = fs.readFileSync(htmlPath, 'utf8');
+  if (html.includes('embed-bridge.js')) return;
 
-for (const tool of TOOLS) {
-  const toolDir = path.join(rootDir, tool.slug);
-  const nodeModulesDir = path.join(toolDir, 'node_modules');
-  const toolDistDir = path.join(toolDir, 'dist');
+  const tag = '<script src="../_shared/embed-bridge.js"></script>';
+  if (html.includes('</title>')) {
+    html = html.replace('</title>', `</title>\n    ${tag}`);
+  } else if (html.includes('</head>')) {
+    html = html.replace('</head>', `    ${tag}\n  </head>`);
+  } else {
+    html = `${tag}\n${html}`;
+  }
+  fs.writeFileSync(htmlPath, html);
+}
+
+const tools = discoverTools();
+
+fs.rmSync(outDir, { recursive: true, force: true });
+fs.mkdirSync(path.join(outDir, 'embed', '_shared'), { recursive: true });
+fs.copyFileSync(bridgeSourcePath, path.join(outDir, 'embed', '_shared', 'embed-bridge.js'));
+
+for (const tool of tools) {
+  const nodeModulesDir = path.join(tool.dir, 'node_modules');
+  const toolDistDir = path.join(tool.dir, 'dist');
 
   console.log(`\n==> Building ${tool.slug}...`);
   if (!fs.existsSync(nodeModulesDir)) {
-    const hasLock = fs.existsSync(path.join(toolDir, 'package-lock.json'));
-    runNpm(toolDir, [hasLock ? 'ci' : 'install']);
+    const hasLock = fs.existsSync(path.join(tool.dir, 'package-lock.json'));
+    runNpm(tool.dir, [hasLock ? 'ci' : 'install']);
   }
 
-  runNpm(toolDir, ['run', 'build']);
-  fs.cpSync(toolDistDir, path.join(outDir, 'embed', tool.slug), { recursive: true });
+  runNpm(tool.dir, ['run', 'build']);
+  const targetDir = path.join(outDir, 'embed', tool.slug);
+  fs.cpSync(toolDistDir, targetDir, { recursive: true });
+  injectEmbedBridge(path.join(targetDir, 'index.html'));
 }
 
-const cardsHtml = TOOLS.map(
-  (tool) => `
+const manifestPayload = {
+  generatedAt: new Date().toISOString(),
+  tools: tools.map(({ slug, title, tag, description, ctaLabel }) => ({
+    slug,
+    title,
+    tag,
+    description,
+    ctaLabel,
+    embedPath: `/embed/${slug}/`,
+  })),
+};
+fs.writeFileSync(
+  path.join(outDir, 'embed', 'manifest.json'),
+  `${JSON.stringify(manifestPayload, null, 2)}\n`
+);
+
+const cardsHtml = tools
+  .map(
+    (tool) => `
       <a href="./embed/${tool.slug}/" class="card">
         <div class="badge">${tool.tag}</div>
         <h2>${tool.title}</h2>
         <p>${tool.description}</p>
-        <span class="cta">Open tool →</span>
+        <span class="cta">${tool.ctaLabel} →</span>
       </a>`
-).join('\n');
+  )
+  .join('\n');
 
 const indexHtml = `<!doctype html>
 <html lang="en">
@@ -77,7 +86,7 @@ const indexHtml = `<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Free Founder Distribution Tools | DistriDash</title>
-    <meta name="description" content="Free tools for indie founders by DistriDash: Bulk Organic UTM Generator, Social Card (og:image) Generator, and Static QR Code Generator." />
+    <meta name="description" content="Free tools for indie founders by DistriDash." />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M9 11h14M9 16h10M9 21h6' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='22' cy='21' r='2.5' fill='%2310b981'/%3E%3C/svg%3E" />
     <style>
       :root { color-scheme: light dark; }
@@ -178,4 +187,5 @@ fs.writeFileSync(
   path.join(outDir, 'embed', 'index.html'),
   `<!doctype html><html><head><meta charset="UTF-8"><meta http-equiv="refresh" content="0;url=/tools"><script>window.location.replace('/tools');</script></head><body><a href="/tools">Continue to DistriDash Tools</a></body></html>`
 );
-console.log(`\nDone! Unified output ready in ${outDir}`);
+
+console.log(`\nDone! Unified output (${tools.length} tools) ready in ${outDir}`);

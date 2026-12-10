@@ -1,6 +1,6 @@
 import { createInitialToolState } from '../data/presets';
 import type { QrToolState, ThemeMode } from '../types/qr';
-import { getInitialEmbedTheme, getInitialHashFromContext } from './embed';
+import { getInitialEmbedTheme, getInitialHashFromContext } from '../../../shared/embed';
 
 const STORAGE_KEY = 'distridash_static_qr_state_v1';
 const THEME_STORAGE_KEY = 'distridash_static_qr_theme_v1';

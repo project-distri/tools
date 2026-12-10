@@ -1,22 +1,32 @@
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { discoverTools } from './tool-discovery.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(__dirname, '..');
-
-const TOOLS = [
-  'bulk-organic-utm-generator',
-  'og-image-generator',
-  'qr-code-generator',
-  'screenshot-beautifier',
-];
+const tools = discoverTools();
 const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
-for (const slug of TOOLS) {
-  console.log(`\n==> Testing ${slug}...`);
+if (tools.length === 0) {
+  console.log('No tools discovered.');
+  process.exit(0);
+}
+
+for (const tool of tools) {
+  if (!tool.hasTest) {
+    console.log(`\n==> Skipping tests for ${tool.slug} (no "test" script in package.json)`);
+    continue;
+  }
+
+  const nodeModulesDir = path.join(tool.dir, 'node_modules');
+  if (!fs.existsSync(nodeModulesDir)) {
+    const hasLock = fs.existsSync(path.join(tool.dir, 'package-lock.json'));
+    console.log(`\n==> Installing dependencies for ${tool.slug}...`);
+    execFileSync(npmCmd, [hasLock ? 'ci' : 'install'], { cwd: tool.dir, stdio: 'inherit' });
+  }
+
+  console.log(`\n==> Testing ${tool.slug}...`);
   execFileSync(npmCmd, ['test'], {
-    cwd: path.join(rootDir, slug),
+    cwd: tool.dir,
     stdio: 'inherit',
   });
 }

@@ -5,7 +5,9 @@
   "description": "Free client-side distribution utilities by DistriDash",
   "type": "module",
   "scripts": {
+    "dev": "node scripts/dev-tool.mjs",
     "build": "node scripts/build-all.mjs",
+    "preview": "node scripts/preview-server.mjs",
     "test": "node scripts/test-all.mjs"
   }
 }

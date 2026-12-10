@@ -1,4 +1,10 @@
-import type { ThemeMode } from '../types/studio';
+export type EmbedTheme = 'light' | 'dark';
+
+declare global {
+  interface Window {
+    __DISTRIDASH_EMBED_BRIDGE__?: boolean;
+  }
+}
 
 export function isEmbedMode(): boolean {
   if (typeof window === 'undefined') {
@@ -15,7 +21,7 @@ if (typeof window !== 'undefined') {
   isEmbedMode();
 }
 
-export function getInitialEmbedTheme(): ThemeMode | null {
+export function getInitialEmbedTheme(): EmbedTheme | null {
   if (typeof window === 'undefined') {
     return null;
   }
@@ -23,6 +29,11 @@ export function getInitialEmbedTheme(): ThemeMode | null {
   const param = new URLSearchParams(window.location.search).get('theme');
   if (param === 'dark' || param === 'light') {
     return param;
+  }
+
+  const currentAttr = document.documentElement.getAttribute('data-theme');
+  if (currentAttr === 'dark' || currentAttr === 'light') {
+    return currentAttr;
   }
 
   try {
@@ -53,16 +64,50 @@ export function getEmbedBookmarkBaseUrl(): string {
         return `${window.parent.location.origin}${window.parent.location.pathname}${window.parent.location.search}`;
       }
     } catch {
-      // Fall back to current window
+      // Fall back to current location
     }
   }
 
   return `${window.location.origin}${window.location.pathname}${window.location.search}`;
 }
 
-export function subscribeToParentTheme(onTheme: (theme: ThemeMode) => void): () => void {
+export function getInitialHashFromContext(): string {
+  if (typeof window === 'undefined') {
+    return '';
+  }
+  if (window.location.hash) {
+    return window.location.hash;
+  }
+  if (isEmbedMode()) {
+    try {
+      if (window.parent && window.parent !== window && window.parent.location.hash) {
+        return window.parent.location.hash;
+      }
+    } catch {
+      // Ignore cross-origin parent access
+    }
+  }
+  return '';
+}
+
+export function subscribeToParentTheme(onTheme: (theme: EmbedTheme) => void): () => void {
   if (typeof window === 'undefined' || !isEmbedMode()) {
     return () => {};
+  }
+
+  const handleBridgeTheme = (event: Event) => {
+    const custom = event as CustomEvent<EmbedTheme>;
+    if (custom.detail === 'dark' || custom.detail === 'light') {
+      onTheme(custom.detail);
+    }
+  };
+  window.addEventListener('distridash:themechange', handleBridgeTheme);
+
+  // When running outside the injected production bridge (e.g. direct Vite HMR), also listen directly
+  if (window.__DISTRIDASH_EMBED_BRIDGE__) {
+    return () => {
+      window.removeEventListener('distridash:themechange', handleBridgeTheme);
+    };
   }
 
   const handleMessage = (event: MessageEvent) => {
@@ -92,6 +137,7 @@ export function subscribeToParentTheme(onTheme: (theme: ThemeMode) => void): () 
   }
 
   return () => {
+    window.removeEventListener('distridash:themechange', handleBridgeTheme);
     window.removeEventListener('message', handleMessage);
     observer?.disconnect();
   };

@@ -1,6 +1,6 @@
 import { createInitialToolState, DEFAULT_OPTIONS } from '../data/channels';
 import type { ThemeMode, ToolState } from '../types/utm';
-import { getInitialEmbedTheme, getInitialHashFromContext } from './embed';
+import { getInitialEmbedTheme, getInitialHashFromContext } from '../../../shared/embed';
 
 const STORAGE_KEY = 'distridash_bulk_utm_state_v1';
 const THEME_STORAGE_KEY = 'distridash_bulk_utm_theme_v1';

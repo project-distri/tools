@@ -14,7 +14,7 @@ import {
   isEmbedMode,
   observeEmbedHeight,
   subscribeToParentTheme,
-} from './lib/embed';
+} from '../../shared/embed';
 import {
   encodeStateToHash,
   loadInitialTheme,

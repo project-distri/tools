@@ -9,7 +9,7 @@ import {
   createInitialStudioState,
 } from './data/presets';
 import { analyzeImageElement, buildPresetFromPalette } from './lib/colorAnalysis';
-import { isEmbedMode, observeEmbedHeight, subscribeToParentTheme } from './lib/embed';
+import { isEmbedMode, observeEmbedHeight, subscribeToParentTheme } from '../../shared/embed';
 import {
   buildExportFilename,
   canvasToBlob,
