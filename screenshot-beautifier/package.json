@@ -1,8 +1,8 @@
 {
   "name": "screenshot-beautifier",
   "private": true,
-  "version": "1.0.0",
-  "description": "Screenshot beautifier and browser mockup studio by DistriDash",
+  "version": "2.0.0",
+  "description": "Zero-backend screenshot beautifier, browser mockup, code card, and motion studio by DistriDash",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,12 +12,24 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@jsquash/webp": "^1.5.0",
+    "fflate": "^0.8.2",
+    "gifenc": "^1.0.3",
+    "idb-keyval": "^6.2.2",
+    "immer": "^11.1.4",
     "lucide-react": "^1.89.0",
+    "mediabunny": "^1.31.1",
+    "pica": "^9.0.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "shiki": "^3.19.0",
+    "tesseract.js": "^7.0.0",
+    "zundo": "^2.3.0",
+    "zustand": "^5.0.8"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@types/pica": "^9.0.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

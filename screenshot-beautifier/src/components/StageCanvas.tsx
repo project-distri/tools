@@ -1,0 +1,323 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Play, Pause, Sparkles } from 'lucide-react';
+import type { LoadedAssetEntry } from '../engine/renderer2d';
+import { renderScene } from '../engine/renderer2d';
+import { computeSubjectLayout } from '../engine/geometry';
+import { renderWebglTiltedQuad } from '../engine/webglTilt';
+import { computeMotionFrameTransform } from '../workers/video.worker';
+import { useStudioStore } from '../state/store';
+import { AnnotationOverlay } from './AnnotationOverlay';
+import { BottomAnnotateDock } from './BottomAnnotateDock';
+import { PeakEndToast } from './PeakEndToast';
+import { SafeZoneOverlay } from './SafeZoneOverlay';
+
+interface StageCanvasProps {
+  assets: Map<string, LoadedAssetEntry>;
+  codeCanvas: HTMLCanvasElement | null;
+  customWallpaper: CanvasImageSource | null;
+  onAddLogoClick: () => void;
+  onCopyStyleLink: () => void;
+  styleLinkCopied: boolean;
+  onUploadClick: () => void;
+}
+
+export function StageCanvas({
+  assets,
+  codeCanvas,
+  customWallpaper,
+  onAddLogoClick,
+  onCopyStyleLink,
+  styleLinkCopied,
+  onUploadClick,
+}: StageCanvasProps) {
+  const doc = useStudioStore((s) => s);
+  const setUi = useStudioStore((s) => s.setUi);
+
+  const stageViewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [viewportSize, setViewportSize] = useState({ width: 920, height: 620 });
+  const [dpr, setDpr] = useState(() =>
+    typeof window !== 'undefined' ? Math.min(3, window.devicePixelRatio || 1) : 1
+  );
+  const [motionPlaying, setMotionPlaying] = useState(true);
+  const [motionProgress, setMotionProgress] = useState(0);
+
+  const activeSubject = useMemo(() => {
+    const base = doc.subjects.find((s) => s.id === doc.ui.activeSubjectId) ?? doc.subjects[0]!;
+    if (doc.mode === 'code' && codeCanvas) {
+      return {
+        ...base,
+        naturalWidth: Math.max(16, codeCanvas.width),
+        naturalHeight: Math.max(16, codeCanvas.height),
+        crop: { x: 0, y: 0, w: 1, h: 1 },
+      };
+    }
+    return base;
+  }, [doc.subjects, doc.ui.activeSubjectId, doc.mode, codeCanvas]);
+
+  const subjectBox = useMemo(
+    () => computeSubjectLayout(activeSubject, doc, 1),
+    [activeSubject, doc]
+  );
+
+  // Measure viewport & react to display DPI changes across monitors
+  useEffect(() => {
+    const el = stageViewportRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      setViewportSize({
+        width: Math.max(240, Math.round(entry.contentRect.width)),
+        height: Math.max(200, Math.round(entry.contentRect.height)),
+      });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const updateDpr = () => setDpr(Math.min(3, window.devicePixelRatio || 1));
+    const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    mq.addEventListener?.('change', updateDpr);
+    window.addEventListener('resize', updateDpr);
+    return () => {
+      mq.removeEventListener?.('change', updateDpr);
+      window.removeEventListener('resize', updateDpr);
+    };
+  }, [dpr]);
+
+  // Motion mode live preview rAF loop
+  useEffect(() => {
+    if (doc.mode !== 'motion' || !motionPlaying) return;
+    let rafId = 0;
+    const start = performance.now();
+    const durationMs = Math.max(1000, doc.motion.durationSec * 1000);
+    const tick = (now: number) => {
+      const elapsed = (now - start) % durationMs;
+      setMotionProgress(elapsed / durationMs);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [doc.mode, doc.motion.durationSec, motionPlaying]);
+
+  // Compute CSS preview frame size inside available viewport
+  const cssFrame = useMemo(() => {
+    const padX = 48;
+    const padY = 64;
+    const availW = Math.max(180, viewportSize.width - padX);
+    const availH = Math.max(160, viewportSize.height - padY);
+    const fitScale = Math.min(availW / subjectBox.canvasWidth, availH / subjectBox.canvasHeight);
+    const scale = doc.ui.zoomUi === 'fit' ? fitScale : doc.ui.zoomUi;
+    return {
+      width: Math.round(subjectBox.canvasWidth * scale),
+      height: Math.round(subjectBox.canvasHeight * scale),
+      scale,
+    };
+  }, [viewportSize, subjectBox.canvasWidth, subjectBox.canvasHeight, doc.ui.zoomUi]);
+
+  // Compute animated motion delta via shared timeline interpolator
+  const motionTransform = useMemo(() => {
+    if (doc.mode !== 'motion') return undefined;
+    return computeMotionFrameTransform(
+      doc.motion.preset,
+      motionProgress,
+      doc.motion.durationSec,
+      doc.motion.zoomEvents
+    );
+  }, [doc.mode, doc.motion.preset, doc.motion.durationSec, doc.motion.zoomEvents, motionProgress]);
+
+  // Execute live 2D / WebGL2 Stage render
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const renderScale = Math.min(2.5, Math.max(0.5, cssFrame.scale * dpr));
+    const targetW = Math.max(1, Math.round(subjectBox.canvasWidth * renderScale));
+    const targetH = Math.max(1, Math.round(subjectBox.canvasHeight * renderScale));
+
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    renderScene(ctx, doc, assets, {
+      scale: renderScale,
+      codeCanvas,
+      customWallpaper,
+      webglTiltHook:
+        activeSubject.tiltX !== 0 || activeSubject.tiltY !== 0 || (motionTransform?.tiltXDelta || 0) !== 0 || (motionTransform?.tiltYDelta || 0) !== 0
+          ? renderWebglTiltedQuad
+          : undefined,
+      motionTransform,
+    });
+  }, [doc, assets, codeCanvas, customWallpaper, cssFrame.scale, dpr, subjectBox.canvasWidth, subjectBox.canvasHeight, activeSubject.tiltX, activeSubject.tiltY, motionTransform]);
+
+  const isTransparentPreview =
+    doc.background.mode === 'transparent' || doc.exportPrefs.transparentBackground;
+  const showSampleHint =
+    doc.mode === 'screenshot' && activeSubject.assetId === 'sample-dashboard';
+
+  return (
+    <div
+      ref={stageViewportRef}
+      className="relative flex flex-1 items-center justify-center overflow-auto p-6"
+      style={{
+        backgroundColor: 'var(--surface-canvas)',
+        backgroundImage:
+          'radial-gradient(circle at 1px 1px, rgba(128, 128, 144, 0.14) 1px, transparent 0)',
+        backgroundSize: '20px 20px',
+      }}
+    >
+      {/* Cold-Start Sample Hint (Section 1.2 & 3.1) */}
+      {showSampleHint && (
+        <div
+          className="absolute top-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs shadow-lg"
+          style={{
+            backgroundColor: 'var(--surface-popover)',
+            border: '1px solid var(--border-strong)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+          <span className="hidden sm:inline">Sample loaded —</span>
+          <span>
+            <kbd className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
+              ⌘V
+            </kbd>{' '}
+            or
+          </span>
+          <button
+            type="button"
+            onClick={onUploadClick}
+            className="font-medium underline"
+            style={{ color: 'var(--accent-primary)' }}
+          >
+            replace
+          </button>
+        </div>
+      )}
+
+      {/* Main Preview Canvas Container */}
+      <div
+        className="relative shrink-0 overflow-hidden rounded-lg shadow-2xl"
+        style={{
+          width: `${cssFrame.width}px`,
+          height: `${cssFrame.height}px`,
+          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.45)',
+          ...(isTransparentPreview
+            ? {
+                backgroundImage:
+                  'linear-gradient(45deg, #27272A 25%, transparent 25%), linear-gradient(-45deg, #27272A 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #27272A 75%), linear-gradient(-45deg, transparent 75%, #27272A 75%)',
+                backgroundSize: '18px 18px',
+                backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0',
+                backgroundColor: '#1E1E22',
+              }
+            : {}),
+        }}
+      >
+        <canvas
+          ref={canvasRef}
+          className="block h-full w-full"
+          aria-label="Screenshot studio stage canvas"
+        />
+
+        <SafeZoneOverlay
+          visible={doc.canvas.showSafeZones}
+          presetId={doc.canvas.presetId}
+          canvasWidth={subjectBox.canvasWidth}
+          canvasHeight={subjectBox.canvasHeight}
+        />
+
+        {(doc.mode === 'screenshot' || doc.mode === 'code') && (
+          <AnnotationOverlay
+            canvasWidth={subjectBox.canvasWidth}
+            canvasHeight={subjectBox.canvasHeight}
+            subjectBox={subjectBox}
+            subject={activeSubject}
+            layers={doc.layers}
+            selectedLayerIds={doc.ui.selectedLayerIds}
+            activeTool={doc.ui.activeTool}
+            isCropping={doc.ui.isCropping}
+            displayCanvasRef={canvasRef}
+          />
+        )}
+      </div>
+
+      {/* Motion playback toggle pill */}
+      {doc.mode === 'motion' && (
+        <div
+          className="absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1 text-xs shadow-lg"
+          style={{
+            backgroundColor: 'var(--surface-popover)',
+            border: '1px solid var(--border-strong)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setMotionPlaying((p) => !p)}
+            className="inline-flex items-center gap-1 font-medium"
+          >
+            {motionPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            <span>{motionPlaying ? 'Pause' : 'Play'}</span>
+          </button>
+          <span style={{ color: 'var(--border-strong)' }}>|</span>
+          <span className="font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+            {(motionProgress * doc.motion.durationSec).toFixed(1)}s / {doc.motion.durationSec}s
+          </span>
+        </div>
+      )}
+
+      {/* Bottom-left Technical Telemetry Bar */}
+      <div
+        className="pointer-events-none absolute bottom-3 left-3 z-20 hidden items-center gap-2 rounded-lg px-2.5 py-1 font-mono text-[11px] sm:inline-flex"
+        style={{
+          backgroundColor: 'var(--surface-popover)',
+          border: '1px solid var(--border-hairline)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <span>
+          {subjectBox.canvasWidth}×{subjectBox.canvasHeight}
+        </span>
+        <span style={{ color: 'var(--text-muted)' }}>·</span>
+        <span>{activeSubject.declaredPpi} PPI</span>
+        {subjectBox.isPixelExactEligible && (
+          <>
+            <span style={{ color: 'var(--text-muted)' }}>·</span>
+            <span style={{ color: 'var(--status-success)' }}>1:1 Pixel-Exact</span>
+          </>
+        )}
+      </div>
+
+      {/* Floating Annotate Dock (Screenshot & Code modes) */}
+      {(doc.mode === 'screenshot' || doc.mode === 'code') && !doc.ui.isCropping && (
+        <div className="pointer-events-none absolute right-0 bottom-3 left-0 z-30 flex justify-center px-3">
+          <div className="pointer-events-auto">
+            <BottomAnnotateDock
+              activeTool={doc.ui.activeTool}
+              onSelectTool={(tool) => setUi({ activeTool: tool })}
+              onAddLogoClick={onAddLogoClick}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Peak-End Export Toast (Bottom-Right cleared above bottom dock) */}
+      <div className="absolute right-3 bottom-14 z-40">
+        <PeakEndToast
+          visible={Boolean(doc.ui.lastSavedToast?.visible)}
+          headline={doc.ui.lastSavedToast?.headline ?? ''}
+          onCopyStyleLink={onCopyStyleLink}
+          styleLinkCopied={styleLinkCopied}
+          onDismiss={() => setUi({ lastSavedToast: null })}
+        />
+      </div>
+    </div>
+  );
+}

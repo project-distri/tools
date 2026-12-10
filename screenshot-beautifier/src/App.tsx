@@ -1,706 +1,1082 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CanvasStage } from './components/CanvasStage';
-import { RightInspector, type InspectorTab } from './components/RightInspector';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  renderTokenizedCodeToCanvas,
+  buildVectorCodeSvg,
+  tokenizeCodeSnippet,
+  type TokenizedCodeScene,
+} from './engine/codeRenderer';
+import { analyzeImageSource } from './engine/analysis';
+import {
+  copyCanvasToClipboardSafe,
+  detectNativeWebpEncoding,
+  renderExportBlob,
+  triggerDownload,
+} from './engine/exportPipeline';
+import { captureScreenStreamFrame, decodeImageBlobToCanvas } from './engine/ingest';
+import type { LoadedAssetEntry } from './engine/renderer2d';
+import { createSampleDashboardCanvas } from './engine/sampleGenerator';
+import { renderWebglTiltedQuad } from './engine/webglTilt';
+import {
+  encodeStyleToHash,
+  loadAssetBlob,
+  saveAssetBlob,
+  savePersistedDocument,
+} from './state/persistence';
+import { ALL_STYLE_PRESETS } from './state/presets/styles';
+import { computeSubjectLayout } from './engine/geometry';
+import { createDefaultSubject, useStudioStore } from './state/store';
+import type { AnnotationToolId, BatchItemConfig, FrameStyle } from './types/studio';
+import { runLocalOcrScan } from './workers/ocr.worker';
+import { CodeEditorDrawer } from './components/CodeEditorDrawer';
+import { CommandPalette } from './components/CommandPalette';
+import { ContextualStrip } from './components/ContextualStrip';
+import { BatchModeView } from './components/Inspector/BatchModeView';
+import { RightInspector } from './components/Inspector/RightInspector';
+import { MotionTimeline } from './components/MotionTimeline';
+import { MultiScreenControls } from './components/MultiScreenControls';
 import { ShortcutsModal } from './components/ShortcutsModal';
-import { TopUtilityBar } from './components/TopUtilityBar';
+import { StageCanvas } from './components/StageCanvas';
+import { TopActionBar } from './components/TopActionBar';
 import {
-  STYLE_PRESETS,
-  createExampleLaunchState,
-  createInitialStudioState,
-} from './data/presets';
-import { analyzeImageElement, buildPresetFromPalette } from './lib/colorAnalysis';
-import { isEmbedMode, observeEmbedHeight, subscribeToParentTheme } from '../../shared/embed';
-import {
-  buildExportFilename,
-  canvasToBlob,
-  copyPngPromiseToClipboard,
-  detectWebpExportSupport,
-  renderOffscreenExportCanvas,
-  triggerBlobDownload,
-} from './lib/exportEngine';
-import { clampCropRect, computeRenderLayout } from './lib/geometry';
-import { createProceduralSampleScreenshot } from './lib/sampleGenerator';
-import { isEditableElement } from './lib/shortcuts';
-import {
-  loadInitialStudioState,
-  loadInitialTheme,
-  loadPersistedScreenshotDataUrl,
-  persistStudioState,
-  savePersistedScreenshotDataUrl,
-  saveTheme,
-} from './lib/storage';
-import type {
-  AnnotationItem,
-  CropRect,
-  ExportFormat,
-  ExportScale,
-  ImageAnalysis,
-  StudioState,
-  ThemeMode,
-  ToolMode,
-} from './types/studio';
+  getEmbedBookmarkBaseUrl,
+  isEmbedMode,
+  observeEmbedHeight,
+  subscribeToParentTheme,
+} from '../../shared/embed';
 
-const MAX_HISTORY = 32;
-
-function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Could not decode image'));
-    img.src = dataUrl;
-  });
+// Let Vite codeRenderer helper not re-export style/auto-vibe unless defined here:
+function getStylePresetById(id: string) {
+  return ALL_STYLE_PRESETS.find((p) => p.id === id) ?? ALL_STYLE_PRESETS[0]!;
 }
 
-function fileToDataUrl(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Invalid image file'));
-      }
-    };
-    reader.onerror = () => reject(new Error('Failed to read image file'));
-    reader.readAsDataURL(file);
+function isEditableOrSelectionActive(e?: KeyboardEvent): boolean {
+  const target = (e?.target as HTMLElement | null) ?? (document.activeElement as HTMLElement | null);
+  if (
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
+  ) {
+    return true;
+  }
+  const sel = window.getSelection?.()?.toString() ?? '';
+  return sel.trim().length > 0;
+}
+
+async function canvasToPngBlob(source: CanvasImageSource, w: number, h: number): Promise<Blob> {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, w);
+  c.height = Math.max(1, h);
+  c.getContext('2d')?.drawImage(source, 0, 0, c.width, c.height);
+  return await new Promise<Blob>((resolve, reject) => {
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error('Failed to snapshot image'))), 'image/png');
   });
 }
 
 export function App() {
-  const embed = isEmbedMode();
-  const shellRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const doc = useStudioStore((s) => s);
+  const setMode = useStudioStore((s) => s.setMode);
+  const setUi = useStudioStore((s) => s.setUi);
+  const updateDoc = useStudioStore((s) => s.updateDoc);
+  const updateActiveSubject = useStudioStore((s) => s.updateActiveSubject);
+  const applyPlatformPreset = useStudioStore((s) => s.applyPlatformPreset);
+  const addLayer = useStudioStore((s) => s.addLayer);
+  const updateLayer = useStudioStore((s) => s.updateLayer);
+  const deleteSelectedLayers = useStudioStore((s) => s.deleteSelectedLayers);
+  const addBatchItems = useStudioStore((s) => s.addBatchItems);
+  const resetDocument = useStudioStore((s) => s.resetDocument);
 
-  const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
-  const [state, setState] = useState<StudioState>(() => loadInitialStudioState());
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const mainUploadRef = useRef<HTMLInputElement | null>(null);
+  const logoUploadRef = useRef<HTMLInputElement | null>(null);
+  const wallpaperUploadRef = useRef<HTMLInputElement | null>(null);
+  const videoUploadRef = useRef<HTMLInputElement | null>(null);
 
-  const historyRef = useRef<StudioState[]>([state]);
-  const [historyMeta, setHistoryMeta] = useState({ index: 0, length: 1 });
-
-  const initialSample = useMemo(() => createProceduralSampleScreenshot(), []);
-  const initialSampleAnalysis = useMemo(
-    () => analyzeImageElement(initialSample, initialSample.width, initialSample.height),
-    [initialSample]
-  );
-
-  const [sourceImage, setSourceImage] = useState<CanvasImageSource>(initialSample);
-  const [sourceSize, setSourceSize] = useState({
-    width: initialSample.width,
-    height: initialSample.height,
-  });
-  const [isSample, setIsSample] = useState(true);
-  const [analysis, setAnalysis] = useState<ImageAnalysis>(initialSampleAnalysis);
-
-  const [activeTab, setActiveTab] = useState<InspectorTab>('style');
-  const [toolMode, setToolMode] = useState<ToolMode>('select');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [isCropping, setIsCropping] = useState(false);
-  const [draftCrop, setDraftCrop] = useState<CropRect>(state.crop);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [isDraggingFile, setIsDraggingFile] = useState(false);
-  const [pastePulse, setPastePulse] = useState(false);
-
-  const [exportScale, setExportScale] = useState<ExportScale>(2);
-  const [exportFormat, setExportFormat] = useState<ExportFormat>('png');
-  const [webpSupported, setWebpSupported] = useState(true);
+  const [isEmbed] = useState(() => isEmbedMode());
+  const [assets, setAssets] = useState<Map<string, LoadedAssetEntry>>(() => new Map());
+  const [customWallpaper, setCustomWallpaper] = useState<CanvasImageSource | null>(null);
+  const [codeCanvas, setCodeCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [tokenizedCode, setTokenizedCode] = useState<TokenizedCodeScene | null>(null);
+  const [redactCodeSecrets, setRedactCodeSecrets] = useState(true);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'fallback'>('idle');
+  const [styleLinkCopied, setStyleLinkCopied] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
 
-  const peakToastShownRef = useRef(false);
-  const [toastInfo, setToastInfo] = useState({ visible: false, headline: '' });
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
 
-  // Sync theme to documentElement (data-theme + dark class) & parent embed
-  useEffect(() => subscribeToParentTheme(setTheme), []);
-  useEffect(() => observeEmbedHeight(shellRef.current), []);
+  const activeSubject =
+    doc.subjects.find((s) => s.id === doc.ui.activeSubjectId) ?? doc.subjects[0]!;
+  const activeBox = computeSubjectLayout(activeSubject, doc, doc.exportPrefs.scale);
 
+  // Track zundo temporal undo/redo counts reactively
   useEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute('data-theme', theme);
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    saveTheme(theme);
-  }, [theme]);
-
-  // Feature-detect native canvas image/webp encoding (handles Safari silent PNG fallback)
-  useEffect(() => {
-    void detectWebpExportSupport().then((supported) => {
-      setWebpSupported(supported);
-      if (!supported) {
-        setExportFormat('png');
-      }
-    });
-  }, []);
-
-  // Restore last pasted/dropped screenshot from IndexedDB across reloads
-  useEffect(() => {
-    let active = true;
-    void loadPersistedScreenshotDataUrl().then(async (savedUrl) => {
-      if (!active || !savedUrl) return;
-      try {
-        const img = await loadImageFromDataUrl(savedUrl);
-        if (!active) return;
-        const nextAnalysis = analyzeImageElement(img, img.naturalWidth, img.naturalHeight);
-        setSourceImage(img);
-        setSourceSize({ width: img.naturalWidth, height: img.naturalHeight });
-        setAnalysis(nextAnalysis);
-        setIsSample(false);
-      } catch {
-        // Corrupted saved entry; keep sample safely
-      }
-    });
-    return () => {
-      active = false;
+    const sync = () => {
+      const t = useStudioStore.temporal.getState();
+      setCanUndo(t.pastStates.length > 0);
+      setCanRedo(t.futureStates.length > 0);
     };
+    sync();
+    return useStudioStore.temporal.subscribe(sync);
   }, []);
 
-  // Persist StudioState to localStorage smoothly
+  // Theme application + embed bridge subscription + height reporting
+  useEffect(() => {
+    const applyResolved = () => {
+      const pref = doc.ui.uiTheme;
+      const sysDark =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      const resolved = pref === 'system' ? (sysDark ? 'dark' : 'light') : pref;
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.documentElement.classList.toggle('dark', resolved === 'dark');
+    };
+    applyResolved();
+    try {
+      window.localStorage.setItem('distridash:studio-v2:ui-theme', doc.ui.uiTheme);
+    } catch {
+      // Ignore storage error
+    }
+
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    mq?.addEventListener?.('change', applyResolved);
+    return () => mq?.removeEventListener?.('change', applyResolved);
+  }, [doc.ui.uiTheme]);
+
+  useEffect(() => {
+    const unsubTheme = subscribeToParentTheme((t) => setUi({ uiTheme: t }));
+    const unsubHeight = isEmbed ? observeEmbedHeight(rootRef.current) : () => {};
+    return () => {
+      unsubTheme();
+      unsubHeight();
+    };
+  }, [isEmbed, setUi]);
+
+  // Persist non-ephemeral document settings debounced
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      persistStudioState(state);
-    }, 150);
+      savePersistedDocument(useStudioStore.getState());
+    }, 350);
     return () => window.clearTimeout(timer);
-  }, [state]);
+  }, [
+    doc.mode,
+    doc.canvas,
+    doc.background,
+    doc.shadow,
+    doc.subjects,
+    doc.multiLayout,
+    doc.layers,
+    doc.codeBlock,
+    doc.motion,
+    doc.exportPrefs,
+  ]);
 
-  const commitState = useCallback((next: StudioState, pushHistory = true) => {
-    setState(next);
-    stateRef.current = next;
-    if (!pushHistory) return;
-
-    const currentHistory = historyRef.current.slice(0, historyMeta.index + 1);
-    currentHistory.push(next);
-    if (currentHistory.length > MAX_HISTORY) {
-      currentHistory.shift();
-    }
-    historyRef.current = currentHistory;
-    setHistoryMeta({
-      index: currentHistory.length - 1,
-      length: currentHistory.length,
-    });
-  }, [historyMeta.index]);
-
-  const patchState = useCallback(
-    (patch: Partial<StudioState>, pushHistory = true) => {
-      commitState({ ...stateRef.current, ...patch }, pushHistory);
-    },
-    [commitState]
-  );
-
-  const handleUndo = useCallback(() => {
-    if (historyMeta.index <= 0) return;
-    const nextIdx = historyMeta.index - 1;
-    const snapshot = historyRef.current[nextIdx];
-    if (!snapshot) return;
-    setState(snapshot);
-    stateRef.current = snapshot;
-    setHistoryMeta({ index: nextIdx, length: historyRef.current.length });
-    setSelectedId(null);
-  }, [historyMeta.index]);
-
-  const handleRedo = useCallback(() => {
-    if (historyMeta.index >= historyRef.current.length - 1) return;
-    const nextIdx = historyMeta.index + 1;
-    const snapshot = historyRef.current[nextIdx];
-    if (!snapshot) return;
-    setState(snapshot);
-    stateRef.current = snapshot;
-    setHistoryMeta({ index: nextIdx, length: historyRef.current.length });
-    setSelectedId(null);
-  }, [historyMeta.index]);
-
-  const applyIncomingScreenshotBlob = useCallback(
-    async (blob: Blob) => {
-      try {
-        const dataUrl = await fileToDataUrl(blob);
-        const img = await loadImageFromDataUrl(dataUrl);
-        const nextAnalysis = analyzeImageElement(img, img.naturalWidth, img.naturalHeight);
-        const wasSample = isSample;
-
-        setSourceImage(img);
-        setSourceSize({ width: img.naturalWidth, height: img.naturalHeight });
-        setAnalysis(nextAnalysis);
-        setIsSample(false);
-        setIsCropping(false);
-        setSelectedId(null);
-
-        // Preserve user's active framing/background/padding, reset crop for fresh dimensions
-        commitState({
-          ...stateRef.current,
-          crop: { x: 0, y: 0, width: 1, height: 1 },
-          annotations: wasSample ? [] : stateRef.current.annotations,
-        });
-
-        setPastePulse(true);
-        window.setTimeout(() => setPastePulse(false), 550);
-        void savePersistedScreenshotDataUrl(dataUrl);
-      } catch {
-        // Ignore non-image or unreadable drops quietly
-      }
-    },
-    [commitState, isSample]
-  );
-
-  // Window-wide Ctrl/Cmd+V paste & full-viewport drag-drop
+  // Seed default dashboard + hydrate persisted IndexedDB blobs + check WebP support
   useEffect(() => {
-    const handlePaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of items) {
-        if (item.type.startsWith('image/')) {
-          const blob = item.getAsFile();
+    let cancelled = false;
+    void (async () => {
+      const sampleCanvas = createSampleDashboardCanvas(1600, 1000);
+      const sampleMeta = analyzeImageSource(sampleCanvas, 1600, 1000);
+      const nextMap = new Map<string, LoadedAssetEntry>();
+      nextMap.set('sample-dashboard', {
+        source: sampleCanvas,
+        width: 1600,
+        height: 1000,
+        declaredPpi: 144,
+        topBarColor: sampleMeta.topBarColor,
+      });
+
+      const stateNow = useStudioStore.getState();
+      for (const sub of stateNow.subjects) {
+        if (sub.assetId !== 'sample-dashboard') {
+          const blob = await loadAssetBlob(sub.assetId);
           if (blob) {
-            e.preventDefault();
-            void applyIncomingScreenshotBlob(blob);
-            break;
+            try {
+              const decoded = await decodeImageBlobToCanvas(blob);
+              const meta = analyzeImageSource(decoded.canvas, decoded.width, decoded.height);
+              nextMap.set(sub.assetId, {
+                source: decoded.canvas,
+                width: decoded.width,
+                height: decoded.height,
+                declaredPpi: decoded.declaredPpi,
+                topBarColor: meta.topBarColor,
+              });
+            } catch {
+              // Fallback cleanly to sample dashboard if corrupt
+            }
           }
         }
       }
-    };
 
-    let dragCounter = 0;
-    const handleDragEnter = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes('Files')) {
-        dragCounter++;
-        setIsDraggingFile(true);
+      if (stateNow.background.imageAssetId) {
+        const bgBlob = await loadAssetBlob(stateNow.background.imageAssetId);
+        if (bgBlob) {
+          try {
+            const decodedBg = await decodeImageBlobToCanvas(bgBlob);
+            if (!cancelled) setCustomWallpaper(decodedBg.canvas);
+          } catch {
+            // ignore
+          }
+        }
       }
-    };
-    const handleDragLeave = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes('Files')) {
-        dragCounter = Math.max(0, dragCounter - 1);
-        if (dragCounter === 0) setIsDraggingFile(false);
+
+      const nativeWebp = await detectNativeWebpEncoding();
+      if (!cancelled) {
+        setAssets(nextMap);
+        setUi({
+          webpNativeSupported: nativeWebp,
+          extractedSwatches: sampleMeta.swatches,
+        });
       }
+    })();
+
+    return () => {
+      cancelled = true;
     };
-    const handleDragOver = (e: DragEvent) => {
-      if (e.dataTransfer?.types.includes('Files')) {
+  }, [setUi]);
+
+  // Compile Shiki Code-to-Image scene lazily when Code mode active
+  useEffect(() => {
+    if (doc.mode !== 'code') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const tok = await tokenizeCodeSnippet(
+          doc.codeBlock.code,
+          doc.codeBlock.language,
+          doc.codeBlock.theme
+        );
+        if (cancelled) return;
+        const rendered = renderTokenizedCodeToCanvas(tok, doc.codeBlock, redactCodeSecrets);
+        setTokenizedCode(tok);
+        setCodeCanvas(rendered);
+      } catch {
+        // Fallback safely if dynamic Shiki grammar load interrupted
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [doc.mode, doc.codeBlock, redactCodeSecrets]);
+
+  const showPeakToast = useCallback(
+    (headline: string) => {
+      setUi({
+        lastSavedToast: { visible: true, headline },
+        peakToastConsumed: true,
+      });
+    },
+    [setUi]
+  );
+
+  // Unified Image Ingestion (paste, drop, picker, multi-add)
+  const ingestFiles = useCallback(
+    async (files: FileList | File[], opts: { forceAddMulti?: boolean; asBatch?: boolean } = {}) => {
+      const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
+      if (list.length === 0) return;
+
+      // Multi-file drop -> Batch Queue automatically (unless explicitly adding multi-screen slot)
+      if ((list.length > 1 || opts.asBatch || doc.mode === 'batch') && !opts.forceAddMulti) {
+        const batchEntries: BatchItemConfig[] = [];
+        const newAssetMap = new Map(assets);
+        for (const file of list) {
+          const id = `batch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+          await saveAssetBlob(id, file);
+          const decoded = await decodeImageBlobToCanvas(file);
+          const meta = analyzeImageSource(decoded.canvas, decoded.width, decoded.height);
+          newAssetMap.set(id, {
+            source: decoded.canvas,
+            width: decoded.width,
+            height: decoded.height,
+            declaredPpi: decoded.declaredPpi,
+            topBarColor: meta.topBarColor,
+          });
+          batchEntries.push({
+            id,
+            assetId: id,
+            filename: file.name,
+            naturalWidth: decoded.width,
+            naturalHeight: decoded.height,
+            declaredPpi: decoded.declaredPpi,
+            crop: { x: 0, y: 0, w: 1, h: 1 },
+            included: true,
+          });
+        }
+        setAssets(newAssetMap);
+        addBatchItems(batchEntries);
+        if (list.length > 1) {
+          setMode('batch');
+        }
+        showPeakToast(`Queued ${batchEntries.length} image(s) for batch export`);
+        return;
+      }
+
+      const file = list[0]!;
+      const assetId = `asset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      await saveAssetBlob(assetId, file);
+      const decoded = await decodeImageBlobToCanvas(file);
+      const meta = analyzeImageSource(decoded.canvas, decoded.width, decoded.height);
+
+      setAssets((prev) => {
+        const next = new Map(prev);
+        next.set(assetId, {
+          source: decoded.canvas,
+          width: decoded.width,
+          height: decoded.height,
+          declaredPpi: decoded.declaredPpi,
+          topBarColor: meta.topBarColor,
+        });
+        return next;
+      });
+      setUi({ extractedSwatches: meta.swatches });
+
+      if (doc.mode === 'multi' && opts.forceAddMulti) {
+        const sub = createDefaultSubject({
+          id: `sub-${Date.now().toString(36)}`,
+          assetId,
+          name: file.name,
+          naturalWidth: decoded.width,
+          naturalHeight: decoded.height,
+          declaredPpi: decoded.declaredPpi,
+        });
+        updateDoc((d) => {
+          d.subjects = [...d.subjects.slice(0, 5), { ...sub, crop: { x: 0, y: 0, w: 1, h: 1 } }];
+        });
+        setUi({ activeSubjectId: sub.id });
+      } else {
+        updateDoc((d) => {
+          d.mode = 'screenshot';
+          const primary = d.subjects[0]!;
+          primary.assetId = assetId;
+          primary.name = file.name;
+          primary.naturalWidth = decoded.width;
+          primary.naturalHeight = decoded.height;
+          primary.declaredPpi = decoded.declaredPpi;
+          primary.crop = { x: 0, y: 0, w: 1, h: 1 };
+        });
+        setUi({ activeSubjectId: doc.subjects[0]?.id ?? 'subject-primary', isCropping: false });
+      }
+    },
+    [assets, doc.mode, doc.subjects, addBatchItems, setMode, setUi, updateDoc, showPeakToast]
+  );
+
+  // Handlers
+  const handleApplyStylePreset = useCallback(
+    (presetId: string) => {
+      const preset = getStylePresetById(presetId);
+      updateDoc((d) => {
+        Object.assign(d.background, preset.patch);
+        d.background.presetId = preset.id;
+        d.exportPrefs.transparentBackground = d.background.mode === 'transparent';
+      });
+    },
+    [updateDoc]
+  );
+
+  const handleShuffle = useCallback(() => {
+    const candidates = ALL_STYLE_PRESETS.filter((p) => p.id !== doc.background.presetId);
+    const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? ALL_STYLE_PRESETS[0]!;
+    handleApplyStylePreset(pick.id);
+  }, [doc.background.presetId, handleApplyStylePreset]);
+
+  const handleAutoVibe = useCallback(() => {
+    const asset = assets.get(activeSubject.assetId);
+    const src = asset?.source;
+    const analysis = src
+      ? analyzeImageSource(src, asset.width, asset.height)
+      : { swatches: doc.ui.extractedSwatches, topBarColor: '#18181B', isDarkTop: true };
+
+    const s0 = analysis.swatches[0] ?? '#6366F1';
+    const s1 = analysis.swatches[1] ?? '#3B82F6';
+    const s2 = analysis.swatches[2] ?? '#8B5CF6';
+
+    setUi({ extractedSwatches: analysis.swatches });
+    updateDoc((d) => {
+      d.background.mode = 'mesh';
+      d.background.presetId = 'auto-vibe';
+      d.background.meshBaseColor = analysis.isDarkTop ? '#0B0F19' : '#E2E8F0';
+      d.background.solidColor = s0;
+      d.background.meshPoints = [
+        { x: 0.16, y: 0.2, color: s0, radius: 0.72 },
+        { x: 0.85, y: 0.2, color: s1, radius: 0.65 },
+        { x: 0.76, y: 0.84, color: s2, radius: 0.68 },
+        { x: 0.2, y: 0.82, color: analysis.topBarColor, radius: 0.56 },
+      ];
+      d.shadow.tintFromBackdrop = true;
+      d.shadow.preset = 'spread';
+      if (d.subjects[0] && d.subjects[0].frameStyle !== 'none') {
+        d.subjects[0].frameStyle = 'macos-autotint';
+      }
+    });
+  }, [activeSubject.assetId, assets, doc.ui.extractedSwatches, setUi, updateDoc]);
+
+  const handleToggleAutoBalance = useCallback(() => {
+    const nextEnabled = !activeSubject.autoBalance;
+    if (!nextEnabled) {
+      updateActiveSubject({
+        autoBalance: false,
+        inset: { top: 0, right: 0, bottom: 0, left: 0, fill: '#0B0C10' },
+      });
+      return;
+    }
+    const asset = assets.get(activeSubject.assetId);
+    if (!asset) return;
+    const analysis = analyzeImageSource(asset.source, asset.width, asset.height);
+    updateActiveSubject({
+      autoBalance: true,
+      inset: analysis.autoBalance.inset,
+    });
+  }, [activeSubject.assetId, activeSubject.autoBalance, assets, updateActiveSubject]);
+
+  const handleRunAutoRedactOcr = useCallback(async () => {
+    const asset = assets.get(activeSubject.assetId);
+    if (!asset || doc.ui.isOcrRunning) return;
+    setUi({ isOcrRunning: true, ocrStatusText: 'Scanning locally with Tesseract OCR...' });
+    try {
+      const blob = await canvasToPngBlob(asset.source, asset.width, asset.height);
+      const res = await runLocalOcrScan(blob, asset.width, asset.height);
+      if (res.secrets.length > 0) {
+        updateDoc((d) => {
+          for (const sec of res.secrets) {
+            d.layers.push({
+              id: `redact-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+              name: `Secret (${sec.category.toUpperCase()})`,
+              type: 'redact',
+              zPlacement: 'above',
+              visible: true,
+              locked: false,
+              x: sec.normalizedRect.x,
+              y: sec.normalizedRect.y,
+              w: sec.normalizedRect.w,
+              h: sec.normalizedRect.h,
+              style: 'frosted',
+              solidColor: '#18181B',
+              seed: Math.floor(Math.random() * 1000000),
+              detectedKind: sec.category,
+            });
+          }
+        });
+        setUi({ ocrStatusText: `Redacted ${res.secrets.length} secret(s)` });
+        showPeakToast(`Auto-Redacted ${res.secrets.length} secret match(es)`);
+      } else {
+        setUi({ ocrStatusText: 'No secrets matched' });
+      }
+    } catch {
+      setUi({ ocrStatusText: 'OCR model unavailable offline (draw Redact box manually)' });
+    } finally {
+      setUi({ isOcrRunning: false });
+      window.setTimeout(() => setUi({ ocrStatusText: null }), 3200);
+    }
+  }, [activeSubject.assetId, assets, doc.ui.isOcrRunning, setUi, updateDoc, showPeakToast]);
+
+  const handleCopyTextOcr = useCallback(async () => {
+    const asset = assets.get(activeSubject.assetId);
+    if (!asset || doc.ui.isOcrRunning) return;
+    setUi({ isOcrRunning: true, ocrStatusText: 'Extracting text locally...' });
+    try {
+      const blob = await canvasToPngBlob(asset.source, asset.width, asset.height);
+      const res = await runLocalOcrScan(blob, asset.width, asset.height);
+      if (res.fullText) {
+        await navigator.clipboard.writeText(res.fullText);
+        setUi({ ocrStatusText: `Copied ${res.fullText.length} chars` });
+        showPeakToast(`Copied ${res.fullText.split(/\s+/).length} extracted words`);
+      } else {
+        setUi({ ocrStatusText: 'No text detected' });
+      }
+    } catch {
+      setUi({ ocrStatusText: 'OCR failed offline' });
+    } finally {
+      setUi({ isOcrRunning: false });
+      window.setTimeout(() => setUi({ ocrStatusText: null }), 3000);
+    }
+  }, [activeSubject.assetId, assets, doc.ui.isOcrRunning, setUi, showPeakToast]);
+
+  const handleCaptureScreen = useCallback(async () => {
+    try {
+      const blob = await captureScreenStreamFrame();
+      if (!blob) return;
+      const file = new File([blob], `screen-capture-${Date.now()}.png`, { type: 'image/png' });
+      await ingestFiles([file]);
+    } catch {
+      // User canceled screen picker cleanly
+    }
+  }, [ingestFiles]);
+
+  const handleDownload = useCallback(async () => {
+    setUi({ isExporting: true });
+    try {
+      if (doc.mode === 'code' && doc.exportPrefs.format === 'svg' && tokenizedCode) {
+        const svg = buildVectorCodeSvg(tokenizedCode, doc.codeBlock, doc.background.meshBaseColor);
+        const blob = new Blob([svg], { type: 'image/svg+xml' });
+        triggerDownload(blob, `${doc.codeBlock.title || 'snippet'}.svg`);
+        showPeakToast('Exported Vector Code SVG');
+        return;
+      }
+
+      const res = await renderExportBlob(doc, assets, {
+        codeCanvas,
+        customWallpaper,
+        nativeWebpSupported: doc.ui.webpNativeSupported,
+        webglTiltHook: renderWebglTiltedQuad,
+      });
+
+      const ext = doc.exportPrefs.format === 'svg' ? 'png' : doc.exportPrefs.format === 'jpeg' ? 'jpg' : doc.exportPrefs.format;
+      const fname = `distridash-studio-${res.width}x${res.height}.${ext}`;
+      triggerDownload(res.blob, fname);
+      showPeakToast(
+        `Saved ${res.width}×${res.height} ${ext.toUpperCase()} · ${res.ppi} PPI${
+          res.pixelExact ? ' · 1:1' : ''
+        }`
+      );
+    } finally {
+      setUi({ isExporting: false });
+    }
+  }, [doc, assets, tokenizedCode, codeCanvas, customWallpaper, setUi, showPeakToast]);
+
+  const handleCopyImage = useCallback(async () => {
+    setUi({ isExporting: true });
+    try {
+      const status = await copyCanvasToClipboardSafe(async () => {
+        const res = await renderExportBlob(doc, assets, {
+          overrideFormat: 'png',
+          codeCanvas,
+          customWallpaper,
+          nativeWebpSupported: doc.ui.webpNativeSupported,
+          webglTiltHook: renderWebglTiltedQuad,
+        });
+        return res.blob;
+      });
+
+      if (status === 'copied') {
+        setCopyState('copied');
+        showPeakToast('Copied crisp PNG to clipboard');
+      } else {
+        setCopyState('fallback');
+        await handleDownload();
+      }
+      window.setTimeout(() => setCopyState('idle'), 2000);
+    } finally {
+      setUi({ isExporting: false });
+    }
+  }, [doc, assets, codeCanvas, customWallpaper, setUi, showPeakToast, handleDownload]);
+
+  const handleCopyStyleLink = useCallback(async () => {
+    const base = getEmbedBookmarkBaseUrl();
+    const hash = encodeStyleToHash(doc);
+    const fullUrl = `${base}${hash}`;
+    try {
+      window.history.replaceState(null, '', hash);
+      await navigator.clipboard.writeText(fullUrl);
+      setStyleLinkCopied(true);
+      window.setTimeout(() => setStyleLinkCopied(false), 2200);
+    } catch {
+      // Ignore clipboard write restrictions
+    }
+  }, [doc]);
+
+  // Global Paste (⌘V) -> Screenshot Image OR Code Text
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = Boolean(
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      );
+
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const imageFiles: File[] = [];
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) imageFiles.push(f);
+        }
+      }
+      if (imageFiles.length > 0) {
         e.preventDefault();
+        void ingestFiles(imageFiles);
+        return;
       }
-    };
-    const handleDrop = (e: DragEvent) => {
-      dragCounter = 0;
-      setIsDraggingFile(false);
-      const files = e.dataTransfer?.files;
-      if (!files || files.length === 0) return;
-      for (const file of files) {
-        if (file.type.startsWith('image/')) {
+
+      if (!inInput) {
+        const text = e.clipboardData?.getData('text/plain') ?? '';
+        if (text.trim().length >= 8 && text.includes('\n')) {
           e.preventDefault();
-          void applyIncomingScreenshotBlob(file);
-          break;
+          updateDoc((d) => {
+            d.mode = 'code';
+            d.codeBlock.code = text.slice(0, 8000);
+          });
         }
       }
     };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [ingestFiles, updateDoc]);
 
-    window.addEventListener('paste', handlePaste);
-    window.addEventListener('dragenter', handleDragEnter);
-    window.addEventListener('dragleave', handleDragLeave);
-    window.addEventListener('dragover', handleDragOver);
-    window.addEventListener('drop', handleDrop);
-    return () => {
-      window.removeEventListener('paste', handlePaste);
-      window.removeEventListener('dragenter', handleDragEnter);
-      window.removeEventListener('dragleave', handleDragLeave);
-      window.removeEventListener('dragover', handleDragOver);
-      window.removeEventListener('drop', handleDrop);
-    };
-  }, [applyIncomingScreenshotBlob]);
-
-  const maybeShowPeakToast = useCallback((headline: string, forceShow = false) => {
-    if (!forceShow && peakToastShownRef.current) {
-      return;
-    }
-    peakToastShownRef.current = true;
-    setToastInfo({ visible: true, headline });
-    window.setTimeout(() => {
-      setToastInfo((prev) => (prev.headline === headline ? { ...prev, visible: false } : prev));
-    }, 8500);
-  }, []);
-
-  const handleCopy = useCallback(() => {
-    const current = stateRef.current;
-    const fallbackName = buildExportFilename('png', exportScale);
-
-    const blobPromiseFactory = async () => {
-      const { canvas } = renderOffscreenExportCanvas(
-        current,
-        analysis,
-        sourceImage,
-        sourceSize.width,
-        sourceSize.height,
-        exportScale
-      );
-      return canvasToBlob(canvas, 'png');
-    };
-
-    void copyPngPromiseToClipboard(blobPromiseFactory, fallbackName).then((outcome) => {
-      if (outcome === 'copied') {
-        setCopyState('copied');
-        maybeShowPeakToast(`Copied ${exportScale}× PNG · Zero watermark`);
-        window.setTimeout(() => setCopyState('idle'), 1800);
-      } else {
-        setCopyState('fallback');
-        maybeShowPeakToast('Clipboard blocked — downloaded PNG instead', true);
-        window.setTimeout(() => setCopyState('idle'), 1800);
-      }
-    });
-  }, [analysis, exportScale, maybeShowPeakToast, sourceImage, sourceSize]);
-
-  const handleDownload = useCallback(async () => {
-    const safeFormat: ExportFormat =
-      exportFormat === 'webp' && !webpSupported ? 'png' : exportFormat;
-    const { canvas } = renderOffscreenExportCanvas(
-      stateRef.current,
-      analysis,
-      sourceImage,
-      sourceSize.width,
-      sourceSize.height,
-      exportScale
-    );
-    const blob = await canvasToBlob(canvas, safeFormat);
-    const actualFormat: ExportFormat = blob.type === 'image/webp' ? 'webp' : 'png';
-    triggerBlobDownload(blob, buildExportFilename(actualFormat, exportScale));
-    maybeShowPeakToast(`Saved ${exportScale}× ${actualFormat.toUpperCase()} · Zero watermark`);
-  }, [
-    analysis,
-    exportFormat,
-    exportScale,
-    maybeShowPeakToast,
-    sourceImage,
-    sourceSize,
-    webpSupported,
-  ]);
-
-  const handleShufflePreset = useCallback(() => {
-    const currentIdx = STYLE_PRESETS.findIndex((p) => p.id === stateRef.current.presetId);
-    const nextPreset = STYLE_PRESETS[(currentIdx + 1) % STYLE_PRESETS.length] ?? STYLE_PRESETS[0]!;
-    patchState({
-      presetId: nextPreset.id,
-      customPreset: null,
-      backgroundMode:
-        stateRef.current.backgroundMode === 'transparent' ? 'mesh' : stateRef.current.backgroundMode,
-    });
-  }, [patchState]);
-
-  const handleMatchShot = useCallback(() => {
-    const matched = buildPresetFromPalette(analysis);
-    patchState({
-      customPreset: matched,
-      presetId: matched.id,
-      backgroundMode: 'mesh',
-    });
-  }, [analysis, patchState]);
-
-  // Keyboard shortcut dispatcher with editable-element guardrails
+  // Global Keyboard Shortcuts (Respecting Selection / Input Focus)
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const inInput = isEditableElement(e.target);
-      const key = e.key.toLowerCase();
+    const TOOL_HOTKEYS: Record<string, AnnotationToolId> = {
+      v: 'select',
+      a: 'arrow',
+      h: 'spotlight',
+      p: 'redact',
+      t: 'text',
+      z: 'loupe',
+      r: 'rect',
+      o: 'ellipse',
+      n: 'step-badge',
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
 
-      if (mod && key === 's') {
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setUi({ commandPaletteOpen: !doc.ui.commandPaletteOpen });
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void handleDownload();
         return;
       }
 
-      if (inInput) return;
-
-      if (mod && key === 'c') {
+      if (mod && e.key.toLowerCase() === 'c') {
+        if (isEditableOrSelectionActive(e)) {
+          return;
+        }
         e.preventDefault();
-        handleCopy();
+        void handleCopyImage();
         return;
       }
 
-      if (mod && key === 'z') {
+      if (mod && e.key.toLowerCase() === 'z') {
+        if (isEditableOrSelectionActive(e)) return;
         e.preventDefault();
         if (e.shiftKey) {
-          handleRedo();
+          useStudioStore.temporal.getState().redo();
         } else {
-          handleUndo();
+          useStudioStore.temporal.getState().undo();
         }
         return;
       }
 
-      if (mod && key === 'y') {
+      if (mod && e.key.toLowerCase() === 'y') {
+        if (isEditableOrSelectionActive(e)) return;
         e.preventDefault();
-        handleRedo();
-        return;
-      }
-
-      if (mod || e.altKey) return;
-
-      if (key === '?') {
-        e.preventDefault();
-        setShortcutsOpen((prev) => !prev);
+        useStudioStore.temporal.getState().redo();
         return;
       }
 
       if (e.key === 'Escape') {
-        if (shortcutsOpen) {
-          setShortcutsOpen(false);
-        } else if (isCropping) {
-          setIsCropping(false);
-          setDraftCrop(stateRef.current.crop);
-        } else if (selectedId) {
-          setSelectedId(null);
-        } else {
-          setToolMode('select');
+        if (doc.ui.commandPaletteOpen) setUi({ commandPaletteOpen: false });
+        else if (doc.ui.shortcutsOpen) setUi({ shortcutsOpen: false });
+        else if (doc.ui.isCropping) setUi({ isCropping: false });
+        else setUi({ activeTool: 'select', selectedLayerIds: [] });
+        return;
+      }
+
+      if (isEditableOrSelectionActive(e)) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setUi({ shortcutsOpen: !doc.ui.shortcutsOpen });
+        return;
+      }
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (doc.ui.selectedLayerIds.length > 0) {
+          e.preventDefault();
+          deleteSelectedLayers();
         }
         return;
       }
 
-      if (key === 'v') {
-        setToolMode('select');
-      } else if (key === 'a') {
-        setIsCropping(false);
-        setToolMode('arrow');
-      } else if (key === 'b') {
-        setIsCropping(false);
-        setToolMode('blur');
-      } else if (key === 's') {
-        handleShufflePreset();
-      } else if ((e.key === 'Backspace' || e.key === 'Delete') && selectedId) {
-        e.preventDefault();
-        const next = stateRef.current.annotations.filter((item) => item.id !== selectedId);
-        patchState({ annotations: next });
-        setSelectedId(null);
-      } else if (
-        e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight'
+      if (
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        doc.ui.selectedLayerIds.length === 1
       ) {
-        const step = e.shiftKey ? 0.02 : 0.004;
-        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
-        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        const layer = doc.layers.find((l) => l.id === doc.ui.selectedLayerIds[0]);
+        if (!layer || layer.locked) return;
+        e.preventDefault();
+        const delta = e.shiftKey ? 0.02 : 0.002;
+        const dx = e.key === 'ArrowRight' ? delta : e.key === 'ArrowLeft' ? -delta : 0;
+        const dy = e.key === 'ArrowDown' ? delta : e.key === 'ArrowUp' ? -delta : 0;
+        if (layer.type === 'arrow') {
+          updateLayer(layer.id, {
+            x1: layer.x1 + dx,
+            y1: layer.y1 + dy,
+            x2: layer.x2 + dx,
+            y2: layer.y2 + dy,
+          });
+        } else if (layer.type === 'spotlight') {
+          updateLayer(layer.id, {
+            regions: layer.regions.map((rg) => ({ ...rg, x: rg.x + dx, y: rg.y + dy })),
+          });
+        } else if (layer.type === 'loupe') {
+          updateLayer(layer.id, {
+            sourceX: layer.sourceX + dx,
+            sourceY: layer.sourceY + dy,
+            targetX: layer.targetX + dx,
+            targetY: layer.targetY + dy,
+          });
+        } else {
+          updateLayer(layer.id, { x: layer.x + dx, y: layer.y + dy });
+        }
+        return;
+      }
 
-        if (selectedId) {
+      if (!mod && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === 's') {
           e.preventDefault();
-          const next = stateRef.current.annotations.map((item) => {
-            if (item.id !== selectedId) return item;
-            if (item.kind === 'arrow') {
-              return {
-                ...item,
-                startX: item.startX + dx,
-                startY: item.startY + dy,
-                controlX: item.controlX + dx,
-                controlY: item.controlY + dy,
-                endX: item.endX + dx,
-                endY: item.endY + dy,
-              };
-            }
-            return {
-              ...item,
-              x: Math.max(0, Math.min(1 - item.width, item.x + dx)),
-              y: Math.max(0, Math.min(1 - item.height, item.y + dy)),
-            };
-          });
-          patchState({ annotations: next });
-        } else if (toolMode === 'select') {
+          handleShuffle();
+          return;
+        }
+        const tool = TOOL_HOTKEYS[lower];
+        if (tool) {
           e.preventDefault();
-          const posStep = e.shiftKey ? 0.08 : 0.02;
-          const pdx = e.key === 'ArrowLeft' ? -posStep : e.key === 'ArrowRight' ? posStep : 0;
-          const pdy = e.key === 'ArrowUp' ? -posStep : e.key === 'ArrowDown' ? posStep : 0;
-          patchState({
-            offsetX: Math.max(-1, Math.min(1, stateRef.current.offsetX + pdx)),
-            offsetY: Math.max(-1, Math.min(1, stateRef.current.offsetY + pdy)),
-          });
+          setUi({ activeTool: tool });
         }
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    handleCopy,
+    doc.ui.commandPaletteOpen,
+    doc.ui.shortcutsOpen,
+    doc.ui.isCropping,
+    doc.ui.selectedLayerIds,
+    doc.layers,
+    setUi,
     handleDownload,
-    handleRedo,
-    handleShufflePreset,
-    handleUndo,
-    isCropping,
-    patchState,
-    selectedId,
-    shortcutsOpen,
-    toolMode,
+    handleCopyImage,
+    handleShuffle,
+    deleteSelectedLayers,
+    updateLayer,
   ]);
-
-  const currentLayout = useMemo(
-    () => computeRenderLayout(sourceSize.width, sourceSize.height, state),
-    [sourceSize.width, sourceSize.height, state]
-  );
-
-  const exportPixelWidth = Math.round(currentLayout.canvasWidth * exportScale);
-  const exportPixelHeight = Math.round(currentLayout.canvasHeight * exportScale);
-
-  const hasCustomCrop =
-    state.crop.x > 0.005 ||
-    state.crop.y > 0.005 ||
-    state.crop.width < 0.995 ||
-    state.crop.height < 0.995;
 
   return (
     <div
-      ref={shellRef}
-      className={
-        embed
-          ? 'flex w-full flex-col overflow-hidden rounded-xl lg:h-[700px]'
-          : 'flex h-screen w-screen flex-col overflow-hidden'
-      }
+      ref={rootRef}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        if (e.dataTransfer.files?.length) {
+          void ingestFiles(e.dataTransfer.files);
+        }
+      }}
+      className={`studio-shell relative flex flex-col overflow-hidden ${
+        isEmbed
+          ? 'min-h-[680px] w-full rounded-xl lg:h-[760px]'
+          : 'h-screen w-screen'
+      }`}
       style={{
-        backgroundColor: 'var(--bg-stage)',
+        backgroundColor: 'var(--surface-canvas)',
         color: 'var(--text-primary)',
-        border: embed ? '1px solid var(--border-hairline)' : undefined,
+        ...(isEmbed ? { border: '1px solid var(--border-hairline)' } : {}),
       }}
     >
-      {/* Hidden File Upload Input */}
+      {/* Hidden File Inputs */}
       <input
-        ref={fileInputRef}
+        ref={mainUploadRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            void ingestFiles(e.target.files, {
+              forceAddMulti: doc.mode === 'multi' && doc.subjects.length < 6,
+            });
+          }
+          e.currentTarget.value = '';
+        }}
+      />
+
+      <input
+        ref={logoUploadRef}
         type="file"
         accept="image/*"
         className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) {
-            void applyIncomingScreenshotBlob(file);
-          }
-          e.target.value = '';
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = '';
+          if (!f) return;
+          const logoId = `logo-${Date.now().toString(36)}`;
+          await saveAssetBlob(logoId, f);
+          const decoded = await decodeImageBlobToCanvas(f);
+          setAssets((prev) => {
+            const next = new Map(prev);
+            next.set(logoId, {
+              source: decoded.canvas,
+              width: decoded.width,
+              height: decoded.height,
+            });
+            return next;
+          });
+          const aspect = decoded.width / Math.max(1, decoded.height);
+          addLayer({
+            id: `layer-${Date.now().toString(36)}`,
+            name: `Logo (${f.name.slice(0, 12)})`,
+            type: 'image',
+            zPlacement: 'above',
+            visible: true,
+            locked: false,
+            x: 0.78,
+            y: 0.06,
+            w: 0.14,
+            h: 0.14 / Math.max(0.3, aspect),
+            assetId: logoId,
+            color: '#FFFFFF',
+            opacity: 0.95,
+          });
         }}
       />
 
-      {/* Zone 1: Top Utility Bar */}
-      <TopUtilityBar
-        isEmbed={embed}
-        theme={theme}
-        canUndo={historyMeta.index > 0}
-        canRedo={historyMeta.index < historyMeta.length - 1}
-        isCropping={isCropping}
-        hasCustomCrop={hasCustomCrop}
-        canvasPresetId={state.canvasPresetId}
-        exportLabel={`${exportPixelWidth}×${exportPixelHeight}`}
-        onReplaceClick={() => fileInputRef.current?.click()}
-        onToggleCrop={() => {
-          if (!isCropping) {
-            setDraftCrop(state.crop);
-            setIsCropping(true);
-            setSelectedId(null);
-            setToolMode('select');
-          } else {
-            setIsCropping(false);
-            setDraftCrop(state.crop);
-          }
+      <input
+        ref={wallpaperUploadRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = '';
+          if (!f) return;
+          const bgId = `bg-${Date.now().toString(36)}`;
+          await saveAssetBlob(bgId, f);
+          const decoded = await decodeImageBlobToCanvas(f);
+          setCustomWallpaper(decoded.canvas);
+          updateDoc((d) => {
+            d.background.mode = 'wallpaper';
+            d.background.presetId = 'custom-wallpaper';
+            d.background.imageAssetId = bgId;
+          });
         }}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onReset={() => {
-          commitState(createInitialStudioState());
-          setIsCropping(false);
-          setSelectedId(null);
-        }}
-        onLoadExample={() => {
-          commitState(createExampleLaunchState());
-          setIsCropping(false);
-          setSelectedId(null);
-        }}
-        onOpenCanvasTab={() => setActiveTab('canvas')}
-        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
-      {/* Main Split Workspace: Zone 2 (Stage) + Zone 3/4 (Right Inspector + Export Dock) */}
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <CanvasStage
-          sourceImage={sourceImage}
-          sourceWidth={sourceSize.width}
-          sourceHeight={sourceSize.height}
-          isSample={isSample}
-          pastePulse={pastePulse}
-          state={state}
-          analysis={analysis}
-          toolMode={toolMode}
-          selectedId={selectedId}
-          isCropping={isCropping}
-          draftCrop={draftCrop}
-          exportScale={exportScale}
-          exportFormat={exportFormat}
-          toastInfo={toastInfo}
-          onSelectAnnotation={setSelectedId}
-          onChangeMode={setToolMode}
-          onChangeAnnotations={(next: AnnotationItem[], commit = true) =>
-            patchState({ annotations: next }, commit)
+      <input
+        ref={videoUploadRef}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = '';
+          if (!f) return;
+          const vid = document.createElement('video');
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.loop = true;
+          vid.src = URL.createObjectURL(f);
+          await new Promise<void>((res) => {
+            vid.onloadeddata = () => res();
+          });
+          await vid.play().catch(() => {});
+          const videoAssetId = `vid-${Date.now().toString(36)}`;
+          setAssets((prev) => {
+            const next = new Map(prev);
+            next.set(videoAssetId, {
+              source: vid,
+              width: Math.max(320, vid.videoWidth || 1280),
+              height: Math.max(240, vid.videoHeight || 720),
+              declaredPpi: 96,
+            });
+            return next;
+          });
+          updateDoc((d) => {
+            d.mode = 'motion';
+            d.motion.videoAssetId = videoAssetId;
+            d.motion.videoDurationSec = Math.min(15, Math.max(2, Math.round(vid.duration || 4)));
+            d.motion.durationSec = d.motion.videoDurationSec;
+            if (d.subjects[0]) {
+              d.subjects[0].assetId = videoAssetId;
+              d.subjects[0].naturalWidth = vid.videoWidth || 1280;
+              d.subjects[0].naturalHeight = vid.videoHeight || 720;
+            }
+          });
+        }}
+      />
+
+      {/* Top Action Bar */}
+      <TopActionBar
+        isEmbed={isEmbed}
+        mode={doc.mode}
+        uiTheme={doc.ui.uiTheme}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        zoomUi={doc.ui.zoomUi}
+        canvasWidth={activeBox.canvasWidth}
+        canvasHeight={activeBox.canvasHeight}
+        isPixelExact={activeBox.isPixelExactEligible}
+        exportPrefs={doc.exportPrefs}
+        webpNativeSupported={doc.ui.webpNativeSupported}
+        presetId={doc.canvas.presetId}
+        copyState={copyState}
+        styleLinkCopied={styleLinkCopied}
+        isExporting={doc.ui.isExporting}
+        onSetMode={setMode}
+        onUndo={() => useStudioStore.temporal.getState().undo()}
+        onRedo={() => useStudioStore.temporal.getState().redo()}
+        onChangeZoom={(z) => setUi({ zoomUi: z })}
+        onOpenCanvasPresets={() => setUi({ inspectorTab: 'layout' })}
+        onChangeTheme={(pref) => setUi({ uiTheme: pref })}
+        onCopyStyleLink={() => void handleCopyStyleLink()}
+        onCopy={() => void handleCopyImage()}
+        onDownload={() => void handleDownload()}
+        onUpdateExportPrefs={(patch) =>
+          updateDoc((d) => {
+            Object.assign(d.exportPrefs, patch);
+          })
+        }
+        onOpenCommandPalette={() => setUi({ commandPaletteOpen: true })}
+        onOpenShortcuts={() => setUi({ shortcutsOpen: true })}
+      />
+
+      {/* Contextual Mode Strip */}
+      {doc.mode === 'screenshot' && (
+        <ContextualStrip
+          isCropping={doc.ui.isCropping}
+          autoBalance={activeSubject.autoBalance}
+          showSafeZones={doc.canvas.showSafeZones}
+          isOcrRunning={doc.ui.isOcrRunning}
+          ocrStatusText={doc.ui.ocrStatusText}
+          displayCaptureSupported={doc.ui.displayCaptureSupported}
+          onToggleCrop={() => setUi({ isCropping: !doc.ui.isCropping })}
+          onResetCrop={() => updateActiveSubject({ crop: { x: 0, y: 0, w: 1, h: 1 } })}
+          onToggleAutoBalance={handleToggleAutoBalance}
+          onRunAutoRedactOcr={() => void handleRunAutoRedactOcr()}
+          onCopyTextOcr={() => void handleCopyTextOcr()}
+          onCaptureScreen={() => void handleCaptureScreen()}
+          onToggleSafeZones={() =>
+            updateDoc((d) => {
+              d.canvas.showSafeZones = !d.canvas.showSafeZones;
+            })
           }
-          onChangeCrop={setDraftCrop}
-          onApplyCrop={() => {
-            patchState({ crop: clampCropRect(draftCrop) });
-            setIsCropping(false);
+          onReplaceClick={() => mainUploadRef.current?.click()}
+          onClearAll={() => {
+            setCustomWallpaper(null);
+            resetDocument();
           }}
-          onResetCrop={() => {
-            const full = { x: 0, y: 0, width: 1, height: 1 };
-            setDraftCrop(full);
-            patchState({ crop: full });
-            setIsCropping(false);
-          }}
-          onCancelCrop={() => {
-            setDraftCrop(state.crop);
-            setIsCropping(false);
-          }}
-          onUpdatePosition={(offsetX, offsetY, commit) =>
-            patchState({ offsetX, offsetY }, commit)
-          }
-          onUploadClick={() => fileInputRef.current?.click()}
-          onDismissToast={() => setToastInfo((prev) => ({ ...prev, visible: false }))}
         />
+      )}
+
+      {doc.mode === 'code' && (
+        <CodeEditorDrawer
+          redactCodeSecrets={redactCodeSecrets}
+          onToggleRedactCodeSecrets={() => setRedactCodeSecrets((v) => !v)}
+          onExportVectorSvg={() => {
+            if (!tokenizedCode) return;
+            const svg = buildVectorCodeSvg(
+              tokenizedCode,
+              doc.codeBlock,
+              doc.background.meshBaseColor
+            );
+            triggerDownload(
+              new Blob([svg], { type: 'image/svg+xml' }),
+              `${doc.codeBlock.title || 'snippet'}.svg`
+            );
+            showPeakToast('Exported Vector Code SVG');
+          }}
+        />
+      )}
+
+      {doc.mode === 'multi' && (
+        <MultiScreenControls onAddScreenshotClick={() => mainUploadRef.current?.click()} />
+      )}
+
+      {doc.mode === 'motion' && (
+        <MotionTimeline
+          assets={assets}
+          codeCanvas={codeCanvas}
+          customWallpaper={customWallpaper}
+          onUploadVideoClick={() => videoUploadRef.current?.click()}
+          onToast={showPeakToast}
+        />
+      )}
+
+      {/* Main 2-Zone Workspace: Stage Left/Center + Precision Inspector Right */}
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        {doc.mode === 'batch' ? (
+          <BatchModeView
+            assets={assets}
+            customWallpaper={customWallpaper}
+            onAddFilesClick={() => mainUploadRef.current?.click()}
+            onToast={showPeakToast}
+          />
+        ) : (
+          <StageCanvas
+            assets={assets}
+            codeCanvas={codeCanvas}
+            customWallpaper={customWallpaper}
+            onAddLogoClick={() => logoUploadRef.current?.click()}
+            onCopyStyleLink={() => void handleCopyStyleLink()}
+            styleLinkCopied={styleLinkCopied}
+            onUploadClick={() => mainUploadRef.current?.click()}
+          />
+        )}
 
         <RightInspector
-          activeTab={activeTab}
-          state={state}
-          analysis={analysis}
-          exportScale={exportScale}
-          exportFormat={exportFormat}
-          webpSupported={webpSupported}
-          exportPixelWidth={exportPixelWidth}
-          exportPixelHeight={exportPixelHeight}
-          copyState={copyState}
-          onTabChange={setActiveTab}
-          onPatchState={patchState}
-          onMatchShot={handleMatchShot}
-          onShufflePreset={handleShufflePreset}
-          onChangeScale={setExportScale}
-          onChangeFormat={(fmt) => {
-            if (fmt === 'webp' && !webpSupported) return;
-            setExportFormat(fmt);
-          }}
-          onCopy={handleCopy}
-          onDownload={() => void handleDownload()}
+          onAutoVibe={handleAutoVibe}
+          onShuffle={handleShuffle}
+          onApplyStylePreset={handleApplyStylePreset}
+          onPickWallpaper={() => wallpaperUploadRef.current?.click()}
+          onCopyStyleLink={() => void handleCopyStyleLink()}
+          styleLinkCopied={styleLinkCopied}
         />
       </div>
 
-      {/* Full-Viewport Drag-and-Drop Overlay */}
-      {isDraggingFile && (
+      {/* Drag-over Drop Curtain */}
+      {dragOver && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-6"
+          className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center border-2 border-dashed"
           style={{
-            backgroundColor: 'rgba(18, 18, 20, 0.78)',
-            backdropFilter: 'blur(6px)',
+            backgroundColor: 'rgba(18, 18, 20, 0.72)',
+            borderColor: 'var(--accent-primary)',
           }}
         >
           <div
-            className="flex max-w-md flex-col items-center rounded-2xl border-2 border-dashed px-10 py-10 text-center"
+            className="rounded-xl px-6 py-4 text-sm font-semibold shadow-2xl"
             style={{
-              borderColor: 'var(--accent-primary)',
-              backgroundColor: 'var(--bg-panel)',
-              color: 'var(--text-primary)',
+              backgroundColor: 'var(--surface-popover)',
+              border: '1px solid var(--border-strong)',
             }}
           >
-            <p className="text-base font-semibold">Drop screenshot to beautify</p>
-            <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Active background, frame, and padding carry forward automatically.
-            </p>
+            Drop image to open on Stage — drop multiple images to populate Batch Queue
           </div>
         </div>
       )}
 
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {/* Command Palette (⌘K) & Keyboard Shortcuts (?) */}
+      <CommandPalette
+        open={doc.ui.commandPaletteOpen}
+        onClose={() => setUi({ commandPaletteOpen: false })}
+        onSwitchMode={setMode}
+        onSelectTool={(t) => setUi({ activeTool: t })}
+        onApplyStylePreset={handleApplyStylePreset}
+        onApplyPlatformPreset={applyPlatformPreset}
+        onSetFrameStyle={(fs: FrameStyle) => updateActiveSubject({ frameStyle: fs })}
+        onRunAutoBalance={handleToggleAutoBalance}
+        onRunAutoVibe={handleAutoVibe}
+        onRunAutoRedact={() => void handleRunAutoRedactOcr()}
+        onShuffle={handleShuffle}
+        onCopy={() => void handleCopyImage()}
+        onDownload={() => void handleDownload()}
+      />
+
+      <ShortcutsModal
+        open={doc.ui.shortcutsOpen}
+        onClose={() => setUi({ shortcutsOpen: false })}
+      />
     </div>
   );
 }
