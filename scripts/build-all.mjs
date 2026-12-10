@@ -29,6 +29,13 @@ const TOOLS = [
       'Create custom SVG and PNG QR codes with your brand colors, logo, and optional UTM tracking that never expire.',
     tag: 'QR Codes',
   },
+  {
+    slug: 'screenshot-beautifier',
+    title: 'Screenshot Beautifier & Mockup Studio',
+    description:
+      'Paste any screenshot onto curated mesh gradients, auto-matched macOS or browser chrome, curved arrows, and irreversible blur, then export at 2×/3×.',
+    tag: 'Mockups',
+  },
 ];
 
 function runNpm(cwd, args) {
