@@ -28,6 +28,10 @@
       "zone_name": "distridash.com"
     },
     {
+      "pattern": "distridash.com/tools/mrr-milestone-card-generator*",
+      "zone_name": "distridash.com"
+    },
+    {
       "pattern": "distridash.com/embed/*",
       "zone_name": "distridash.com"
     }
