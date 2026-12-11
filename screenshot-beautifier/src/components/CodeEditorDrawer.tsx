@@ -1,13 +1,42 @@
+/**
+ * @module CodeEditorDrawer
+ * Contextual editor drawer mounted beneath `TopActionBar` when `doc.mode === 'code'`.
+ *
+ * Role in app pipeline:
+ * - Edits `doc.codeBlock` properties (language grammar, Shiki syntax theme, window title,
+ *   line numbers, font size in px, highlighted lines, diff-added lines, and source text).
+ * - State mutations in `useStudioStore` trigger `App.tsx`'s effect to re-tokenize via Shiki
+ *   (`tokenizeCodeSnippet`), apply optional secret redaction (`redactCodeSecrets`), and rasterize
+ *   `codeCanvas` for `StageCanvas` / `exportPipeline`, or serialize selectable vector `<tspan>`
+ *   SVG via `onExportVectorSvg`.
+ *
+ * Critical Invariants & Gotchas:
+ * - Highlight and diff line inputs (`Focus: 7,8`, `+Diff: 9,10`) deliberately use `defaultValue`
+ *   plus `onBlur` instead of controlled `value` + `onChange`, so intermediate comma-separated
+ *   keystrokes (like trailing commas `"7, "`) aren't wiped by `parseLineList` mid-typing.
+ * - `id="studio-code-textarea"` is an editable `<textarea>`, so global hotkeys in `App.tsx`
+ *   skip it automatically via `isEditableOrSelectionActive`.
+ */
 import { Code2, Download, ShieldAlert } from 'lucide-react';
 import { CODE_LANGUAGES, CODE_THEMES } from '../engine/codeRenderer';
 import { useStudioStore } from '../state/store';
 
+/** Props for {@link CodeEditorDrawer}. */
 interface CodeEditorDrawerProps {
+  /** Whether secret tokens (API keys/bearer strings) are masked inside Shiki token runs. */
   redactCodeSecrets: boolean;
+  /** Toggles `redactCodeSecrets` in `App.tsx`, re-rendering the rasterized `codeCanvas`. */
   onToggleRedactCodeSecrets: () => void;
+  /** Triggers direct SVG download containing crisp `<tspan>` selectable text nodes. */
   onExportVectorSvg: () => void;
 }
 
+/**
+ * Parses a comma-separated string of 1-based line numbers into positive integers.
+ *
+ * @param raw - User input string (e.g., `"7, 8, 12"`).
+ * @returns Filtered array of strictly positive integer line indices (1-based).
+ */
 function parseLineList(raw: string): number[] {
   return raw
     .split(',')
@@ -15,6 +44,9 @@ function parseLineList(raw: string): number[] {
     .filter((n) => Number.isInteger(n) && n > 0);
 }
 
+/**
+ * Code-to-Image configuration bar and expandable source code `<textarea>`.
+ */
 export function CodeEditorDrawer({
   redactCodeSecrets,
   onToggleRedactCodeSecrets,
@@ -37,6 +69,7 @@ export function CodeEditorDrawer({
         <span>Code Studio</span>
       </div>
 
+      {/* Shiki grammar language selector */}
       <select
         id="studio-code-lang"
         name="codeLanguage"
@@ -61,6 +94,7 @@ export function CodeEditorDrawer({
         ))}
       </select>
 
+      {/* Shiki syntax theme selector */}
       <select
         id="studio-code-theme"
         name="codeTheme"
@@ -85,6 +119,7 @@ export function CodeEditorDrawer({
         ))}
       </select>
 
+      {/* Filename displayed in the code window tab/header */}
       <input
         type="text"
         value={codeBlock.title}
@@ -103,6 +138,7 @@ export function CodeEditorDrawer({
         }}
       />
 
+      {/* Toggle line gutter numbers */}
       <button
         type="button"
         onClick={() =>
@@ -121,6 +157,7 @@ export function CodeEditorDrawer({
         # Lines
       </button>
 
+      {/* Base monospace font size in px before canvas/export scaling */}
       <select
         id="studio-code-fontsize"
         name="codeFontSize"
@@ -145,6 +182,7 @@ export function CodeEditorDrawer({
         ))}
       </select>
 
+      {/* Uncontrolled onBlur line-list inputs preserve trailing commas while the user types */}
       <input
         type="text"
         defaultValue={codeBlock.highlightLines.join(',')}
@@ -181,6 +219,7 @@ export function CodeEditorDrawer({
         }}
       />
 
+      {/* Token-level regex secret masking & crisp vector SVG export */}
       <button
         type="button"
         onClick={onToggleRedactCodeSecrets}
@@ -211,6 +250,7 @@ export function CodeEditorDrawer({
         <span>Vector SVG</span>
       </button>
 
+      {/* Full-width multi-line code snippet editor */}
       <div className="w-full pt-1">
         <textarea
           value={codeBlock.code}

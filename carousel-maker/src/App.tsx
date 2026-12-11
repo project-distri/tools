@@ -1,3 +1,26 @@
+/**
+ * @module App
+ *
+ * Role in app pipeline:
+ *   Top-level workspace shell and lifecycle coordinator for Carousel Studio.
+ *   Wires together:
+ *     1. Async startup hydration from IndexedDB / localStorage (`state/persistence`) merged with
+ *        URL programmatic-SEO boot presets (`?preset=markdown|x-thread|...` via `resolveBootPreset`).
+ *     2. Debounced local auto-save whenever `deck` or `brandKits` change post-hydration.
+ *     3. Theme synchronization with both local toggle state and parent-frame DistriDash embed events.
+ *     4. Global `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` Zundo temporal undo/redo outside text inputs.
+ *     5. Local PDF/ZIP export orchestration with progress feedback and post-export attribution toast.
+ *     6. Two-column responsive studio grid (5 cols authoring tabs + 7 cols live Canvas stage/filmstrip)
+ *        plus portal-like overlay modals (`Blueprint`, `Markdown`, `BYO AI`, `CSV`, `Images → PDF`).
+ *
+ * Critical Invariants & Gotchas:
+ *   - Auto-save `useEffect` MUST remain gated behind `hydrated === true`; otherwise the empty initial
+ *     store snapshot on mount would clobber saved user decks in IndexedDB before async load finishes.
+ *   - `useCarouselStore` exposes `temporal` middleware from `zundo`; keyboard undo/redo skips events
+ *     when focus is inside `<input>`, `<textarea>`, or `contentEditable` to preserve native typing undo.
+ *   - `activeKit` falls back to `brandKits[0]!` because store reducers enforce at least 1 BrandKit.
+ */
+
 import { useCallback, useEffect, useState } from 'react';
 import { getInitialEmbedTheme, isEmbedMode, subscribeToParentTheme } from '../../shared/embed';
 import { DistriDashBridge } from './components/DistriDashBridge';
@@ -30,8 +53,13 @@ import {
 import { useCarouselStore } from './state/store';
 import type { TypographyGuardrailReport } from './types/carousel';
 
+/** Left-rail workspace tab identifier (`write` & `caption` also mirror `store.ui.leftTab`). */
 type EditorTab = 'write' | 'templates' | 'brand' | 'caption';
 
+/**
+ * Root Carousel Studio component managing persistence hydration, theming,
+ * keyboard undo/redo, export execution, and the 12-column studio layout.
+ */
 export function App() {
   const deck = useCarouselStore((s) => s.deck);
   const brandKits = useCarouselStore((s) => s.brandKits);
@@ -40,22 +68,27 @@ export function App() {
   const setPlatform = useCarouselStore((s) => s.setPlatform);
   const hydrateState = useCarouselStore((s) => s.hydrateState);
 
+  // Resolve initial workspace theme synchronously from `?theme=` or embed parent before first paint.
   const [uiTheme, setUiTheme] = useState<'dark' | 'light'>(() => {
     const emb = getInitialEmbedTheme();
     if (emb) return emb;
     return 'light';
   });
   const [activeTab, setActiveTab] = useState<EditorTab>('write');
+  // Prevents auto-save from writing default empty deck over persisted IndexedDB data on startup.
   const [hydrated, setHydrated] = useState(false);
+  // Latest slide typography/word-count diagnostic emitted by `SlideStage` after each canvas render.
   const [guardrailReport, setGuardrailReport] = useState<TypographyGuardrailReport | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [postExportNotice, setPostExportNotice] = useState<PostExportNotice | null>(null);
 
+  // Mirror store-driven `ui.leftTab` changes (e.g. clicking body/headline on canvas) into local tab UI.
   useEffect(() => {
     if (leftTab === 'caption') setActiveTab('caption');
     else if (leftTab === 'outline' && activeTab === 'caption') setActiveTab('write');
   }, [leftTab, activeTab]);
 
+  // Keep `<html>` class list and `data-theme` attribute synchronized so Tailwind `dark:` and CSS vars match.
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('light', 'dark');
@@ -63,12 +96,14 @@ export function App() {
     root.setAttribute('data-theme', uiTheme);
   }, [uiTheme]);
 
+  // Listen for live theme switches broadcast by an enclosing DistriDash iframe parent when embedded.
   useEffect(() => {
     return subscribeToParentTheme((theme) => {
       setUiTheme(theme);
     });
   }, []);
 
+  // Hydrate deck & brand kits from IndexedDB/localStorage once, then layer URL `?preset=` overrides on top.
   useEffect(() => {
     let active = true;
     const init = async () => {
@@ -76,6 +111,7 @@ export function App() {
         loadPersistedDeck(),
         loadPersistedBrandKits(),
       ]);
+      // Guard against unmount / StrictMode double-mount race before applying async storage results.
       if (!active) return;
 
       const boot = resolveBootPreset(window.location.search);
@@ -98,6 +134,7 @@ export function App() {
     };
   }, [hydrateState, setUi]);
 
+  // Debounce persistence writes (250ms) so rapid keystrokes don't thrash IndexedDB serialization.
   useEffect(() => {
     if (!hydrated) return;
     const t = setTimeout(() => {
@@ -111,6 +148,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const activeEl = document.activeElement;
+      // Preserve native browser character-level undo inside text inputs, textareas, and rich text editors.
       const isEditable =
         activeEl instanceof HTMLInputElement ||
         activeEl instanceof HTMLTextAreaElement ||
@@ -127,10 +165,16 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Store guarantees at least one kit; index 0 acts as safe fallback if `brandKitId` is stale.
   const activeKit = brandKits.find((k) => k.id === deck.brandKitId) ?? brandKits[0]!;
 
+  /**
+   * Executes client-side Canvas-to-PDF or Canvas-to-ZIP rendering across all visible slides,
+   * streams progress to `ui.exportProgress`, triggers browser file download, and displays `PostExportToast`.
+   */
   const handleExport = useCallback(
     async (mode: 'pdf' | 'zip') => {
+      // Re-entrancy guard: ignore duplicate clicks while Canvas/jsPDF/JSZip pipeline is running.
       if (isExporting) return;
       setIsExporting(true);
       try {
@@ -166,6 +210,7 @@ export function App() {
           : 'min-h-screen bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50'
       }
     >
+      {/* Top command header: branding, Try Example, undo/redo, desktop platform switcher, export menu */}
       <TopBar
         onExportPrimary={(mode) => {
           void handleExport(mode);
@@ -225,6 +270,7 @@ export function App() {
                     aria-selected={active}
                     onClick={() => {
                       setActiveTab(tab.id);
+                      // Sync store leftTab only for outline/caption so canvas click-to-focus knows how to switch back.
                       if (tab.id === 'write') setUi({ leftTab: 'outline' });
                       else if (tab.id === 'caption') setUi({ leftTab: 'caption' });
                     }}
@@ -240,6 +286,7 @@ export function App() {
               })}
             </div>
 
+            {/* Templates and Brand panels supply outer padding here; Outline/Caption supply internal `p-3` */}
             <div className={activeTab === 'templates' || activeTab === 'brand' ? 'p-4' : ''}>
               {activeTab === 'write' && <OutlineEditor guardrailReport={guardrailReport} />}
               {activeTab === 'templates' && <TemplatesPanel />}
@@ -264,6 +311,7 @@ export function App() {
         </div>
       </main>
 
+      {/* Lazy/conditional studio modals and non-blocking post-export confirmation toast */}
       <BlueprintModal />
       <MarkdownImportModal />
       <ByoAiDrawer />

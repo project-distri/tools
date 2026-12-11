@@ -1,7 +1,28 @@
+/**
+ * @module BlueprintModal
+ *
+ * Role in app pipeline:
+ *   Modal selector allowing creators to replace the current slide sequence with proven
+ *   multi-slide storytelling frameworks (`DECK_BLUEPRINTS` from `presets/starterDeck`).
+ *   Each blueprint supports two initialization modes: blank wireframe skeletons or
+ *   guided draft prompts containing fill-in-the-blank copy suggestions.
+ *
+ * Inputs / Outputs:
+ *   - Reads `ui.blueprintModalOpen` from `useCarouselStore`.
+ *   - Dispatches `applyBlueprint(bp.buildSlides(prefillPrompts))` and closes the modal.
+ *
+ * Critical Invariants & Gotchas:
+ *   - `applyBlueprint` replaces `deck.slides` as a single Zundo temporal snapshot, so users can
+ *     revert an accidental blueprint overwrite with `Cmd/Ctrl+Z`.
+ */
+
 import { BookOpen, X } from 'lucide-react';
 import { DECK_BLUEPRINTS } from '../../presets/starterDeck';
 import { useCarouselStore } from '../../state/store';
 
+/**
+ * Modal dialog presenting pre-architected multi-slide carousel story structures.
+ */
 export function BlueprintModal() {
   const open = useCarouselStore((s) => s.ui.blueprintModalOpen);
   const applyBlueprint = useCarouselStore((s) => s.applyBlueprint);
@@ -9,6 +30,10 @@ export function BlueprintModal() {
 
   if (!open) return null;
 
+  /**
+   * Instantiates the chosen blueprint's slide array (either blank wireframes or prefilled
+   * writing prompts) and replaces the active deck's slide list before dismissing.
+   */
   const handleLoad = (bpId: string, prefillPrompts: boolean) => {
     const bp = DECK_BLUEPRINTS.find((b) => b.id === bpId);
     if (!bp) return;
@@ -62,6 +87,7 @@ export function BlueprintModal() {
                 </p>
               </div>
 
+              {/* Dual load actions: empty wireframe structure vs prefilled fill-in-the-blank draft */}
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"

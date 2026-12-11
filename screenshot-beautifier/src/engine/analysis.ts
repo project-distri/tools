@@ -1,8 +1,36 @@
+/**
+ * @module engine/analysis
+ *
+ * Client-side color math, Median-Cut palette quantization, Xnapper-style Auto-Balance
+ * margin detection, title-bar auto-tinting, and WCAG contrast auditing.
+ *
+ * Role in app pipeline:
+ * - Called during image ingestion (`analyzeImageSource`) to populate `ui.extractedSwatches`,
+ *   auto-tint macOS title bars (`topBarColor`), and compute symmetric inset balances.
+ * - Color conversion helpers (`hexToRgb`, `rgbToHsl`, `relativeLuminance`) are shared by
+ *   `backgrounds.ts`, `frames.ts`, and `shadows.ts`.
+ * - `measureWorstPixelWcagContrast` powers live accessibility contrast indicators on text
+ *   annotation layers.
+ *
+ * Inputs / Outputs:
+ * - Accepts `Uint8ClampedArray` RGBA pixel buffers, `CanvasImageSource`, or 2D contexts.
+ * - Produces CSS hex strings, HSL/luminance metrics, and `AutoBalanceResult` insets.
+ *
+ * Critical Invariants & Gotchas:
+ * - `analyzeImageSource` downsamples inputs onto a max `128x128` offscreen canvas with
+ *   `willReadFrequently: true` to keep Median-Cut + scanline heuristics <2ms, then scales
+ *   detected pixel margin depths back up by `scaleFactor`.
+ * - `extractMedianCutPalette` ignores semi-transparent pixels (`alpha < 128`) so soft
+ *   window shadows or transparent padding do not skew dominant brand colors.
+ */
+
+/** Converts integer/float RGB channels `[0..255]` into uppercase 6-digit `#RRGGBB` hex. */
 export function rgbToHex(r: number, g: number, b: number): string {
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
   return `#${c(r)}${c(g)}${c(b)}`.toUpperCase();
 }
 
+/** Parses 3-digit (`#RGB`) or 6-digit (`#RRGGBB`) hex strings into `{ r, g, b }` `[0..255]`. */
 export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace('#', '');
   if (clean.length === 3) {
@@ -19,6 +47,10 @@ export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   };
 }
 
+/**
+ * Converts sRGB `[0..255]` channels into cylindrical HSL (`h` in `[0, 360)`,
+ * `s` and `l` as percentages `[0, 100]`).
+ */
 export function rgbToHsl(r: number, g: number, b: number): { h: number; s: number; l: number } {
   const rn = r / 255;
   const gn = g / 255;
@@ -41,6 +73,10 @@ export function rgbToHsl(r: number, g: number, b: number): { h: number; s: numbe
   return { h: h * 360, s: s * 100, l: l * 100 };
 }
 
+/**
+ * Computes WCAG 2.1 relative luminance `L` in `[0, 1]` using the sRGB piecewise
+ * transfer linearization (`0.03928` cutoff) and Rec.709 luminance weights.
+ */
 export function relativeLuminance(r: number, g: number, b: number): number {
   const srgb = [r, g, b].map((v) => {
     const c = v / 255;
@@ -49,6 +85,9 @@ export function relativeLuminance(r: number, g: number, b: number): number {
   return 0.2126 * srgb[0]! + 0.7152 * srgb[1]! + 0.0722 * srgb[2]!;
 }
 
+/**
+ * Returns the WCAG 2.1 contrast ratio `(L_lighter + 0.05) / (L_darker + 0.05)` in `[1, 21]`.
+ */
 export function contrastRatio(rgb1: { r: number; g: number; b: number }, rgb2: { r: number; g: number; b: number }): number {
   const l1 = relativeLuminance(rgb1.r, rgb1.g, rgb1.b);
   const l2 = relativeLuminance(rgb2.r, rgb2.g, rgb2.b);
@@ -57,6 +96,7 @@ export function contrastRatio(rgb1: { r: number; g: number; b: number }, rgb2: {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+/** Euclidean RGB cube distance in `[0, ~441.67]` used for palette deduplication & edge matching. */
 function colorDistance(
   a: [number, number, number],
   b: [number, number, number]
@@ -65,7 +105,10 @@ function colorDistance(
 }
 
 /**
- * Median-Cut color quantization (~128x128 input -> 8 buckets -> top 6 swatches ranked by chroma + area)
+ * Median-Cut color quantization (~128x128 input -> 8 buckets -> top 6 swatches ranked by chroma + area).
+ * Filters out translucent pixels (`alpha < 128`), splits the largest bucket along its widest RGB
+ * channel median until 8 buckets exist, boosts vibrant mid-tone colors over near-black/near-white,
+ * and deduplicates swatches closer than RGB distance `36`.
  */
 export function extractMedianCutPalette(
   data: Uint8ClampedArray,
@@ -81,6 +124,7 @@ export function extractMedianCutPalette(
     return ['#6366F1', '#3B82F6', '#8B5CF6', '#34D399', '#F59E0B', '#0F172A'].slice(0, count);
   }
 
+  // Partition a pixel bucket at the median along whichever R/G/B axis has greatest dynamic range
   const splitBucket = (bucket: Array<[number, number, number]>): Array<Array<[number, number, number]>> => {
     if (bucket.length <= 1) return [bucket];
     let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
@@ -103,6 +147,7 @@ export function extractMedianCutPalette(
 
   let buckets: Array<Array<[number, number, number]>> = [pixels];
   while (buckets.length < 8) {
+    // Always split the highest-population bucket so dominant regions retain finer color separation
     buckets.sort((a, b) => b.length - a.length);
     const largest = buckets.shift();
     if (!largest || largest.length <= 1) {
@@ -127,6 +172,7 @@ export function extractMedianCutPalette(
       const g = sg / bucket.length;
       const b = sb / bucket.length;
       const { s, l } = rgbToHsl(r, g, b);
+      // Penalize near-black (L <= 10) and near-white (L >= 92) backgrounds while rewarding saturated brand accents
       const chromaBoost = l > 10 && l < 92 ? 1 + (s / 100) * 2.4 : 0.35;
       const score = bucket.length * chromaBoost;
       return { hex: rgbToHex(r, g, b), score, rgb: [r, g, b] as [number, number, number] };
@@ -135,6 +181,7 @@ export function extractMedianCutPalette(
 
   const unique: string[] = [];
   for (const item of scored) {
+    // Suppress visually redundant swatches closer than distance 36 in sRGB cube
     const close = unique.some((u) => {
       const rgb = hexToRgb(u);
       return colorDistance(item.rgb, [rgb.r, rgb.g, rgb.b]) < 36;
@@ -145,6 +192,7 @@ export function extractMedianCutPalette(
     }
   }
 
+  // Pad remaining slots if image has fewer than `count` distinct color clusters
   while (unique.length < count && scored[0]) {
     unique.push(scored[unique.length % scored.length]!.hex);
   }
@@ -152,6 +200,7 @@ export function extractMedianCutPalette(
   return unique;
 }
 
+/** Result of inward edge margin scan for symmetric padding compensation. */
 export interface AutoBalanceResult {
   canBalance: boolean;
   borderColor: string;
@@ -159,7 +208,11 @@ export interface AutoBalanceResult {
 }
 
 /**
- * Xnapper-style Auto-Balance corner + inward scanline detector (Section 5.4)
+ * Xnapper-style Auto-Balance corner + inward scanline detector (Section 5.4).
+ * Verifies at least 3 of 4 image corners share a uniform background color within Euclidean
+ * RGB distance `18`, marches inward from each edge until `> 2%` of pixels diverge by `> 22`,
+ * clamps target margin `M` to `6%` of the shorter side, and returns compensatory deficit
+ * insets `max(0, M - mSide)` in `data` grid pixels.
  */
 export function detectAutoBalanceInsets(
   data: Uint8ClampedArray,
@@ -201,6 +254,7 @@ export function detectAutoBalanceInsets(
     return { ...fallback, borderColor, inset: { top: 0, right: 0, bottom: 0, left: 0, fill: borderColor } };
   }
 
+  // Scan top/bottom/left/right margins up to 40% inward; stop at first line exceeding 2% foreground content
   let mTop = 0;
   for (let y = 0; y < Math.floor(height * 0.4); y++) {
     let diff = 0;
@@ -241,6 +295,7 @@ export function detectAutoBalanceInsets(
     mRight++;
   }
 
+  // Equalize all four edges toward the largest detected margin (capped at 6% of short dimension)
   const shortSide = Math.min(width, height);
   const M = Math.min(Math.max(mTop, mRight, mBottom, mLeft), Math.round(0.06 * shortSide));
 
@@ -257,6 +312,10 @@ export function detectAutoBalanceInsets(
   };
 }
 
+/**
+ * Averages opaque pixels across the top `<= 4` scanlines of an image to drive
+ * `'macos-autotint'` title-bar color matching and dark/light text polarity.
+ */
 export function sampleTopScanlineColor(data: Uint8ClampedArray, width: number, height: number): {
   avgHex: string;
   isDark: boolean;
@@ -280,10 +339,16 @@ export function sampleTopScanlineColor(data: Uint8ClampedArray, width: number, h
   const r = sr / count;
   const g = sg / count;
   const b = sb / count;
+  // Fast linear-byte Rec.709 luma approximation against midpoint 128
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   return { avgHex: rgbToHex(r, g, b), isDark: lum < 128 };
 }
 
+/**
+ * Runs full single-pass visual analysis on a screenshot source by downsampling onto
+ * a `<= 128x128` offscreen canvas: extracts 6 Median-Cut swatches, samples top-bar
+ * auto-tint hex, and computes proportionally scaled Auto-Balance insets in logical `px`.
+ */
 export function analyzeImageSource(
   source: CanvasImageSource,
   width: number,
@@ -338,7 +403,10 @@ export function analyzeImageSource(
 }
 
 /**
- * Measures worst-case contrast ratio of foreground text color against underlying rendered canvas pixels
+ * Measures worst-case contrast ratio of foreground text color against underlying rendered canvas pixels.
+ * When `pillHex` is present, computes exact contrast against the opaque badge fill; otherwise
+ * subsamples up to ~64 pixels inside `[x, y, w, h]` (capped at `200x200` readback) and returns
+ * the lowest WCAG 2.1 contrast ratio rounded to 2 decimal places (`4.5` fallback if tainted).
  */
 export function measureWorstPixelWcagContrast(
   ctx: CanvasRenderingContext2D,
@@ -360,6 +428,7 @@ export function measureWorstPixelWcagContrast(
     const sh = Math.max(1, Math.min(200, Math.ceil(h)));
     const data = ctx.getImageData(sx, sy, sw, sh).data;
     let worst = 21;
+    // Sample at ~64 evenly spaced RGBA pixels (stride aligned to 4 bytes) for O(1) UI responsiveness
     const step = Math.max(4, Math.floor((data.length / 4) / 64) * 4);
     for (let i = 0; i < data.length; i += step) {
       const ratio = contrastRatio(fgRgb, {

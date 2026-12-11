@@ -1,8 +1,42 @@
+/**
+ * @module engine/frames
+ *
+ * Procedural Canvas 2D renderer for window chrome (macOS, minimal/full browser,
+ * Windows 11), translucent glass/liquid outer borders, declarative hardware device
+ * shells, and foreground screen overlays (2D specular glare + notches/Dynamic Island).
+ *
+ * Role in app pipeline:
+ * - Called by `drawSingleFramedSubject` (`engine/renderer2d.ts`) in two phases:
+ *   1. `drawWindowAndDeviceShell` paints the outer shell, glass treatment, inset mat,
+ *      and title-bar chrome BEFORE the clipped screenshot image is drawn.
+ *   2. `drawDeviceForegroundOverlay` paints screen glare and hardware cutouts AFTER
+ *      the screenshot image so notches and Dynamic Islands overlap the top of the screen.
+ *
+ * Inputs / Outputs:
+ * - Consumes `CanvasRenderingContext2D`, `MockupSubject`, `SubjectRenderBox` (logical `1x` px),
+ *   and `autoTopHex` from `engine/analysis.ts`.
+ * - Mutates `ctx` cleanly within `ctx.save()` / `ctx.restore()` blocks.
+ *
+ * Critical Invariants & Gotchas:
+ * - Glass border treatments (`light-glass`, `dark-glass`, `liquid`) are painted BEFORE
+ *   title-bar chrome so the translucent frame plate sits behind the window content, while
+ *   opaque/outline borders (`solid`, `outline`) are stroked AFTER so hairlines crisp up
+ *   cleanly over the title bar seam.
+ * - 1px hairlines (`dividerY`, outer `1px` borders, Windows caption buttons) offset strokes
+ *   by `+0.5` so lines sit directly on pixel centers rather than straddling two pixels.
+ * - `drawDeviceForegroundOverlay` skips 2D diagonal glare when `tiltX !== 0 || tiltY !== 0`
+ *   because 3D tilted subjects apply ACES filmic glare inside `engine/webglTilt.ts`.
+ */
 import type { MockupSubject } from '../types/studio';
 import { DEVICE_FRAME_SPECS, isHardwareDeviceFrame } from '../state/presets/devices';
 import { hexToRgb, relativeLuminance } from './analysis';
 import { traceSquircleRect, type SubjectRenderBox } from './geometry';
 
+/**
+ * Resolves effective dark/light theme colors (`titleBg`, `textHex`, `hairline`) for
+ * a window frame. For `'macos-autotint'`, matches `autoTopHex` sampled from the top
+ * scanlines of the screenshot and picks text polarity at luminance threshold `0.36`.
+ */
 export function resolveEffectiveTheme(
   subject: MockupSubject,
   autoTopHex: string
@@ -35,6 +69,11 @@ export function resolveEffectiveTheme(
   };
 }
 
+/**
+ * Renders the three macOS window control dots (Close, Minimize, Zoom) vertically centered
+ * at `centerY` starting `16px` from `frameX`. Supports `'color'`, `'monochrome'`,
+ * `'tahoe'` (larger `7px` radius), and `'hidden'`.
+ */
 function drawTrafficLights(
   ctx: CanvasRenderingContext2D,
   frameX: number,
@@ -74,6 +113,10 @@ function drawTrafficLights(
   });
 }
 
+/**
+ * Draws the outer border/bezel treatment (`light-glass`, `dark-glass`, `liquid`,
+ * `solid`, or `outline`) along the squircle perimeter of `box`.
+ */
 function drawBorderTreatment(
   ctx: CanvasRenderingContext2D,
   subject: MockupSubject,
@@ -100,7 +143,7 @@ function drawBorderTreatment(
     ctx.fillStyle = fillRgba;
     ctx.fill();
 
-    // Specular outer hairline + inner liquid ring
+    // Specular outer hairline + inner liquid ring (inset by 0.5px so stroke remains strictly inside bounds)
     ctx.beginPath();
     traceSquircleRect(ctx, frameX + 0.5, frameY + 0.5, frameWidth - 1, frameHeight - 1, outerRadius, smooth);
     ctx.lineWidth = subject.borderTreatment === 'liquid' ? 1.5 : 1;
@@ -111,6 +154,7 @@ function drawBorderTreatment(
     ctx.stroke();
 
     if (subject.borderTreatment === 'liquid') {
+      // Secondary inner rim separating glass bezel from screen aperture
       ctx.beginPath();
       traceSquircleRect(
         ctx,
@@ -145,6 +189,10 @@ function drawBorderTreatment(
   ctx.restore();
 }
 
+/**
+ * Renders the outer hardware chassis or OS window background, inset mat, title bar,
+ * and border hairlines behind the screenshot area.
+ */
 export function drawWindowAndDeviceShell(
   ctx: CanvasRenderingContext2D,
   subject: MockupSubject,
@@ -207,7 +255,7 @@ export function drawWindowAndDeviceShell(
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
       ctx.stroke();
 
-      // MacBook bottom chin lip hint
+      // MacBook bottom chin lip hint (centered finger-notch indentation along front edge)
       if (subject.frameStyle === 'device-macbook-pro-14') {
         const lipH = Math.max(8, frameHeight * 0.032);
         const lipY = frameY + frameHeight - lipH;
@@ -263,6 +311,7 @@ export function drawWindowAndDeviceShell(
   if (titleBarHeight > 0) {
     ctx.save();
     ctx.beginPath();
+    // Round only top corners so title bar meets the rectangular top of the viewport flush
     traceSquircleRect(ctx, frameX, frameY, frameWidth, titleBarHeight, [outerRadius, outerRadius, 0, 0], smooth);
     ctx.fillStyle = theme.titleBg;
     ctx.fill();
@@ -293,6 +342,11 @@ export function drawWindowAndDeviceShell(
   }
 }
 
+/**
+ * Renders foreground screen optics and hardware cutouts on top of the drawn screenshot:
+ * - Diagonal specular glass sheen when un-tilted (`tiltX === 0 && tiltY === 0`)
+ * - Dynamic Island pill, iPad camera dot, or MacBook Pro notch per `DeviceFrameSpec.cutout`
+ */
 export function drawDeviceForegroundOverlay(
   ctx: CanvasRenderingContext2D,
   subject: MockupSubject,
@@ -343,6 +397,7 @@ export function drawDeviceForegroundOverlay(
     traceSquircleRect(ctx, ix, iy, islandW, islandH, islandH / 2, 0.2);
     ctx.fill();
   } else if (spec.cutout === 'camera-dot') {
+    // Centered halfway inside the top bezel strip above the screen aperture
     const cy = box.screenY * 0.5 + box.frameY * 0.5;
     ctx.beginPath();
     ctx.arc(box.frameX + box.frameWidth / 2, cy, 4, 0, Math.PI * 2);
@@ -359,6 +414,10 @@ export function drawDeviceForegroundOverlay(
   ctx.restore();
 }
 
+/**
+ * Draws macOS window dots and optional single-row (`browser-minimal-*` / `macos-autotint`)
+ * or dual-row (`browser-full-*`) tab + navigation URL chrome.
+ */
 function drawMacOrBrowserChrome(
   ctx: CanvasRenderingContext2D,
   subject: MockupSubject,
@@ -376,7 +435,7 @@ function drawMacOrBrowserChrome(
     const topStripH = Math.round(titleBarHeight * 0.48);
     drawTrafficLights(ctx, frameX, frameY + topStripH / 2, subject, theme.isDark);
 
-    // Active Browser Tab pill
+    // Active Browser Tab pill (height + 2 overlaps toolbar seam cleanly without bottom gap)
     const tabX = frameX + 86;
     const tabW = Math.min(200, Math.max(96, frameWidth * 0.22));
     const tabH = Math.max(20, topStripH - 8);
@@ -442,6 +501,7 @@ function drawMacOrBrowserChrome(
     ctx.textBaseline = 'middle';
     let label = subject.urlBarText.trim() || 'distridash.com';
     const maxW = pillW - 18;
+    // Truncate long URLs cleanly with ellipsis so text stays inside pill margins
     while (label.length > 4 && ctx.measureText(label).width > maxW) {
       label = `${label.slice(0, -2)}…`;
     }
@@ -450,6 +510,10 @@ function drawMacOrBrowserChrome(
   }
 }
 
+/**
+ * Draws Windows 11 title-bar chrome: left app badge + window caption, optional centered
+ * search/URL pill (`windowsSearchBar`), and right-aligned Minimize/Maximize/Close glyphs.
+ */
 function drawWindows11Chrome(
   ctx: CanvasRenderingContext2D,
   subject: MockupSubject,
@@ -500,16 +564,16 @@ function drawWindows11Chrome(
   ctx.strokeStyle = strokeCol;
   ctx.lineWidth = 1.2;
 
-  // Minimize
+  // Minimize (+0.5 pixel snap for crisp horizontal stroke)
   ctx.beginPath();
   ctx.moveTo(minX - 5, Math.round(centerY) + 0.5);
   ctx.lineTo(minX + 5, Math.round(centerY) + 0.5);
   ctx.stroke();
 
-  // Maximize
+  // Maximize (9x9 square snapped to half-pixel grid)
   ctx.strokeRect(Math.round(maxX - 4.5) + 0.5, Math.round(centerY - 4.5) + 0.5, 9, 9);
 
-  // Close
+  // Close (9x9 diagonal X)
   ctx.beginPath();
   ctx.moveTo(closeX - 4.5, centerY - 4.5);
   ctx.lineTo(closeX + 4.5, centerY + 4.5);

@@ -1,3 +1,24 @@
+/**
+ * @module LayersPanel
+ * Ordered annotation layer stack inspector inside `RightInspector`'s `'layers'` tab.
+ *
+ * Role in app pipeline:
+ * - Lists all `doc.layers` annotations (`arrow`, `spotlight`, `redact`, `text`, `loupe`,
+ *   `rect`, `ellipse`, `step-badge`, `image`) with controls for selection, z-order
+ *   reordering (buttons and HTML5 drag-and-drop), `zPlacement` (`below` vs `above` the
+ *   mockup frame), visibility, locking, duplication, and deletion.
+ *
+ * Critical Invariants & Gotchas:
+ * - Paint order vs UI order: `renderer2d` paints `doc.layers` from index `0` (bottom) to
+ *   `length - 1` (top). `displayRows` reverses the list so the top-most painted layer
+ *   appears first in the panel while storing the original `arrayIdx` for `reorderLayers`,
+ *   meaning "Move Up" visually (`arrayIdx + 1`) advances the layer toward the front.
+ * - `spotlight`, `redact`, and `loupe` types are excluded from `supportsBehindFrame` because
+ *   dimmers, privacy redactions, and zoom loupes only make visual sense composited on top
+ *   of the screenshot frame.
+ * - `deleteSelectedLayers` in `store.ts` skips locked layers; the row delete button is also
+ *   explicitly disabled when `layer.locked` is true to prevent confusing selection side effects.
+ */
 import { useState } from 'react';
 import {
   ArrowDown,
@@ -12,6 +33,9 @@ import {
 } from 'lucide-react';
 import { useStudioStore } from '../../state/store';
 
+/**
+ * Layer stack panel allowing users to reorder, lock, hide, tuck behind frame, duplicate, or delete annotations.
+ */
 export function LayersPanel() {
   const layers = useStudioStore((s) => s.layers);
   const selectedIds = useStudioStore((s) => s.ui.selectedLayerIds);
@@ -20,6 +44,7 @@ export function LayersPanel() {
   const reorderLayers = useStudioStore((s) => s.reorderLayers);
   const duplicateLayer = useStudioStore((s) => s.duplicateLayer);
   const deleteSelectedLayers = useStudioStore((s) => s.deleteSelectedLayers);
+  // Tracks the underlying `doc.layers` array index being dragged during HTML5 DnD reordering.
   const [dragIdx, setDragIdx] = useState<number | null>(null);
 
   // Display top-most painted layer first (reversed order relative to array paint order)
@@ -29,6 +54,7 @@ export function LayersPanel() {
 
   return (
     <div className="space-y-2">
+      {/* Header & bulk multi-selection delete action */}
       <div className="flex items-center justify-between">
         <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
           Ordered Layers ({layers.length})
@@ -59,6 +85,7 @@ export function LayersPanel() {
         <div className="space-y-1">
           {displayRows.map(({ layer, arrayIdx }) => {
             const selected = selectedIds.includes(layer.id);
+            // Only vector/text/logo callouts can tuck underneath the framed screenshot; privacy/dimmer/loupe stay above.
             const supportsBehindFrame =
               layer.type === 'arrow' ||
               layer.type === 'text' ||
@@ -119,6 +146,7 @@ export function LayersPanel() {
                   </div>
                 </div>
 
+                {/* Per-row action icons stop click propagation so toggling visibility/lock doesn't alter multi-selection */}
                 <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"

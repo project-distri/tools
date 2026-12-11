@@ -1,8 +1,36 @@
+/**
+ * @module engine/codeRenderer
+ *
+ * Shiki-powered syntax highlighter producing both high-DPI Canvas 2D bitmaps and
+ * selectable vector SVG code cards for `'code'` studio mode.
+ *
+ * Role in app pipeline:
+ * - Lazy-initializes a shared `HighlighterCore` instance using Shiki's pure-JS
+ *   regex engine (avoiding Oniguruma WASM fetches/CSP issues) and caches language
+ *   & theme modules on demand.
+ * - `tokenizeCodeSnippet` -> `renderTokenizedCodeToCanvas` supplies `codeCanvas`
+ *   into `renderer2d.ts` and `exportPipeline.ts` so code snippets inherit full
+ *   window chrome, 3D tilt, shadows, and mesh backdrops.
+ * - `buildVectorCodeSvg` exports crisp selectable `<svg>` with `<text>` / `<tspan>`
+ *   elements when SVG format is chosen in Code mode.
+ *
+ * Inputs / Outputs:
+ * - Accepts raw source text, Shiki language/theme IDs, and `StudioDocumentState['codeBlock']`.
+ * - Outputs `TokenizedCodeScene`, a `2x`-scaled `HTMLCanvasElement`, or an XML SVG string.
+ *
+ * Critical Invariants & Gotchas:
+ * - `renderTokenizedCodeToCanvas` always renders at `scale = 2` into `out` so Retina
+ *   code glyphs stay crisp when framed inside `renderer2d.ts`.
+ * - When `redactSecrets` is true, individual token strings are tested via
+ *   `matchSensitiveText` (`workers/ocr.worker.ts`) and replaced with solid opaque
+ *   blocks instead of drawing sensitive characters onto the bitmap.
+ */
 import { createHighlighterCore, type HighlighterCore, type ThemedToken } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 import type { StudioDocumentState } from '../types/studio';
 import { matchSensitiveText } from '../workers/ocr.worker';
 
+/** Supported Shiki language grammars with code-split dynamic ESM loaders. */
 export const CODE_LANGUAGES = [
   { id: 'typescript', label: 'TypeScript', loader: () => import('@shikijs/langs/typescript') },
   { id: 'tsx', label: 'TSX / React', loader: () => import('@shikijs/langs/tsx') },
@@ -17,6 +45,7 @@ export const CODE_LANGUAGES = [
   { id: 'html', label: 'HTML', loader: () => import('@shikijs/langs/html') },
 ] as const;
 
+/** Curated Shiki color themes with code-split dynamic ESM loaders. */
 export const CODE_THEMES = [
   { id: 'github-dark', label: 'GitHub Dark', loader: () => import('@shikijs/themes/github-dark') },
   { id: 'github-light', label: 'GitHub Light', loader: () => import('@shikijs/themes/github-light') },
@@ -26,10 +55,15 @@ export const CODE_THEMES = [
   { id: 'one-dark-pro', label: 'One Dark Pro', loader: () => import('@shikijs/themes/one-dark-pro') },
 ] as const;
 
+/** Module-level singleton Shiki highlighter and loaded language/theme caches. */
 let sharedHighlighter: HighlighterCore | null = null;
 const loadedLangs = new Set<string>();
 const loadedThemes = new Set<string>();
 
+/**
+ * Lazily initializes the shared Shiki `HighlighterCore` (JS regex engine) and
+ * dynamically loads `langId` and `themeId` if not yet registered.
+ */
 async function ensureHighlighter(langId: string, themeId: string): Promise<HighlighterCore> {
   if (!sharedHighlighter) {
     sharedHighlighter = await createHighlighterCore({
@@ -52,12 +86,20 @@ async function ensureHighlighter(langId: string, themeId: string): Promise<Highl
   return sharedHighlighter;
 }
 
+/** Theme-resolved Shiki token grid ready for Canvas 2D or vector SVG emission. */
 export interface TokenizedCodeScene {
+  /** Theme background color hex. */
   bg: string;
+  /** Default theme foreground text color hex. */
   fg: string;
+  /** Per-line arrays of colored Shiki `ThemedToken` spans. */
   lines: ThemedToken[][];
 }
 
+/**
+ * Tokenizes source `code` with Shiki for `language` and `theme`, returning base
+ * palette colors and per-line token lists.
+ */
 export async function tokenizeCodeSnippet(
   code: string,
   language: string,
@@ -75,6 +117,11 @@ export async function tokenizeCodeSnippet(
   };
 }
 
+/**
+ * Rasterizes a `TokenizedCodeScene` onto a `2x`-resolution `HTMLCanvasElement` with
+ * line highlights, git-style `+/-` diff bands, optional gutter line numbers, and optional
+ * token-level secret redaction (`redactSecrets`).
+ */
 export function renderTokenizedCodeToCanvas(
   tokenized: TokenizedCodeScene,
   codeBlock: StudioDocumentState['codeBlock'],
@@ -86,6 +133,7 @@ export function renderTokenizedCodeToCanvas(
   const padY = 24;
   const gutterW = codeBlock.lineNumbers ? 44 : 0;
 
+  // Measure actual monospace glyph advance across all lines (falling back to 0.62em estimate)
   const measureCanvas = document.createElement('canvas');
   const mCtx = measureCanvas.getContext('2d');
   let maxChars = 48;
@@ -106,6 +154,7 @@ export function renderTokenizedCodeToCanvas(
   const canvasW = Math.max(520, Math.round(padX * 2 + gutterW + widestLine + 32));
   const canvasH = Math.max(240, Math.round(padY * 2 + tokenized.lines.length * lineH));
 
+  // Rasterize at internal 2x Retina pixel density for crisp code glyphs after framing
   const scale = 2;
   const out = document.createElement('canvas');
   out.width = canvasW * scale;
@@ -129,6 +178,7 @@ export function renderTokenizedCodeToCanvas(
     const y = padY + idx * lineH;
     const cy = y + lineH / 2;
 
+    // Diff bands take visual precedence over generic blue line highlights
     if (addSet.has(lineNum)) {
       ctx.fillStyle = 'rgba(52, 211, 153, 0.14)';
       ctx.fillRect(0, y, canvasW, lineH);
@@ -156,6 +206,7 @@ export function renderTokenizedCodeToCanvas(
       const secretCat = redactSecrets ? matchSensitiveText(token.content) : null;
       const w = ctx.measureText(token.content).width;
       if (secretCat) {
+        // Never draw sensitive token glyphs onto the canvas; overwrite span with solid bar
         ctx.fillStyle = '#3F3F46';
         ctx.fillRect(cursorX, y + 3, Math.max(12, w), lineH - 6);
       } else {
@@ -169,6 +220,7 @@ export function renderTokenizedCodeToCanvas(
   return out;
 }
 
+/** Escapes XML special characters so code tokens and titles cannot break SVG markup. */
 function escapeXml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -179,6 +231,8 @@ function escapeXml(str: string): string {
 
 /**
  * Generates selectable vector <svg> with true `<text>` & `<tspan>` tokens for Code mode (Section 2.5).
+ * Preserves indentation via `xml:space="preserve"` inside a rounded macOS window card
+ * padded by a `48px` outer backdrop frame.
  */
 export function buildVectorCodeSvg(
   tokenized: TokenizedCodeScene,
@@ -196,12 +250,14 @@ export function buildVectorCodeSvg(
   );
   const cardW = Math.round(padX * 2 + gutterW + maxChars * fontSize * 0.61 + 24);
   const cardH = Math.round(padY * 2 + 40 + tokenized.lines.length * lineH);
+  // Add 48px cushion on all four edges (96px total per axis) around the code card
   const totalW = cardW + 96;
   const totalH = cardH + 96;
 
   const linesSvg = tokenized.lines
     .map((tokens, idx) => {
       const lineNum = idx + 1;
+      // Baseline offset ~0.85em places monospace lines neatly below the 40px title strip
       const y = 48 + 40 + padY + idx * lineH + Math.round(fontSize * 0.85);
       const tspans = tokens
         .map(

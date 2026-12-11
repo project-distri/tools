@@ -1,8 +1,32 @@
+/**
+ * @file index.css
+ *
+ * Role in app pipeline:
+ *   Global stylesheet for Carousel Studio. Combines Tailwind CSS v4 utilities with semantic
+ *   light/dark surface tokens, iframe embed overrides, tabular numeric font helpers,
+ *   keyboard focus indicators, and slim custom scrollbars.
+ *
+ * Architecture & Token Contract:
+ *   - Components consume both Tailwind `dark:*` classes and inline CSS custom properties
+ *     (`var(--surface-*)`, `var(--border-*)`, `var(--text-*)`, `var(--accent-*)`, `var(--status-*)`)
+ *     defined here on `:root` and `.dark`.
+ *   - `App.tsx` toggles `.light` / `.dark` on `document.documentElement` (`<html>`) based on user
+ *     clicks or parent iframe `distridash:theme` messages.
+ *
+ * Critical Invariants & Gotchas:
+ *   - `@custom-variant dark` must target `.dark` ancestor/self selectors so Tailwind `dark:*`
+ *     utilities follow explicit workspace theme toggles rather than OS `prefers-color-scheme`.
+ *   - `html.embed` transparency and `overflow-y: hidden` are required when `?embed=1` is active
+ *     so the host page provides the outer background and controls iframe auto-height.
+ */
+
 @import "tailwindcss";
 
+/* Override Tailwind v4 default media-query dark mode with class-based `.dark` theme switching. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  /* Light theme semantic tokens (default). `color-scheme: light` styles native scrollbars/inputs. */
   :root {
     color-scheme: light;
     --surface-canvas: #fafafa;
@@ -22,6 +46,7 @@
     font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 
+  /* Dark theme token overrides activated when `App.tsx` adds `.dark` to `<html>`. */
   .dark {
     color-scheme: dark;
     --surface-canvas: #09090b;
@@ -46,23 +71,34 @@
     color: var(--text-primary);
   }
 
+  /*
+   * Embed mode rules: `shared/embed.ts` adds `.embed` to `<html>` when `?embed=1`.
+   * Transparency prevents double-boxed backgrounds inside host iframes, and hidden vertical
+   * overflow avoids nested scrollbars while the host resizes the iframe height.
+   */
   html.embed,
   html.embed body {
     background-color: transparent !important;
     overflow-y: hidden;
   }
 
+  /*
+   * Fixed-width tabular numerals for slide counters (`01 / 08`), word/char counters,
+   * pixel readouts, and WCAG ratios so live typing never causes horizontal layout jitter.
+   */
   .font-mono-num {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-variant-numeric: tabular-nums;
   }
 
+  /* Accessible keyboard-only focus outline aligned with the studio primary indigo accent. */
   .studio-focus:focus-visible {
     outline: 2px solid var(--accent-primary);
     outline-offset: 2px;
   }
 }
 
+/* Slim WebKit scrollbar styling used on horizontal filmstrip, platform bar, and modal lists. */
 .studio-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;

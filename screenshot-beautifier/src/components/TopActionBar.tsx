@@ -1,3 +1,24 @@
+/**
+ * @module TopActionBar
+ * Persistent top studio header housing mode tabs, undo/redo history, zoom controls,
+ * resolution/sampling telemetry, theme switching, Style Link sharing, Copy, and Export popover.
+ *
+ * Role in app pipeline:
+ * - Mounted once at the top of `App.tsx` across all five Studio modes (`screenshot`, `code`,
+ *   `multi`, `batch`, `motion`).
+ * - Reflects derived canvas metrics (`canvasWidth`, `canvasHeight`, `isPixelExact`) computed
+ *   by `computeSubjectLayout` in `App.tsx`, and delegates mutations back through callbacks.
+ *
+ * Critical Invariants & Gotchas:
+ * - When `isEmbed === true` (`?embed=1`), the external DistriDash brand link and workspace theme
+ *   switcher are hidden because the host page controls surrounding chrome and syncs `uiTheme`
+ *   via `subscribeToParentTheme`.
+ * - Export format options (`availableFormats`) dynamically adapt per `mode`, and `requireNoAlpha`
+ *   presets (such as App Store / Google Play) lock `transparentBackground` off while `noAlpha24Bit`
+ *   mutually clears `transparentBackground` when checked.
+ * - Export resolution label displays `canvasWidth * scale × canvasHeight * scale` at `96 * scale` PPI
+ *   matching the PNG `pHYs` chunk metadata written by `exportPipeline`.
+ */
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -22,37 +43,69 @@ import {
 import { findPlatformPreset } from '../state/presets/platforms';
 import type { AppMode, StudioDocumentState, UiThemePreference } from '../types/studio';
 
+/** Props for {@link TopActionBar}. */
 interface TopActionBarProps {
+  /** True when embedded via `?embed=1`; suppresses redundant branding and theme switcher. */
   isEmbed: boolean;
+  /** Current workspace mode controlling mode tabs, copy availability, and export formats. */
   mode: AppMode;
+  /** User or parent-bridged theme preference (`'dark' | 'light' | 'system'`). */
   uiTheme: UiThemePreference;
+  /** True when `useStudioStore.temporal` has at least one undoable state snapshot. */
   canUndo: boolean;
+  /** True when `useStudioStore.temporal` has at least one redoable future state snapshot. */
   canRedo: boolean;
+  /** Stage preview zoom setting (`'fit'` auto-scales to viewport; `1` = 100%, `2` = 200%). */
   zoomUi: 'fit' | number;
+  /** Logical 1× canvas width in pixels from `computeSubjectLayout`. */
   canvasWidth: number;
+  /** Logical 1× canvas height in pixels from `computeSubjectLayout`. */
   canvasHeight: number;
+  /** True when the active subject renders 1:1 with source pixels at the chosen export scale. */
   isPixelExact: boolean;
+  /** Current export settings (`format`, `scale`, `webpLossless`, alpha & byte-budget flags). */
   exportPrefs: StudioDocumentState['exportPrefs'];
+  /** Whether the browser supports native `canvas.toBlob('image/webp')` vs WASM fallback. */
   webpNativeSupported: boolean;
+  /** Active platform preset ID (`doc.canvas.presetId`), used to enforce `requireNoAlpha`. */
   presetId: string;
+  /** Transient clipboard copy button state (`'idle' | 'copied' | 'fallback'`). */
   copyState: 'idle' | 'copied' | 'fallback';
+  /** True briefly after `#hash` style URL is copied to clipboard. */
   styleLinkCopied: boolean;
+  /** Disables download button and shows progress text while rendering an export. */
   isExporting: boolean;
+  /** Count of checked items in `doc.batchItems` shown on the Batch ZIP download button. */
   batchCount?: number;
+  /** Switches active workspace mode (`setMode` in store). */
   onSetMode: (mode: AppMode) => void;
+  /** Steps backward one atomic state in `zundo` temporal history. */
   onUndo: () => void;
+  /** Steps forward one atomic state in `zundo` temporal history. */
   onRedo: () => void;
+  /** Updates stage zoom level (`'fit' | 1 | 2`). */
   onChangeZoom: (z: 'fit' | number) => void;
+  /** Switches `RightInspector` to the `'layout'` tab to pick platform canvas dimensions. */
   onOpenCanvasPresets: () => void;
+  /** Cycles `ui.uiTheme` (`dark` -> `light` -> `system`). */
   onChangeTheme: (pref: UiThemePreference) => void;
+  /** Serializes style preset state into URL `#hash` and copies the shareable link. */
   onCopyStyleLink: () => void;
+  /** Renders crisp PNG and copies to clipboard (with download fallback on permission block). */
   onCopy: () => void;
+  /** Triggers primary download for active mode (single image, vector SVG, batch ZIP, or motion). */
   onDownload: () => void;
+  /** Merges partial settings into `doc.exportPrefs`. */
   onUpdateExportPrefs: (patch: Partial<StudioDocumentState['exportPrefs']>) => void;
+  /** Opens `CommandPalette` (`⌘K / Ctrl+K`). */
   onOpenCommandPalette: () => void;
+  /** Opens `ShortcutsModal` (`?`). */
   onOpenShortcuts: () => void;
 }
 
+/**
+ * Persistent top toolbar orchestrating workspace switching, history, zoom, and export controls.
+ */
 export function TopActionBar({
   isEmbed,
   mode,
@@ -86,6 +139,7 @@ export function TopActionBar({
   const [savePopoverOpen, setSavePopoverOpen] = useState(false);
   const savePopoverRef = useRef<HTMLDivElement | null>(null);
 
+  // Dismiss the export settings popover on outside pointerdown or Escape key.
   useEffect(() => {
     if (!savePopoverOpen) return;
     const onDocDown = (e: PointerEvent) => {
@@ -114,6 +168,7 @@ export function TopActionBar({
 
   const activePreset = findPlatformPreset(presetId);
 
+  // Mode-tailored export format choices shown inside the split Save popover.
   const availableFormats: Array<{
     id: StudioDocumentState['exportPrefs']['format'];
     label: string;
@@ -229,6 +284,7 @@ export function TopActionBar({
           <Redo2 className="h-3.5 w-3.5" />
         </button>
 
+        {/* Stage viewport zoom switcher (`Fit`, `100%`, `200%`) */}
         <div
           className="inline-flex items-center rounded-md p-0.5 text-[11px]"
           style={{ backgroundColor: 'var(--surface-canvas)', border: '1px solid var(--border-hairline)' }}
@@ -252,6 +308,7 @@ export function TopActionBar({
           })}
         </div>
 
+        {/* Clickable logical resolution & sampling fidelity indicator (`Pixel-Exact` vs `Lanczos3`) */}
         <button
           type="button"
           onClick={onOpenCanvasPresets}
@@ -294,6 +351,7 @@ export function TopActionBar({
           <span className="font-mono text-[11px]">K</span>
         </button>
 
+        {/* Workspace theme toggle omitted in `?embed=1` mode where parent iframe dictates theme */}
         {!isEmbed && (
           <button
             type="button"
@@ -355,6 +413,7 @@ export function TopActionBar({
           <span className="hidden sm:inline">{copyState === 'copied' ? 'Copied' : 'Copy'}</span>
         </button>
 
+        {/* Split primary export button + configuration popover */}
         <div ref={savePopoverRef} className="relative flex items-stretch">
           <button
             type="button"
@@ -402,6 +461,7 @@ export function TopActionBar({
                 border: '1px solid var(--border-strong)',
               }}
             >
+              {/* Output physical pixel dimensions & embedded PNG pHYs PPI */}
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span>Export Resolution</span>
                 <span className="font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
@@ -409,6 +469,7 @@ export function TopActionBar({
                 </span>
               </div>
 
+              {/* Export scale multiplier selector (1× = 96 PPI through 4× = 384 PPI) */}
               <div className="grid grid-cols-4 gap-1 rounded-lg p-1" style={{ backgroundColor: 'var(--surface-canvas)' }}>
                 {([1, 2, 3, 4] as const).map((s) => (
                   <button
@@ -427,6 +488,7 @@ export function TopActionBar({
                 ))}
               </div>
 
+              {/* Format picker filtered by active Studio mode */}
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold">Format</div>
                 {availableFormats.map((fmt) => {
@@ -454,6 +516,7 @@ export function TopActionBar({
                 })}
               </div>
 
+              {/* WebP-specific lossless toggle and iterative byte-size budget (converted KB -> bytes) */}
               {exportPrefs.format === 'webp' && (
                 <div className="space-y-2 border-t pt-2 text-xs" style={{ borderColor: 'var(--border-hairline)' }}>
                   <label className="flex items-center justify-between">
@@ -483,6 +546,7 @@ export function TopActionBar({
                 </div>
               )}
 
+              {/* Alpha channel controls (locked off when `requireNoAlpha` store compliance preset is active) */}
               {mode !== 'motion' && mode !== 'code' && (
                 <div className="space-y-1.5 border-t pt-2 text-xs" style={{ borderColor: 'var(--border-hairline)' }}>
                   <label className="flex items-center justify-between">
@@ -502,6 +566,7 @@ export function TopActionBar({
                       onChange={(e) =>
                         onUpdateExportPrefs({
                           noAlpha24Bit: e.target.checked,
+                          // Flattening to 24-bit RGB is mutually exclusive with transparent backdrop output.
                           transparentBackground: e.target.checked ? false : exportPrefs.transparentBackground,
                         })
                       }

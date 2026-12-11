@@ -1,3 +1,30 @@
+/**
+ * @module engine/redaction
+ *
+ * Irreversible pixel-buffer secret redaction, spotlight focus dimming, and magnified
+ * zoom loupe rendering for screenshot annotations.
+ *
+ * Role in app pipeline:
+ * - Called by `drawSingleFramedSubject` (`engine/renderer2d.ts`) whenever `'redact'`,
+ *   `'spotlight'`, or `'loupe'` annotation layers are visible.
+ * - `applyIrreversibleRedactionToImageData` operates directly on raw `ImageData` bytes
+ *   so exported bitmaps permanently destroy redacted pixels rather than layering reversible
+ *   DOM overlays or translucent blur filters that leak original pixels.
+ *
+ * Inputs / Outputs:
+ * - `applyIrreversibleRedactionToImageData`: mutates `imgData.data` in place.
+ * - `drawSpotlightDimmer` & `drawZoomLoupeLayer`: paint onto `CanvasRenderingContext2D`.
+ *
+ * Critical Invariants & Gotchas:
+ * - **Zero Secret Leakage Guarantee**: `sampleStrictExteriorPerimeterColors` builds an
+ *   `excludeUnion` of ALL visible redaction boxes and refuses to read any pixel inside
+ *   any box, guaranteeing overlapping or adjacent redactions cannot contaminate one another
+ *   or reflect secret glyph colors into frosted/mosaic fills!
+ * - `applyIrreversibleRedactionToImageData` clones `origSnapshot` before mutating `out`
+ *   so earlier boxes never alter perimeter samples read by subsequent boxes.
+ * - `seededUnitRandom` provides deterministic hash noise so frosted grain and mosaic
+ *   tiles do not shimmer during interactive drags or multi-frame exports.
+ */
 import type { AnnotationLayer } from '../types/studio';
 import { clampCrop, type SubjectRenderBox } from './geometry';
 
@@ -5,6 +32,10 @@ type RedactLayer = Extract<AnnotationLayer, { type: 'redact' }>;
 type SpotlightLayer = Extract<AnnotationLayer, { type: 'spotlight' }>;
 type LoupeLayer = Extract<AnnotationLayer, { type: 'loupe' }>;
 
+/**
+ * Deterministic 2D spatial integer hash (Murmur3-inspired bit mixing) returning
+ * a repeatable pseudo-random float in `[0, 1]` for coordinates `(x, y)` and `seed`.
+ */
 export function seededUnitRandom(x: number, y: number, seed: number): number {
   let n = (x * 374761393 + y * 668265263 + seed * 1274126177) | 0;
   n = (n ^ (n >>> 13)) * 1274126177;
@@ -12,6 +43,7 @@ export function seededUnitRandom(x: number, y: number, seed: number): number {
   return (n >>> 0) / 0xffffffff;
 }
 
+/** Integer pixel-space rectangle `[x, y, w, h]` within an `ImageData` buffer. */
 export interface PixelRect {
   x: number;
   y: number;
@@ -23,6 +55,8 @@ export interface PixelRect {
  * Computes strictly exterior 4px perimeter ring colors around a redaction rectangle.
  * Skips any pixel inside ANY redaction box in the exclusion union — guaranteeing
  * overlapping or edge-touching redactions are 100% independent of covered secrets.
+ * Searches up to `12px` outward along top/bottom/left/right bands, falling back
+ * to neutral slate `[36, 38, 44]` when a box is completely surrounded.
  */
 export function sampleStrictExteriorPerimeterColors(
   sourceData: Uint8ClampedArray,
@@ -68,6 +102,9 @@ export function sampleStrictExteriorPerimeterColors(
 
 /**
  * Pure pixel buffer irreversible redactor (used by both live canvas & deterministic CI tests!).
+ * Maps normalized `[0, 1]` redaction boxes through `crop` onto `imgData` pixel coordinates
+ * and overwrites every covered pixel (with opaque `alpha = 255`) using `'solid'`,
+ * `10px` exterior-palette `'mosaic'`, or bilinearly-interpolated `'frosted'` synthesis.
  */
 export function applyIrreversibleRedactionToImageData(
   imgData: ImageData,
@@ -127,6 +164,7 @@ export function applyIrreversibleRedactionToImageData(
     );
 
     if (box.style === 'mosaic') {
+      // Synthesize 10x10px tiles purely from exterior perimeter colors + deterministic jitter
       const tileSize = 10;
       const palette = [perim.top, perim.bottom, perim.left, perim.right];
       for (let py = ry; py < ry + rh; py += tileSize) {
@@ -167,6 +205,7 @@ export function applyIrreversibleRedactionToImageData(
         const horizG = perim.left[1] * (1 - tx) + perim.right[1] * tx;
         const horizB = perim.left[2] * (1 - tx) + perim.right[2] * tx;
 
+        // 2x2px coarse frosted grain (`px >> 1, py >> 1`) slightly brightened (+8) to emulate frosted glass
         const noise = (seededUnitRandom(px >> 1, py >> 1, box.seed) - 0.5) * 24 + 8;
         const idx = (py * w + px) * 4;
         out[idx] = Math.max(0, Math.min(255, Math.round((vertR + horizR) * 0.5 + noise)));
@@ -178,6 +217,10 @@ export function applyIrreversibleRedactionToImageData(
   }
 }
 
+/**
+ * Renders a dark spotlight scrim over the screenshot image while punching out rounded
+ * highlight apertures via an offscreen `destination-out` mask so focused regions stay crisp.
+ */
 export function drawSpotlightDimmer(
   ctx: CanvasRenderingContext2D,
   box: SubjectRenderBox,
@@ -196,6 +239,7 @@ export function drawSpotlightDimmer(
   oCtx.fillStyle = `rgba(0, 0, 0, ${Math.max(0.15, Math.min(0.88, maxOpacity))})`;
   oCtx.fillRect(0, 0, off.width, off.height);
 
+  // Carve un-dimmed spotlight windows out of the dark scrim
   oCtx.globalCompositeOperation = 'destination-out';
   oCtx.fillStyle = '#000000';
   for (const sp of visible) {
@@ -215,6 +259,11 @@ export function drawSpotlightDimmer(
   ctx.drawImage(off, box.imageX, box.imageY, box.imageWidth, box.imageHeight);
 }
 
+/**
+ * Renders callout magnifying-glass loupe lenses (`circle` or `rounded-rect`) with optional
+ * dashed connector line from `(sourceX, sourceY)` to `(targetX, targetY)`.
+ * Samples directly from full-resolution `sourceImage` so magnified details stay sharp.
+ */
 export function drawZoomLoupeLayer(
   ctx: CanvasRenderingContext2D,
   sourceImage: CanvasImageSource,
@@ -259,7 +308,7 @@ export function drawZoomLoupeLayer(
     ctx.fill();
     ctx.clip();
 
-    // Map magnified patch from source image cleanly
+    // Map magnified patch from source image cleanly: divide lens diameter by (zoom * renderedToSourceScale)
     const patchW = (radiusPx * 2) / (loupe.zoom * (box.imageWidth / (safeCrop.w * srcW)));
     const patchH = (radiusPx * 2) / (loupe.zoom * (box.imageHeight / (safeCrop.h * srcH)));
     const srcCenterX = (safeCrop.x + loupe.sourceX * safeCrop.w) * srcW;
@@ -280,6 +329,7 @@ export function drawZoomLoupeLayer(
     );
     ctx.restore();
 
+    // Re-stroke lens rim outside the clipped drawImage pass
     ctx.save();
     ctx.beginPath();
     if (loupe.shape === 'rounded-rect') {

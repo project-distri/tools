@@ -1,11 +1,33 @@
+/**
+ * @file index.css
+ * Global design tokens, embed-mode shell rules, and custom studio form/scrollbar primitives.
+ *
+ * Role in app pipeline:
+ * - Entry stylesheet imported once by `main.tsx` using Tailwind v4's CSS-first `@import "tailwindcss"`.
+ * - Establishes the semantic CSS custom property palette (`--surface-*`, `--border-*`,
+ *   `--text-*`, `--accent-*`, `--status-*`, `--checker-*`) consumed by inline `style={{ ... }}`
+ *   props across all Studio components so Dark, Light, and Embed parent-synced themes switch
+ *   without re-rendering Tailwind class lists.
+ *
+ * Critical Invariants & Gotchas:
+ * - Dark mode tokens live directly on `:root` as the baseline fallback before JS runs, while
+ *   `:root[data-theme="light"]` overrides them when `App.tsx` resolves `uiTheme === 'light'`
+ *   or `'system'` with a light OS preference.
+ * - `html.embed` is toggled by `shared/embed.ts` when `?embed=1` is present; keeping `html/body`
+ *   transparent and `overflow-y: hidden` allows the parent iframe host to size seamlessly via
+ *   `postMessage` height updates without double vertical scrollbars.
+ */
 @import "tailwindcss";
 
+/* Bind Tailwind `dark:` utilities to both `.dark` class and `[data-theme="dark"]` attribute so host embed bridges and local toggles stay synchronized. */
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 @layer base {
+  /* Default Dark Workspace Tokens (applied immediately on initial paint to prevent light-flash). */
   :root {
     color-scheme: light dark;
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    /* Stylistic set 03 enables Inter's cleaner geometric punctuation & numerals in Studio chrome. */
     font-feature-settings: "ss03" 1;
 
     --surface-canvas: #121214;
@@ -26,6 +48,7 @@
     --checker-b: #23252B;
   }
 
+  /* Light Theme Token Overrides toggled via `document.documentElement.setAttribute('data-theme', 'light')` in `App.tsx`. */
   :root[data-theme="light"] {
     color-scheme: light;
 
@@ -55,6 +78,7 @@
     color: var(--text-primary);
   }
 
+  /* Normalize pointer affordance across interactive toolbar buttons, ARIA tabs, and disclosures. */
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
   [role="tab"],
@@ -63,12 +87,14 @@
     cursor: pointer;
   }
 
+  /* Embed-iframe mode: transparent root lets parent page backdrop show around rounded shell, and locks outer scroll. */
   html.embed,
   html.embed body {
     background-color: transparent !important;
     overflow-y: hidden;
   }
 
+  /* Enforce fixed-width tabular numerals for dimensions, PPI readouts, timeline timestamps, and scrubbable pills. */
   code,
   pre,
   kbd,
@@ -79,11 +105,13 @@
   }
 }
 
+/* Shared keyboard-only focus ring applied across toolbar, dock, and inspector controls. */
 .studio-focus:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
+/* Pure-CSS 16x16px alpha transparency checkerboard built from 4 opposing 45-degree triangular gradients. */
 .transparent-checker {
   background-color: var(--checker-a);
   background-image:
@@ -95,6 +123,8 @@
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 
+/* Custom precision range slider used by `ScrubbableNumberInput` and `MotionTimeline` scrubber.
+   Note: `ScrubbableNumberInput` overlays a live accent-to-track `linear-gradient` via inline `style.background`. */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -112,12 +142,14 @@ input[type="range"].studio-slider:focus-visible {
   border-radius: 9999px;
 }
 
+/* Keep native WebKit runnable track transparent so the `<input>` background gradient fill shows through. */
 input[type="range"].studio-slider::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: 9999px;
   background: transparent;
 }
 
+/* Vertically center the 14px circular thumb over the 5px WebKit track: (5 - 14) / 2 = -4.5px. */
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -135,6 +167,7 @@ input[type="range"].studio-slider:hover::-webkit-slider-thumb {
   transform: scale(1.12);
 }
 
+/* Firefox equivalent track/thumb styling (Firefox centers thumb automatically without negative margin-top). */
 input[type="range"].studio-slider::-moz-range-track {
   height: 5px;
   border-radius: 9999px;
@@ -149,6 +182,7 @@ input[type="range"].studio-slider::-moz-range-thumb {
   border: 2px solid var(--accent-primary);
 }
 
+/* Thin subtle WebKit scrollbars for stage zoom panning, command palette lists, and modal content. */
 .studio-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;

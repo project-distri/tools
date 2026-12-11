@@ -1,5 +1,19 @@
+/**
+ * @module ShortcutsModal
+ * Modal reference sheet documenting Studio's global hotkeys and canvas pointer gestures.
+ *
+ * Role in app pipeline:
+ * - Toggled via `?` keydown in `App.tsx` or the Help icon button in `TopActionBar`.
+ * - Dismissed via backdrop click, the modal close button, or global `Escape` handling in `App.tsx`.
+ *
+ * Critical Invariants & Gotchas:
+ * - `SHORTCUTS` is display-only metadata; actual listeners live in `App.tsx` (global paste/keys)
+ *   and `AnnotationOverlay.tsx` (double-click crop / Enter text edit). Keep descriptions in sync
+ *   with `TOOL_HOTKEYS` and `isEditableOrSelectionActive` behavior in `App.tsx`.
+ */
 import { X } from 'lucide-react';
 
+/** Static list of keyboard shortcuts and pointer gestures shown in the reference dialog. */
 const SHORTCUTS = [
   { keys: '⌘V / Ctrl+V', desc: 'Paste image (Screenshot mode) or source snippet (Code mode)' },
   { keys: '⌘C / Ctrl+C', desc: 'Copy PNG to clipboard (safe during text editing/selection)' },
@@ -14,6 +28,12 @@ const SHORTCUTS = [
   { keys: 'Esc', desc: 'Deselect / exit crop / close active panel' },
 ];
 
+/**
+ * Accessible dialog listing all keyboard shortcuts and canvas gestures.
+ *
+ * @param props.open - Controls modal mount state (`doc.ui.shortcutsOpen`).
+ * @param props.onClose - Callback invoked on backdrop click or Close button click.
+ */
 export function ShortcutsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   if (!open) return null;
 
@@ -26,6 +46,7 @@ export function ShortcutsModal({ open, onClose }: { open: boolean; onClose: () =
       aria-modal="true"
       aria-label="Keyboard shortcuts"
     >
+      {/* Stop propagation inside dialog card so clicks on rows/header do not bubble to backdrop `onClose`. */}
       <div
         className="w-full max-w-lg rounded-xl p-5 shadow-2xl"
         style={{
@@ -35,6 +56,7 @@ export function ShortcutsModal({ open, onClose }: { open: boolean; onClose: () =
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Modal header */}
         <div className="mb-4 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold">Keyboard Shortcuts</h2>
@@ -57,6 +79,7 @@ export function ShortcutsModal({ open, onClose }: { open: boolean; onClose: () =
           </button>
         </div>
 
+        {/* Scrollable shortcut rows */}
         <div className="studio-scroll max-h-[65vh] space-y-1.5 overflow-y-auto pr-1">
           {SHORTCUTS.map((s) => (
             <div

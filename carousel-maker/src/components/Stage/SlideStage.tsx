@@ -1,3 +1,32 @@
+/**
+ * @module SlideStage
+ *
+ * Role in app pipeline:
+ *   Live high-DPI Canvas 2D slide preview stage positioned in the right studio column (`App.tsx`).
+ *   Synchronously displays zoom controls (`Fit`, `75%`, `100%`), Safe Zone & Mock Platform UI
+ *   overlay toggles, two-step Reset protection, platform dimension warnings, and interactive
+ *   click-to-focus hit-testing on rendered headline/body regions.
+ *
+ * Coordinate Spaces & Rendering Pipeline:
+ *   1. **Logical Slide Coordinates (`spec.width × spec.height`)**: E.g., `1080×1350` (LinkedIn 4:5),
+ *      `1080×1440` (IG 3:4), or `1200×600` (X 2:1 grid). `renderSlideToCanvas` draws and reports
+ *      `headlineBox` / `bodyBox` telemetry in this logical pixel coordinate system.
+ *   2. **Canvas Backing Store (`targetW × targetH`)**: Multiplied by `dpr = Math.min(2, devicePixelRatio)`
+ *      for sharp Retina text; `ctx.setTransform(dpr, 0, 0, dpr, 0, 0)` maps logical drawing calls
+ *      to physical pixels cleanly.
+ *   3. **CSS Viewport Display Space**: Either `'fit'` (`maxHeight: 520px` maintaining `aspectRatio`)
+ *      or scaled CSS preview widths (`0.45×` for `'75'` and `0.65×` for `'100'` relative to spec px).
+ *   4. **Hit-Testing**: `handleStageClick` projects `(clientX - rect.left) / rect.width * spec.width`
+ *      back into logical slide space before testing bounding box containment.
+ *
+ * Critical Invariants & Gotchas:
+ *   - Async font loading, image decoding, and QR matrix generation run concurrently via `Promise.all`
+ *     before painting; the `cancelled` flag prevents out-of-order renders during rapid typing.
+ *   - `includeSafeZones: true` is passed ONLY here in the live preview stage; `exporter.ts` passes
+ *     `includeSafeZones: false` so Safe Zone guides and Mock UI chrome never leak into PDFs/ZIPs.
+ *   - Deck Reset uses a 2-click confirmation state that automatically disarms after 3000ms.
+ */
+
 import { Eye, Layers, MonitorSmartphone, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { buildTrackedCtaUrl, generateQrMatrix } from '../../engine/qrHelper';
@@ -11,11 +40,17 @@ import { ensureFontPairingReady } from '../../presets/themes';
 import { useCarouselStore } from '../../state/store';
 import type { TypographyGuardrailReport } from '../../types/carousel';
 
+/** Props accepted by {@link SlideStage}. */
 interface SlideStageProps {
+  /** Emits updated typography auto-fit and word-count diagnostics after each Canvas render. */
   onGuardrailUpdate: (report: TypographyGuardrailReport) => void;
+  /** Switches left-rail workspace to the "Write" tab when a text region on Canvas is clicked. */
   onSelectHeadlineField?: () => void;
 }
 
+/**
+ * Interactive live preview Canvas stage for the currently active carousel slide.
+ */
 export function SlideStage({
   onGuardrailUpdate,
   onSelectHeadlineField,
@@ -27,6 +62,7 @@ export function SlideStage({
   const loadExampleDeck = useCarouselStore((s) => s.loadExampleDeck);
   const resetDeck = useCarouselStore((s) => s.resetDeck);
 
+  // Store guarantees >= 1 BrandKit and >= 1 SlideItem; clamp active index safely >= 0.
   const activeKit = brandKits.find((k) => k.id === deck.brandKitId) ?? brandKits[0]!;
   const spec = getPlatformSpec(deck.platformId);
   const activeSlideIndex = Math.max(
@@ -36,21 +72,25 @@ export function SlideStage({
   const activeSlide = deck.slides[activeSlideIndex] ?? deck.slides[0]!;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Caches logical-space hit-test boxes returned by the latest completed Canvas render pass.
   const telemetryRef = useRef<RenderedSlideTelemetry | null>(null);
   const [zoom, setZoom] = useState<'fit' | '75' | '100'>('fit');
   const [confirmReset, setConfirmReset] = useState(false);
 
+  // Auto-disarm two-step Reset confirmation after 3 seconds if the user doesn't click again.
   useEffect(() => {
     if (!confirmReset) return;
     const t = setTimeout(() => setConfirmReset(false), 3000);
     return () => clearTimeout(t);
   }, [confirmReset]);
 
+  // Asynchronously preload fonts, images, and QR matrix, then render the active slide onto Canvas.
   useEffect(() => {
     let cancelled = false;
 
     const paint = async () => {
       if (!canvasRef.current) return;
+      // Cap backing-store DPR at 2x to keep Canvas memory bounded on 3x/4x mobile displays.
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const targetW = Math.round(spec.width * dpr);
       const targetH = Math.round(spec.height * dpr);
@@ -59,6 +99,7 @@ export function SlideStage({
         (f): f is NonNullable<typeof f> => Boolean(f)
       );
 
+      // Precompute QR boolean modules only when active slide renders a non-empty CTA QR card.
       const trackedUrl =
         activeSlide.archetype === 'cta-qr' && activeSlide.ctaShowQr && activeSlide.ctaUrl.trim()
           ? buildTrackedCtaUrl(
@@ -69,6 +110,7 @@ export function SlideStage({
             )
           : null;
 
+      // Parallelize webfont registration, image decoding, and QR generation before touching Canvas.
       const [, images, precomputedQr] = await Promise.all([
         ensureFontPairingReady(activeKit.fontPairingId, customFonts),
         preloadDeckImages(deck.slides, activeKit),
@@ -77,6 +119,7 @@ export function SlideStage({
 
       const canvas = canvasRef.current;
       if (cancelled || !canvas) return;
+      // Resize backing buffer only when dimensions or DPR actually change to avoid reallocation flicker.
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -85,6 +128,7 @@ export function SlideStage({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
+      // Reset transform matrix to logical `spec.width × spec.height` units scaled by `dpr`.
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, spec.width, spec.height);
 
@@ -110,6 +154,10 @@ export function SlideStage({
     };
   }, [deck, activeKit, activeSlide, activeSlideIndex, spec, onGuardrailUpdate]);
 
+  /**
+   * Projects CSS pointer coordinates on `<canvas>` into logical `spec.width × spec.height` space
+   * and triggers focus routing to the Headline or Body editor when clicking a rendered text box.
+   */
   const handleStageClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     const t = telemetryRef.current;
@@ -130,6 +178,7 @@ export function SlideStage({
     }
   };
 
+  // Detect completely empty slide state so stage footer offers a quick "load example" prompt.
   const isBlankSlide =
     !activeSlide.eyebrow.trim() &&
     !activeSlide.headline.trim() &&
@@ -159,6 +208,7 @@ export function SlideStage({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Preview Zoom Preset Selector */}
           <div className="flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[10px] dark:border-zinc-800 dark:bg-zinc-900">
             {(['fit', '75', '100'] as const).map((z) => (
               <button
@@ -193,6 +243,7 @@ export function SlideStage({
             <span>Safe Zones</span>
           </button>
 
+          {/* Mock Platform Chrome overlay is only meaningful when Safe Zones preview is active */}
           {deck.showSafeZones && (
             <button
               type="button"
@@ -251,6 +302,7 @@ export function SlideStage({
       {/* Generous Neutral Matte Stage */}
       <div className="studio-scroll flex justify-center overflow-auto bg-zinc-100/80 p-5 sm:p-7 dark:bg-zinc-950">
         <div className="flex flex-col items-center">
+          {/* CSS dimensions control preview scale independently from 2× DPR Canvas backing store */}
           <canvas
             ref={canvasRef}
             onClick={handleStageClick}

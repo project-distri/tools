@@ -1,11 +1,32 @@
+/**
+ * @module MultiScreenControls
+ * Multi-subject arrangement bar shown below `TopActionBar` when `doc.mode === 'multi'`.
+ *
+ * Role in app pipeline:
+ * - Lets users choose between 6 multi-screen composition templates (`doc.multiLayout`)
+ *   and manage up to 6 `MockupSubject` slots (`doc.subjects`).
+ * - Selecting a slot chip updates `ui.activeSubjectId`, which binds `RightInspector`
+ *   (frame style, tilt, padding, bevels) to that specific device/window slot while the
+ *   stage renders all slots together.
+ *
+ * Critical Invariants & Gotchas:
+ * - Hard-capped at 6 subjects (`subjects.length < 6`) and minimum 1 subject (`subjects.length > 1`
+ *   before showing delete/rotate actions) so `renderer2d` multi-layout grids never receive an
+ *   empty subject list or overflow layout slots.
+ * - Deleting the currently selected slot immediately reassigns `ui.activeSubjectId` to the
+ *   first remaining slot so `RightInspector` never points to a deleted subject ID.
+ */
 import { ArrowLeftRight, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { MultiLayoutId } from '../types/studio';
 import { createDefaultSubject, useStudioStore } from '../state/store';
 
+/** Props for {@link MultiScreenControls}. */
 interface MultiScreenControlsProps {
+  /** Opens `App.tsx`'s hidden image `<input type="file">`, appending into `doc.subjects` when `< 6`. */
   onAddScreenshotClick: () => void;
 }
 
+/** Supported multi-screen composition presets rendered by `renderer2d` in `'multi'` mode. */
 const MULTI_TEMPLATES: Array<{ id: MultiLayoutId; label: string }> = [
   { id: 'side-by-side', label: 'Side-by-Side' },
   { id: 'before-after', label: 'Before / After' },
@@ -15,6 +36,9 @@ const MULTI_TEMPLATES: Array<{ id: MultiLayoutId; label: string }> = [
   { id: 'panorama', label: 'Store Panorama' },
 ];
 
+/**
+ * Multi-screen layout selector and subject slot manager bar.
+ */
 export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControlsProps) {
   const multiLayout = useStudioStore((s) => s.multiLayout);
   const subjects = useStudioStore((s) => s.subjects);
@@ -22,8 +46,13 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
   const updateDoc = useStudioStore((s) => s.updateDoc);
   const setUi = useStudioStore((s) => s.setUi);
 
+  /**
+   * Appends a built-in desktop or mobile sample subject (alternating by odd/even slot count)
+   * up to the 6-slot limit, and focuses it in `RightInspector`.
+   */
   const addCompanionSample = () => {
     const newId = `subject-companion-${Date.now().toString(36)}`;
+    // Alternate mobile/desktop sample assets so Desktop + Mobile and Bento grids look balanced immediately.
     const useMobile = subjects.length % 2 === 1;
     const sub = createDefaultSubject({
       id: newId,
@@ -42,6 +71,9 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
     setUi({ activeSubjectId: newId });
   };
 
+  /**
+   * Cyclically shifts the first subject slot to the end of `doc.subjects` to swap stage order.
+   */
   const swapOrder = () => {
     if (subjects.length < 2) return;
     updateDoc((d) => {
@@ -58,6 +90,7 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
         borderColor: 'var(--border-hairline)',
       }}
     >
+      {/* Left: Multi-screen arrangement template pills */}
       <div className="flex flex-wrap items-center gap-1">
         {MULTI_TEMPLATES.map((tpl) => {
           const active = multiLayout === tpl.id;
@@ -83,6 +116,7 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
         })}
       </div>
 
+      {/* Right: Subject slot selector chips, rotation, and sample/upload add buttons */}
       <div className="flex flex-wrap items-center gap-1.5">
         {subjects.map((sub, idx) => (
           <div
@@ -106,6 +140,7 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
                   updateDoc((d) => {
                     d.subjects = d.subjects.filter((s) => s.id !== sub.id);
                   });
+                  // Re-target active selection if the user deleted the currently inspected slot.
                   if (activeSubjectId === sub.id && remaining[0]) {
                     setUi({ activeSubjectId: remaining[0].id });
                   }

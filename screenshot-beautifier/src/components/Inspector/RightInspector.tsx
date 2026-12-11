@@ -1,3 +1,27 @@
+/**
+ * @module RightInspector
+ * Right-hand property inspector panel (`292px` desktop sidebar / collapsible mobile drawer).
+ *
+ * Role in app pipeline:
+ * - Organizes all styling, framing, layout, shadow, 3D WebGL2 tilt, and layer management
+ *   controls across four tabs (`background`, `frame`, `layout`, `layers`).
+ * - Binds Backdrop/Layout/Shadow controls to document-level state (`doc.background`,
+ *   `doc.canvas`, `doc.shadow`), while binding Frame, Alignment, and 3D Tilt controls to
+ *   `activeSubject` (`doc.ui.activeSubjectId`) so individual screens in Multi-Screen mode
+ *   can use distinct bezels, positions, and 3D angles.
+ *
+ * Critical Invariants & Gotchas:
+ * - Fixed Apple hardware frames (`isHardwareDeviceFrame(frameStyle)` excluding
+ *   `'device-generic'`) lock out glass borders, outer corner radius, concentric radius lock,
+ *   and screenshot inset (`isFixedHardware`) because `DEVICE_FRAME_SPECS` defines exact
+ *   hardware bezel proportions and screen corner radii.
+ * - Platform compliance guards: Selecting `'transparent'` backdrop is disabled whenever
+ *   `doc.exportPrefs.noAlpha24Bit` is active, and selecting a hardware bezel on presets with
+ *   `warnDeviceFrames` (e.g., Google Play Feature Graphic) surfaces a non-blocking advisory.
+ * - Percentage UI sliders (`patternOpacity`, `grainOpacity`, `vignetteOpacity`,
+ *   `squircleSmoothing`, `position.scale`, `shadow.opacity`, `screenGlare`) display integers
+ *   (`0..100` or `35..160`) while storing normalized floats (`0..1`, `0.35..1.6`) in the store.
+ */
 import { useState } from 'react';
 import {
   ChevronDown,
@@ -21,15 +45,23 @@ import type { BorderTreatment, FrameStyle, TrafficLightStyle } from '../../types
 import { LayersPanel } from './LayersPanel';
 import { ScrubbableNumberInput } from './ScrubbableNumberInput';
 
+/** Props for {@link RightInspector}. */
 interface RightInspectorProps {
+  /** Quantizes active subject colors and configures matching mesh backdrop + autotint chrome. */
   onAutoVibe: () => void;
+  /** Randomizes active backdrop preset from `ALL_STYLE_PRESETS`. */
   onShuffle: () => void;
+  /** Applies a specific backdrop preset ID from the curated swatch gallery. */
   onApplyStylePreset: (id: string) => void;
+  /** Opens `App.tsx`'s hidden wallpaper image `<input type="file">`. */
   onPickWallpaper: () => void;
+  /** Encodes style settings into URL `#hash` and copies the link to clipboard. */
   onCopyStyleLink: () => void;
+  /** Visual confirmation flag after `onCopyStyleLink` succeeds. */
   styleLinkCopied: boolean;
 }
 
+/** Software window & minimal border chrome styles rendered by `renderer2d`. */
 const FRAME_OPTIONS: Array<{ id: FrameStyle; label: string }> = [
   { id: 'macos-dark', label: 'macOS Dark' },
   { id: 'macos-light', label: 'macOS Light' },
@@ -44,8 +76,13 @@ const FRAME_OPTIONS: Array<{ id: FrameStyle; label: string }> = [
   { id: 'none', label: 'No Frame' },
 ];
 
+/** Physical device chassis presets derived from `DEVICE_FRAME_SPECS`. */
 const DEVICE_OPTIONS = Object.values(DEVICE_FRAME_SPECS).filter(Boolean);
 
+/**
+ * Curated 3D perspective presets pairing pitch (`tiltX` deg), yaw (`tiltY` deg),
+ * and ACES specular screen glare (`0..1`) for `webglTilt.ts`.
+ */
 const TILT_3D_PRESETS: Array<{ id: string; label: string; tiltX: number; tiltY: number; glare: number }> = [
   { id: 'flat', label: 'Flat', tiltX: 0, tiltY: 0, glare: 0 },
   { id: 'hero-r', label: 'Hero Right', tiltX: 8, tiltY: -16, glare: 0.25 },
@@ -65,6 +102,9 @@ const TILT_3D_PRESETS: Array<{ id: string; label: string; tiltX: number; tiltY: 
   { id: 'card-flip', label: 'Turn Left', tiltX: 6, tiltY: 32, glare: 0.38 },
 ];
 
+/**
+ * Tabbed inspector panel controlling backdrops, frames/devices, canvas layout/shadows/3D, and layers.
+ */
 export function RightInspector({
   onAutoVibe,
   onShuffle,
@@ -83,6 +123,7 @@ export function RightInspector({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [galleryFilter, setGalleryFilter] = useState<'all' | 'mesh' | 'gradient' | 'solid' | 'pattern' | 'wallpaper'>('all');
 
+  // Resolve active subject (Multi-Screen mode allows selecting individual slots).
   const activeSubject =
     doc.subjects.find((s) => s.id === doc.ui.activeSubjectId) ?? doc.subjects[0]!;
   const currentPreset = findPlatformPreset(doc.canvas.presetId);
@@ -100,6 +141,10 @@ export function RightInspector({
     { id: 'layers', label: 'Layers', Icon: Layers },
   ];
 
+  /**
+   * Builds a 4-anchor radial mesh gradient anchored around a clicked Median-Cut swatch,
+   * paired with secondary extracted swatches and a dark lower-left grounding anchor.
+   */
   const applySwatchBackground = (hex: string) => {
     updateDoc((d) => {
       d.background.mode = 'mesh';
@@ -453,6 +498,7 @@ export function RightInspector({
 
         {activeTab === 'frame' && (
           <>
+            {/* Store policy warning: Google Play Feature Graphics discourage hardware device bezels */}
             {currentPreset.warnDeviceFrames && isHardwareDeviceFrame(activeSubject.frameStyle) && (
               <div
                 className="rounded-lg p-2.5 text-[11px]"
@@ -612,6 +658,7 @@ export function RightInspector({
               </>
             )}
 
+            {/* Glass/Border/Radius/Inset section: fixed Apple hardware bezels lock outer/concentric/inset */}
             {(() => {
               const isFixedHardware =
                 isHardwareDeviceFrame(activeSubject.frameStyle) &&
@@ -855,7 +902,7 @@ export function RightInspector({
               />
             </div>
 
-            {/* 9-Point Position Anchor Grid */}
+            {/* 9-Point Position Anchor Grid (normalized -0.9..+0.9 across free canvas margin) */}
             <div className="border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
               <span className="mb-1.5 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
                 9-Point Canvas Alignment
@@ -896,6 +943,7 @@ export function RightInspector({
             </div>
 
             {/* 6-Layer Realistic Shadow Engine */}
+            {/* Export watermarks (off by default), shareable Style Link, and full document reset */}
             <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
               <span className="block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Realistic Multi-Stop Shadow
@@ -968,6 +1016,7 @@ export function RightInspector({
             </div>
 
             {/* WebGL2 3D Tilt & ACES Glare */}
+            {/* Export watermarks (off by default), shareable Style Link, and full document reset */}
             <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
@@ -1057,6 +1106,7 @@ export function RightInspector({
           <div className="space-y-4">
             <LayersPanel />
 
+            {/* Export watermarks (off by default), shareable Style Link, and full document reset */}
             <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
               <span className="block text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
                 Export &amp; Utility

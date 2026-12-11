@@ -1,5 +1,29 @@
+/**
+ * @module state/presets/styles
+ *
+ * Curated backdrop style preset library spanning multi-stop mesh gradients,
+ * classic linear gradients, solid studio backdrops, geometric patterns, and
+ * procedural wallpapers.
+ *
+ * Role in app pipeline:
+ * - Provides `MESH_PRESETS[0]` as the default initial background in `state/store.ts`.
+ * - Populates the Inspector Background preset gallery using `swatchCss` for DOM
+ *   thumbnails and `patch` (`Partial<BackgroundConfig>`) for Canvas 2D rendering
+ *   in `engine/backgrounds.ts`.
+ *
+ * Critical Invariants & Gotchas:
+ * - `RAW_MESHES` blob tuples follow `[x, y, radius, hexColor]` where `x`, `y`, and
+ *   `radius` are normalized `[0, 1]` fractions (radius is scaled by canvas diagonal
+ *   in `drawBackdrop`).
+ * - Each mesh preset also populates `linearStops` and `solidColor` so switching
+ *   backdrop `mode` preserves a harmonious color palette without resetting to blank.
+ */
 import type { StylePresetDefinition } from '../../types/studio';
 
+/**
+ * Compact raw descriptor table for 24 curated multi-radial mesh backdrops.
+ * Tuple layout per blob: `[normX, normY, normRadius, hexColor]`.
+ */
 const RAW_MESHES: Array<{
   id: string;
   name: string;
@@ -297,6 +321,7 @@ const RAW_MESHES: Array<{
   },
 ];
 
+/** Two-stop directional linear gradient presets expanded from `[id, name, angleDeg, startHex, endHex]`. */
 const LINEAR_PRESETS: StylePresetDefinition[] = [
   ['ray-candy', 'Ray Candy', 135, '#FF6B9D', '#4F46E5'],
   ['ray-sunset', 'Ray Sunset', 120, '#F59E0B', '#EF4444'],
@@ -317,10 +342,12 @@ const LINEAR_PRESETS: StylePresetDefinition[] = [
       { color: c1 as string, offset: 0 },
       { color: c2 as string, offset: 1 },
     ],
+    // Seed meshBaseColor so backdrop-tinted shadows inherit the primary gradient hue
     meshBaseColor: c1 as string,
   },
 }));
 
+/** Solid single-color studio backdrops expanded from `[id, name, hex]`. */
 const SOLID_PRESETS: StylePresetDefinition[] = [
   ['solid-ink', 'Charcoal Ink', '#18181B'],
   ['solid-slate', 'Deep Slate', '#0F172A'],
@@ -341,12 +368,14 @@ const SOLID_PRESETS: StylePresetDefinition[] = [
   },
 }));
 
+/** Procedural tiling pattern presets (`dots`, `grid`, `diagonal`) over a solid base. */
 const PATTERN_PRESETS: StylePresetDefinition[] = [
   ['pattern-dots-dark', 'Micro Dots Dark', '#141519', '#FFFFFF', 'dots'],
   ['pattern-grid-dark', 'Blueprint Grid Dark', '#0F172A', '#60A5FA', 'grid'],
   ['pattern-diag-dark', 'Editorial Stripes', '#18181B', '#A1A1AA', 'diagonal'],
   ['pattern-dots-light', 'Dot Matrix Light', '#F4F4F5', '#18181B', 'dots'],
 ].map(([id, name, bg, fg, type]) => {
+  // Synthesize matching mini CSS swatches (7-8px pitch) without touching canvas resources
   const swatchCss =
     type === 'dots'
       ? `radial-gradient(${fg}55 1.3px, ${bg} 1.3px) 0 0 / 7px 7px`
@@ -370,6 +399,10 @@ const PATTERN_PRESETS: StylePresetDefinition[] = [
   };
 });
 
+/**
+ * Built-in procedural wallpapers drawn deterministically in `engine/backgrounds.ts`
+ * (`drawBuiltinWallpaper`) so presets render offline with zero external image fetches.
+ */
 export const BUILTIN_WALLPAPERS: StylePresetDefinition[] = [
   {
     id: 'wall-sequoia',
@@ -429,6 +462,10 @@ export const BUILTIN_WALLPAPERS: StylePresetDefinition[] = [
   },
 ];
 
+/**
+ * Expanded mesh presets derived from `RAW_MESHES`. `MESH_PRESETS[0]` (`midnight-indigo`)
+ * serves as the cold-start default backdrop in `createInitialDocumentState()`.
+ */
 export const MESH_PRESETS: StylePresetDefinition[] = RAW_MESHES.map((m) => ({
   id: m.id,
   name: m.name,
@@ -448,6 +485,7 @@ export const MESH_PRESETS: StylePresetDefinition[] = RAW_MESHES.map((m) => ({
   },
 }));
 
+/** Unified gallery list across all five background style categories. */
 export const ALL_STYLE_PRESETS: StylePresetDefinition[] = [
   ...MESH_PRESETS,
   ...LINEAR_PRESETS,

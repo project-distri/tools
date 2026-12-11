@@ -1,3 +1,30 @@
+/**
+ * @module state/store
+ *
+ * Central Zustand store combining Immer immutable draft updates and Zundo temporal
+ * undo/redo history for the Screenshot Beautifier studio.
+ *
+ * Role in app pipeline:
+ * - Holds the canonical `StudioDocumentState` (undoable via `temporal`, limit 100 steps)
+ *   alongside non-undoable `UiEphemeralState` (`ui` slice).
+ * - Hydrates cold-start defaults, merges persisted `localStorage` snapshots, applies
+ *   shareable `#s=` URL hash overrides, and initializes embed-aware UI theming.
+ *
+ * Inputs / Outputs:
+ * - Reads `persistence.ts`, `presets/styles.ts`, `presets/platforms.ts`, and `shared/embed.ts`.
+ * - Exports `useStudioStore` hook plus factory helpers `createDefaultSubject` and
+ *   `createInitialDocumentState`.
+ *
+ * Critical Invariants & Gotchas:
+ * - Zundo `partialize` + reference-identity `equality` strictly exclude `ui` from undo
+ *   snapshots so hovering, selecting layers, toggling zoom, or stepping motion playback
+ *   never pollutes the 100-entry undo stack or triggers spurious history pushes.
+ * - `setMode` automatically coerces `exportPrefs.format` into a format supported by the
+ *   target workspace (`svg`/`png`/`webp` for `code`, `mp4`/`webm`/`gif` for `motion`,
+ *   raster formats for `screenshot`/`multi`/`batch`).
+ * - `applyPlatformPreset` propagates `requireNoAlpha` into `exportPrefs.noAlpha24Bit` and
+ *   switches `'transparent'` backgrounds back to `'mesh'` so App Store exports never ship alpha.
+ */
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { temporal } from 'zundo';
@@ -15,8 +42,10 @@ import { MESH_PRESETS } from './presets/styles';
 import { findPlatformPreset } from './presets/platforms';
 import { getInitialHashFromContext, getInitialEmbedTheme, isEmbedMode } from '../../../shared/embed';
 
+/** Active section tab inside the right-hand studio inspector panel. */
 export type InspectorTabId = 'background' | 'frame' | 'layout' | 'layers';
 
+/** Cold-start TypeScript snippet shown in `'code'` mode before user edits. */
 const DEFAULT_CODE_SAMPLE = `import { createClient } from '@distridash/sdk';
 
 const analytics = createClient({
@@ -33,6 +62,10 @@ export async function trackLaunchEvent(channel: 'x' | 'reddit' | 'show_hn') {
   });
 }`;
 
+/**
+ * Constructs a `MockupSubject` populated with Retina (`144` PPI) cold-start defaults
+ * and optional property overrides (used for both primary and multi-screen subjects).
+ */
 export function createDefaultSubject(overrides: Partial<MockupSubject> = {}): MockupSubject {
   return {
     id: overrides.id ?? 'subject-primary',
@@ -65,6 +98,7 @@ export function createDefaultSubject(overrides: Partial<MockupSubject> = {}): Mo
   };
 }
 
+/** Enforces a full normalized `[0, 1]` crop rectangle on newly created default subjects. */
 // Fix clean normalized CropRect default cleanly
 function normalizeDefaultSubject(subject: MockupSubject): MockupSubject {
   return {
@@ -73,6 +107,10 @@ function normalizeDefaultSubject(subject: MockupSubject): MockupSubject {
   };
 }
 
+/**
+ * Builds a clean default `StudioDocumentState` (1600x900 X Landscape canvas,
+ * `midnight-indigo` mesh backdrop, 6-layer spread shadow, and sample dashboard subject).
+ */
 export function createInitialDocumentState(): StudioDocumentState {
   const initialMesh = MESH_PRESETS[0]!;
   return {
@@ -156,6 +194,12 @@ export function createInitialDocumentState(): StudioDocumentState {
   };
 }
 
+/**
+ * Hydrates initial document state at store boot in strict precedence order:
+ * 1. Fresh defaults (`createInitialDocumentState`)
+ * 2. Deep-merged `localStorage` snapshot (defensively filling nested defaults for schema evolution)
+ * 3. Optional `#s=` shared style payload from URL or parent iframe hash
+ */
 function hydrateInitialDocument(): StudioDocumentState {
   const base = createInitialDocumentState();
   const saved = loadPersistedDocument();
@@ -218,12 +262,17 @@ function hydrateInitialDocument(): StudioDocumentState {
   return merged;
 }
 
+/**
+ * Ephemeral UI, selection, capability-detection, and playback state excluded from
+ * Zundo undo/redo snapshots and `localStorage` document persistence.
+ */
 export interface UiEphemeralState {
   uiTheme: UiThemePreference;
   inspectorTab: InspectorTabId;
   activeTool: AnnotationToolId;
   selectedLayerIds: string[];
   activeSubjectId: string;
+  /** `'fit'` auto-scales canvas into viewport; numeric value is explicit zoom multiplier. */
   zoomUi: 'fit' | number;
   isCropping: boolean;
   commandPaletteOpen: boolean;
@@ -233,15 +282,19 @@ export interface UiEphemeralState {
   ocrStatusText: string | null;
   lastSavedToast: { visible: boolean; headline: string } | null;
   peakToastConsumed: boolean;
+  /** Runtime check from `detectNativeWebpEncoding()` (false on older Safari -> triggers WASM WebP). */
   webpNativeSupported: boolean;
   displayCaptureSupported: boolean;
   directoryPickerSupported: boolean;
+  /** Top 6 dominant hex colors quantized from active screenshot via `extractMedianCutPalette`. */
   extractedSwatches: string[];
   sampleBannerDismissed: boolean;
   motionPlaying: boolean;
+  /** Normalized `[0, 1]` timeline scrubber position in motion mode. */
   motionProgress: number;
 }
 
+/** Combined Zustand store contract exposing document state, UI state, and mutator actions. */
 export interface StudioStore extends StudioDocumentState {
   ui: UiEphemeralState;
   setMode: (mode: AppMode) => void;
@@ -261,6 +314,10 @@ export interface StudioStore extends StudioDocumentState {
   resetDocument: () => void;
 }
 
+/**
+ * Resolves initial UI theme with embed-mode priority: parent iframe host theme ->
+ * persisted `localStorage` preference -> `'dark'` default.
+ */
 function getInitialUiTheme(): UiThemePreference {
   if (isEmbedMode()) {
     const et = getInitialEmbedTheme();
@@ -277,6 +334,10 @@ function getInitialUiTheme(): UiThemePreference {
 
 const initialDoc = hydrateInitialDocument();
 
+/**
+ * Primary studio Zustand store wrapped with Zundo `temporal` (100-step undo/redo)
+ * and `immer` draft mutations.
+ */
 export const useStudioStore = create<StudioStore>()(
   temporal(
     immer((set) => ({
@@ -313,6 +374,7 @@ export const useStudioStore = create<StudioStore>()(
         set((draft) => {
           draft.mode = mode;
           draft.ui.isCropping = false;
+          // Auto-seed a companion mobile device subject on first entry into Multi-Screen mode
           if (mode === 'multi' && draft.subjects.length < 2) {
             draft.subjects.push(
               normalizeDefaultSubject(
@@ -328,6 +390,7 @@ export const useStudioStore = create<StudioStore>()(
               )
             );
           }
+          // Coerce exportPrefs.format so incompatible mode/format pairs never reach export triggers
           if (mode === 'code' && draft.exportPrefs.format !== 'png' && draft.exportPrefs.format !== 'webp' && draft.exportPrefs.format !== 'svg') {
             draft.exportPrefs.format = 'png';
           }
@@ -369,6 +432,7 @@ export const useStudioStore = create<StudioStore>()(
         set((draft) => {
           draft.layers.push(layer);
           draft.ui.selectedLayerIds = [layer.id];
+          // Return pointer to select mode immediately after placing a shape/annotation
           draft.ui.activeTool = 'select';
         }),
 
@@ -384,6 +448,7 @@ export const useStudioStore = create<StudioStore>()(
         set((draft) => {
           const selected = new Set(draft.ui.selectedLayerIds);
           if (selected.size === 0) return;
+          // Preserve locked layers even if selected during multi-delete
           draft.layers = draft.layers.filter((l) => {
             if (!selected.has(l.id)) return true;
             return l.locked;
@@ -416,6 +481,7 @@ export const useStudioStore = create<StudioStore>()(
           const clone = JSON.parse(JSON.stringify(orig)) as AnnotationLayer;
           clone.id = `layer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
           clone.name = `${orig.name} Copy`;
+          // Nudge duplicated coordinates by 3% so the copy is visually distinguishable
           if ('x' in clone && 'y' in clone) {
             clone.x += 0.03;
             clone.y += 0.03;
@@ -444,6 +510,7 @@ export const useStudioStore = create<StudioStore>()(
           draft.canvas.presetId = preset.id;
           draft.canvas.width = preset.width;
           draft.canvas.height = preset.height;
+          // Enforce opaque 24-bit RGB output when switching to App Store / Google Play presets
           if (preset.requireNoAlpha) {
             draft.exportPrefs.noAlpha24Bit = true;
             draft.exportPrefs.transparentBackground = false;
@@ -460,6 +527,7 @@ export const useStudioStore = create<StudioStore>()(
 
       addBatchItems: (items) =>
         set((draft) => {
+          // Cap batch queue at 100 screenshots to keep ZIP memory footprint bounded
           const remaining = Math.max(0, 100 - draft.batchItems.length);
           if (remaining === 0) return;
           draft.batchItems.push(...items.slice(0, remaining));
@@ -494,7 +562,9 @@ export const useStudioStore = create<StudioStore>()(
         }),
     })),
     {
+      // Retain up to 100 undo/redo document snapshots in memory
       limit: 100,
+      // Exclude ephemeral `ui` state so UI interactions never record undo history entries
       partialize: (state): StudioDocumentState => ({
         mode: state.mode,
         canvas: state.canvas,
@@ -508,6 +578,7 @@ export const useStudioStore = create<StudioStore>()(
         batchItems: state.batchItems,
         exportPrefs: state.exportPrefs,
       }),
+      // Shallow reference comparison across document slices exploits Immer structural sharing
       equality: (past, current) =>
         past.mode === current.mode &&
         past.canvas === current.canvas &&

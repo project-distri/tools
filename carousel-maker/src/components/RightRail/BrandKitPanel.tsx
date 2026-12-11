@@ -1,3 +1,26 @@
+/**
+ * @module BrandKitPanel
+ *
+ * Role in app pipeline:
+ *   Brand identity management panel rendered inside the left-rail "Brand" tab (`App.tsx`).
+ *   Allows creators to maintain multiple local Brand Kits (`brandKits`), switch active profiles,
+ *   upload and circularly crop an avatar (`AvatarCropModal`), edit display name / social handle /
+ *   website metadata, toggle slide author header/footer chrome, and export/import JSON backups.
+ *
+ * Inputs / Outputs:
+ *   - Reads `deck` and `brandKits` from `useCarouselStore`.
+ *   - Mutates store via `selectBrandKit`, `createBrandKit`, `deleteBrandKit`, `updateActiveBrandKit`,
+ *     and `restoreBackup`.
+ *
+ * Critical Invariants & Gotchas:
+ *   - Deletion button is hidden whenever `brandKits.length <= 1` so the store always keeps a
+ *     valid fallback Brand Kit (`brandKits[0]!`).
+ *   - Both hidden `<input type="file">` controls clear `e.target.value = ''` post-change so
+ *     re-uploading the same file triggers `onChange` cleanly.
+ *   - Avatar uploads first pass through `AvatarCropModal` (`rawAvatarToCrop`) to normalize any
+ *     uploaded aspect ratio into a crisp 256×256 circular transparent Base64 PNG.
+ */
+
 import { Download, Plus, Trash2, Upload, User } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { fileToBase64DataUrl, parseBackupJson, serializeBackupJson } from '../../state/persistence';
@@ -5,6 +28,9 @@ import { useCarouselStore } from '../../state/store';
 import { triggerBrowserDownload } from '../../engine/exporter';
 import { AvatarCropModal } from './AvatarCropModal';
 
+/**
+ * Brand identity & multi-kit switcher panel persisted locally via IndexedDB.
+ */
 export function BrandKitPanel() {
   const deck = useCarouselStore((s) => s.deck);
   const brandKits = useCarouselStore((s) => s.brandKits);
@@ -14,17 +40,21 @@ export function BrandKitPanel() {
   const updateActiveBrandKit = useCarouselStore((s) => s.updateActiveBrandKit);
   const restoreBackup = useCarouselStore((s) => s.restoreBackup);
 
+  // Store guarantees >= 1 BrandKit; fallback protects against stale `deck.brandKitId`.
   const activeKit = brandKits.find((k) => k.id === deck.brandKitId) ?? brandKits[0]!;
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const kitJsonInputRef = useRef<HTMLInputElement | null>(null);
+  // Holds raw Base64 image data while `AvatarCropModal` is open; `null` closes the cropper.
   const [rawAvatarToCrop, setRawAvatarToCrop] = useState<string | null>(null);
 
+  /** Reads the selected avatar image into a Base64 data URL and opens the circular crop modal. */
   const handleAvatarSelected = async (file: File | undefined) => {
     if (!file) return;
     const base64 = await fileToBase64DataUrl(file);
     setRawAvatarToCrop(base64);
   };
 
+  /** Exports current deck + all saved brand kits into a portable `.json` backup download. */
   const handleExportKitJson = () => {
     const json = serializeBackupJson(deck, brandKits);
     triggerBrowserDownload(
@@ -33,6 +63,7 @@ export function BrandKitPanel() {
     );
   };
 
+  /** Imports and validates a studio `.json` backup file, restoring deck & brand kits on success. */
   const handleImportKitJson = async (file: File | undefined) => {
     if (!file) return;
     const parsed = parseBackupJson(await file.text());
@@ -110,6 +141,7 @@ export function BrandKitPanel() {
             <User className="h-5 w-5" style={{ color: 'var(--text-secondary)' }} />
           )}
         </button>
+        {/* Reset input value after reading so re-cropping the same image file triggers onChange */}
         <input
           id="brand-avatar-file"
           name="brand-avatar-file"
@@ -273,6 +305,7 @@ export function BrandKitPanel() {
         </a>
       </p>
 
+      {/* Circular 256px PNG avatar cropper triggered whenever `rawAvatarToCrop` is non-null */}
       <AvatarCropModal
         sourceDataUrl={rawAvatarToCrop}
         onCancel={() => setRawAvatarToCrop(null)}

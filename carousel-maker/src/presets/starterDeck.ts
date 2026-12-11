@@ -1,5 +1,34 @@
+/**
+ * @module presets/starterDeck
+ *
+ * Slide, BrandKit, and Deck factory helpers plus ready-to-use narrative blueprints
+ * and prompt/CSV templates.
+ *
+ * Role in app pipeline:
+ * - Supplies clean initial workspace state (`createInitialDeck`, `createDefaultBrandKit`)
+ *   for `state/store.ts` and `state/persistence.ts`.
+ * - Provides normalized slide instantiation (`createEmptySlide`) used by `engine/parsers.ts`
+ *   when importing Markdown or CSV outlines.
+ * - Powers on-demand "Try Example" showcase loading (`createExampleDeckAndBrand`), multi-slide
+ *   structural blueprints (`DECK_BLUEPRINTS`), AI prompt copying (`BYO_AI_PROMPT_TEMPLATE`),
+ *   and CSV import examples (`SAMPLE_CSV_OUTLINE`).
+ *
+ * Inputs / Outputs:
+ * - Pure factory functions and static preset definitions.
+ *
+ * Critical invariants & gotchas:
+ * - `createStarterSlides` intentionally leaves text strings blank so users start with
+ *   uncluttered inputs; `renderSlideToCanvas` interprets empty slides as skeleton wireframes.
+ * - `DECK_BLUEPRINTS[*].buildSlides` stamps `Date.now()` into slide IDs at call time so
+ *   repeated blueprint applications never collide with existing React keys or active IDs.
+ */
+
 import type { BrandKit, CarouselDeck, SlideItem } from '../types/carousel';
 
+/**
+ * Constructs a fully initialized `SlideItem` with empty strings for every archetype field
+ * and optional partial overrides. Defaults to `'classic-point'` with `ctaShowQr: true`.
+ */
 export function createEmptySlide(
   id: string,
   partial: Partial<SlideItem> = {}
@@ -31,6 +60,10 @@ export function createEmptySlide(
   };
 }
 
+/**
+ * Constructs the default neutral Brand Kit matching the `'minimal-essay'` starter aesthetic
+ * (`#FAFAFA` paper, `#FFFFFF` card, `#09090B` ink, `#4F46E5` indigo accent).
+ */
 export function createDefaultBrandKit(): BrandKit {
   return {
     id: 'kit-default',
@@ -68,6 +101,10 @@ export function createStarterSlides(): SlideItem[] {
   ];
 }
 
+/**
+ * Constructs the initial blank `CarouselDeck` configured for LinkedIn 4:5 PDF export,
+ * `'minimal-essay'` template chrome, progress bar, swipe cue, and auto-fit text enabled.
+ */
 export function createInitialDeck(): CarouselDeck {
   const slides = createStarterSlides();
   return {
@@ -185,15 +222,30 @@ export function createExampleDeckAndBrand(): {
   };
 }
 
+/**
+ * Descriptor for a multi-slide narrative blueprint selectable from the Blueprint modal.
+ */
 export interface DeckBlueprint {
+  /** Stable blueprint identifier. */
   id: string;
+  /** Display title in the blueprint picker. */
   name: string;
+  /** Short slide-count badge text (e.g., `'7 Slides'`). */
   badge: string;
+  /** Summary of the slide-by-slide narrative arc. */
   description: string;
+  /** Expected number of slides produced by `buildSlides`. */
   slidesCount: number;
+  /**
+   * Generates fresh slides for the blueprint.
+   * @param prefillPrompts When `true`, populates editable starter prompts; when `false`, creates blank archetype shells.
+   */
   buildSlides: (prefillPrompts: boolean) => SlideItem[];
 }
 
+/**
+ * Built-in narrative carousel blueprints (Product Launch, How-To Playbook, Case Study).
+ */
 export const DECK_BLUEPRINTS: DeckBlueprint[] = [
   {
     id: 'product-launch',
@@ -202,6 +254,7 @@ export const DECK_BLUEPRINTS: DeckBlueprint[] = [
     description: 'Hook → Old vs New → Screenshot Reveal → Key Proof → Checklist → CTA + QR',
     slidesCount: 7,
     buildSlides: (prefill) => {
+      // Timestamp namespace avoids duplicate React/Zustand slide IDs across repeated blueprint imports
       const ts = Date.now();
       return [
         createEmptySlide(`bp-${ts}-1`, {
@@ -267,6 +320,7 @@ export const DECK_BLUEPRINTS: DeckBlueprint[] = [
     description: 'Cover Promise → Step 01 → Step 02 → Step 03 → Mistakes to Avoid → Checklist → CTA',
     slidesCount: 7,
     buildSlides: (prefill) => {
+      // Timestamp namespace avoids duplicate React/Zustand slide IDs across repeated blueprint imports
       const ts = Date.now();
       return [
         createEmptySlide(`bp-${ts}-1`, {
@@ -332,6 +386,7 @@ export const DECK_BLUEPRINTS: DeckBlueprint[] = [
     description: 'Cover Hook → Big Stat → Quote Proof → Point → Checklist → CTA + QR',
     slidesCount: 6,
     buildSlides: (prefill) => {
+      // Timestamp namespace avoids duplicate React/Zustand slide IDs across repeated blueprint imports
       const ts = Date.now();
       return [
         createEmptySlide(`bp-${ts}-1`, {
@@ -384,6 +439,10 @@ export const DECK_BLUEPRINTS: DeckBlueprint[] = [
   },
 ];
 
+/**
+ * Copy-ready prompt for external LLMs (BYO AI workflow) structured to emit `---`-delimited
+ * Markdown compatible with `parseMarkdownOutlineToSlides` in `engine/parsers.ts`.
+ */
 export const BYO_AI_PROMPT_TEMPLATE = `Act as an expert B2B LinkedIn & X carousel copywriter.
 Write a punchy 8-to-10-slide carousel about: [INSERT YOUR TOPIC OR PASTE DRAFT NOTES HERE]
 
@@ -419,6 +478,10 @@ Output Structure:
 [One clear reason to act now]
 CTA: https://yourdomain.com`;
 
+/**
+ * Sample CSV outline illustrating supported headers (`archetype,eyebrow,headline,body`)
+ * and literal `\n` checklist item encoding accepted by `parseCsvToSlides` in `engine/parsers.ts`.
+ */
 export const SAMPLE_CSV_OUTLINE = `archetype,eyebrow,headline,body
 cover-hook,PLAYBOOK,7 **Markdown** Shortcuts for Carousels,Turn rough notes into crisp PDF decks in seconds.
 classic-point,STEP 01,Lead With a Specific Promise,State the tangible **outcome** on Slide 1 instead of generic fluff.

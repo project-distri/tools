@@ -1,17 +1,48 @@
+/**
+ * @module ScrubbableNumberInput
+ * Reusable multi-modal numeric parameter control for `RightInspector`.
+ *
+ * Role in app pipeline:
+ * - Standardizes numeric editing across Backdrop, Frame, Shadow, Layout, and 3D Tilt controls
+ *   while isolating continuous drag gestures into a single atomic `zundo` Undo step.
+ *
+ * Critical Invariants & Gotchas:
+ * - Zundo gesture coalescing: Both label scrubbing (`labelScrubRef`) and slider thumb dragging
+ *   (`rangeDragRef`) allow the *first* `onChange` mutation to push a snapshot onto the undo
+ *   stack, then immediately call `useStudioStore.temporal.getState().pause()`. Subsequent
+ *   `pointermove` / `onChange` ticks mutate live state without spamming the 100-step undo buffer,
+ *   and `window` `pointerup`/`pointercancel` (or component unmount) calls `resume()`.
+ * - `onChangeRef` stabilization: Parent components frequently pass inline `onChange={(v) => ...}`
+ *   closures. Storing `onChange` in a ref keeps it out of the global pointer listener `useEffect`
+ *   dependency array so parent re-renders during a drag never run cleanup and prematurely resume
+ *   temporal tracking mid-scrub.
+ */
 import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../../state/store';
 
+/** Props for {@link ScrubbableNumberInput}. */
 interface ScrubbableNumberInputProps {
+  /** Human-readable control label; doubles as horizontal scrub surface (`cursor: ew-resize`). */
   label: string;
+  /** Current numeric value in display units (e.g., `px`, `%`, `°`). */
   value: number;
+  /** Inclusive lower bound enforced when scrubbing or typing. */
   min: number;
+  /** Inclusive upper bound enforced when scrubbing or typing. */
   max: number;
+  /** Increment granularity (`1` default; decimals `< 1` snap to 1 or 2 decimal places). */
   step?: number;
+  /** Unit suffix shown inside the numeric readout pill (e.g. `'px'`, `'%'`, `'°'`, `''`). */
   unit?: string;
+  /** Value restored on double-clicking the label or range slider. */
   defaultValue: number;
+  /** Disables all four input modalities and lowers opacity to `0.45`. */
   disabled?: boolean;
+  /** Tooltip explaining why the control is disabled (e.g., hardware bezel lock). */
   disabledHint?: string;
+  /** Optional inline accessory rendered next to the label (e.g., color picker swatch). */
   extraRight?: React.ReactNode;
+  /** Value change callback invoked on scrub, slide, typed commit, or double-click reset. */
   onChange: (value: number) => void;
 }
 
@@ -39,22 +70,26 @@ export function ScrubbableNumberInput({
   const [draft, setDraft] = useState(String(value));
   const labelScrubRef = useRef<{ startX: number; startVal: number; committed: boolean } | null>(null);
   const rangeDragRef = useRef<{ active: boolean; committed: boolean }>({ active: false, committed: false });
+  // Keep latest inline callback without re-registering window pointer listeners mid-drag.
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const inputId = `slider-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
+  // Sync formatted external value into the draft string only while user is not actively typing.
   useEffect(() => {
     if (!editing) {
       setDraft(String(Number(value.toFixed(2))));
     }
   }, [value, editing]);
 
+  // Clamp to `[min, max]` and round to 0/1/2 decimals based on `step` precision to avoid float noise.
   const clampAndSnap = (raw: number) => {
     const clamped = Math.max(min, Math.min(max, raw));
     const precision = step < 0.1 ? 100 : step < 1 ? 10 : 1;
     return Math.round(clamped * precision) / precision;
   };
 
+  // Validate numeric string entry on blur or Enter, falling back silently if NaN.
   const commitTyped = () => {
     const parsed = Number(draft);
     if (!Number.isNaN(parsed)) {
@@ -69,8 +104,10 @@ export function ScrubbableNumberInput({
     const handleMove = (e: PointerEvent) => {
       if (!labelScrubRef.current || disabled) return;
       const dx = e.clientX - labelScrubRef.current.startX;
+      // Ignore sub-pixel jitter on simple clicks so double-click reset doesn't record a spurious move.
       if (Math.abs(dx) < 1) return;
       const mult = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
+      // Map every 2.5 CSS pixels of horizontal pointer travel to 1 step unit.
       const delta = (dx / 2.5) * step * mult;
       const next = clampAndSnap(labelScrubRef.current.startVal + delta);
       if (!labelScrubRef.current.committed) {
@@ -104,6 +141,7 @@ export function ScrubbableNumberInput({
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleEnd);
       window.removeEventListener('pointercancel', handleEnd);
+      // Guarantee temporal tracking resumes if component unmounts (e.g., inspector tab switch) mid-drag.
       if (labelScrubRef.current || rangeDragRef.current.active) {
         labelScrubRef.current = null;
         rangeDragRef.current = { active: false, committed: false };
@@ -112,10 +150,12 @@ export function ScrubbableNumberInput({
     };
   }, [min, max, step, disabled]);
 
+  // Filled-track percentage for the inline CSS gradient on the range input.
   const pct = Math.max(0, Math.min(100, ((value - min) / Math.max(0.0001, max - min)) * 100));
 
   return (
     <div className="space-y-1" style={{ opacity: disabled ? 0.45 : 1 }}>
+      {/* Top row: scrubbable label + optional right accessory + inline-editable numeric pill */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span
@@ -188,6 +228,7 @@ export function ScrubbableNumberInput({
         )}
       </div>
 
+      {/* Range slider track with active accent fill and single-undo-step drag grouping */}
       <input
         id={inputId}
         name={inputId}

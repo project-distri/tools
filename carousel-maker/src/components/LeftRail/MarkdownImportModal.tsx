@@ -1,8 +1,29 @@
+/**
+ * @module MarkdownImportModal
+ *
+ * Role in app pipeline:
+ *   Bidirectional Markdown outline editor & importer modal (`---` slide separators or `#` headings).
+ *   Converts plain Markdown outlines into structured `SlideItem[]` archetypes via
+ *   `parseMarkdownOutlineToSlides`, and can also round-trip the user's current deck back into
+ *   Markdown text via `serializeSlidesToMarkdown` ("Load Current Deck").
+ *
+ * Inputs / Outputs:
+ *   - Reads `ui.markdownModalOpen` and `deck.slides` from `useCarouselStore`.
+ *   - Calls `replaceSlides(previewSlides)` and closes on submit.
+ *
+ * Critical Invariants & Gotchas:
+ *   - `previewSlides` is parsed live on every keystroke; keep `SAMPLE_MD` aligned with
+ *     `parseMarkdownOutlineToSlides` heuristics (`#` cover, `01.` classic point, numeric stat,
+ *     `- [ ]` checklist, and `CTA:` footer detection).
+ *   - Also auto-opened on boot when URL contains `?preset=markdown` (`App.tsx` + `bootPresets.ts`).
+ */
+
 import { X } from 'lucide-react';
 import { useState } from 'react';
 import { parseMarkdownOutlineToSlides, serializeSlidesToMarkdown } from '../../engine/parsers';
 import { useCarouselStore } from '../../state/store';
 
+/** Default starter Markdown outline showcasing Cover, Point, Stat, Checklist, and CTA syntax. */
 const SAMPLE_MD = `# How **Solo Founders** Ship 10x Faster
 Turn raw rough notes into clean PDF carousels in under a minute.
 
@@ -25,6 +46,9 @@ Carousels deliver **3x to 6x higher dwell** than text posts or plain link drops.
 Grab the weekly teardown notes below.
 CTA: https://example.com`;
 
+/**
+ * Modal dialog for pasting or round-trip editing a carousel deck in Markdown outline syntax.
+ */
 export function MarkdownImportModal() {
   const open = useCarouselStore((s) => s.ui.markdownModalOpen);
   const slides = useCarouselStore((s) => s.deck.slides);
@@ -34,6 +58,7 @@ export function MarkdownImportModal() {
 
   if (!open) return null;
 
+  // Live-parse editor text so the detected slide count & button state reflect validity immediately.
   const previewSlides = parseMarkdownOutlineToSlides(text);
 
   return (
@@ -78,6 +103,7 @@ export function MarkdownImportModal() {
             <span className="text-xs" style={{ color: 'var(--status-success)' }}>
               Detected <strong>{previewSlides.length}</strong> slides
             </span>
+            {/* Round-trip serialize current store slides back into editable Markdown */}
             <button
               type="button"
               onClick={() => setText(serializeSlidesToMarkdown(slides))}

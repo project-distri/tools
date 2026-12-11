@@ -1,6 +1,37 @@
+/**
+ * @module engine/webglTilt
+ *
+ * On-demand WebGL2 3D perspective quad renderer for tilted mockup subjects.
+ *
+ * Role in app pipeline:
+ * - Invoked exclusively by `renderScene` (`engine/renderer2d.ts`) via `webglTiltHook`
+ *   when `subject.tiltX !== 0 || subject.tiltY !== 0`.
+ * - Receives a flat, un-shadowed, un-glared 2D rasterized subject canvas (`flatSubjectCanvas`),
+ *   projects it onto a 3D perspective-correct textured quad with anisotropic mipmapping
+ *   and ACES filmic diagonal glare, and composites a grounded elliptical floor shadow
+ *   onto a returned 2D `<canvas>`.
+ *
+ * Inputs / Outputs:
+ * - Input: `flatSubjectCanvas` (size `w x h`), `MockupSubject` (`tiltX`, `tiltY`, `rotationDeg`,
+ *   `perspective`, `screenGlare`), `backdropTintHex`, optional `ShadowConfig`.
+ * - Output: Composite `HTMLCanvasElement` (`w x h`) ready for `ctx.drawImage(...)`, or `null`
+ *   if WebGL2 is unavailable (triggering graceful 2D fallback in `renderer2d.ts`).
+ *
+ * Critical Invariants & Gotchas:
+ * - All 4x4 matrices use WebGL/OpenGL column-major memory layout (`index = col * 4 + row`).
+ * - Context is initialized with `preserveDrawingBuffer: true` and `UNPACK_PREMULTIPLY_ALPHA_WEBGL = false`
+ *   so straight-alpha rounded frame edges retain clean anti-aliased blending without black fringes,
+ *   and synchronous 2D `drawImage(cachedGlCanvas, ...)` readback never captures a cleared buffer.
+ * - Per-draw VBO (`buf`) and texture (`tex`) are explicitly deleted after compositing so repeated
+ *   renders during interactive drags or video exports never leak GPU memory.
+ */
 import type { MockupSubject, ShadowConfig } from '../types/studio';
 import { computeGlowShadowRgb, computeTintedShadowRgb } from './shadows';
 
+/**
+ * GLSL ES 3.00 vertex shader transforming aspect-scaled 2D quad corners `(aPos.x, aPos.y, 0, 1)`
+ * by the column-major model-view-projection matrix `uMvp` and forwarding `aUv` to `vUv`.
+ */
 const VERT_SRC = `#version 300 es
 precision highp float;
 in vec2 aPos;
@@ -12,6 +43,11 @@ void main() {
   gl_Position = uMvp * vec4(aPos, 0.0, 1.0);
 }`;
 
+/**
+ * GLSL ES 3.00 fragment shader with mipmapped texture sampling, transparent texel discard
+ * (`a <= 0.002`), and optional diagonal specular glare passed through Narkowicz ACES
+ * filmic tone-mapping (`acesFilmic`) so bright glass highlights roll off naturally without clipping.
+ */
 // Fragment shader with anisotropic mipmap sampling + optional ACES filmic specular glare (Section 5.6)
 const FRAG_SRC = `#version 300 es
 precision highp float;
@@ -43,6 +79,10 @@ void main() {
   outColor = vec4(col, texel.a);
 }`;
 
+/**
+ * Builds a column-major OpenGL right-handed perspective projection matrix from vertical
+ * field-of-view `fovRad`, viewport `aspect` (`w / h`), and positive `near` / `far` clip planes.
+ */
 function createMat4Perspective(fovRad: number, aspect: number, near: number, far: number): Float32Array {
   const f = 1.0 / Math.tan(fovRad / 2);
   const nf = 1 / (near - far);
@@ -54,6 +94,9 @@ function createMat4Perspective(fovRad: number, aspect: number, near: number, far
   ]);
 }
 
+/**
+ * Column-major 4x4 matrix multiplication `out = a * b` (`out[col * 4 + row]`).
+ */
 function mulMat4(a: Float32Array, b: Float32Array): Float32Array {
   const out = new Float32Array(16);
   for (let col = 0; col < 4; col++) {
@@ -68,6 +111,7 @@ function mulMat4(a: Float32Array, b: Float32Array): Float32Array {
   return out;
 }
 
+/** Column-major rotation matrix around +X axis (pitch) by `rad` radians. */
 function rotXMat4(rad: number): Float32Array {
   const c = Math.cos(rad);
   const s = Math.sin(rad);
@@ -79,6 +123,7 @@ function rotXMat4(rad: number): Float32Array {
   ]);
 }
 
+/** Column-major rotation matrix around +Y axis (yaw) by `rad` radians. */
 function rotYMat4(rad: number): Float32Array {
   const c = Math.cos(rad);
   const s = Math.sin(rad);
@@ -90,6 +135,7 @@ function rotYMat4(rad: number): Float32Array {
   ]);
 }
 
+/** Column-major rotation matrix around +Z axis (in-plane roll) by `rad` radians. */
 function rotZMat4(rad: number): Float32Array {
   const c = Math.cos(rad);
   const s = Math.sin(rad);
@@ -101,6 +147,7 @@ function rotZMat4(rad: number): Float32Array {
   ]);
 }
 
+/** Column-major 3D translation matrix `(tx, ty, tz)`. */
 function transMat4(tx: number, ty: number, tz: number): Float32Array {
   return new Float32Array([
     1, 0, 0, 0,
@@ -110,6 +157,7 @@ function transMat4(tx: number, ty: number, tz: number): Float32Array {
   ]);
 }
 
+/** Reusable singleton WebGL2 offscreen `<canvas>` and compiled shader program. */
 let cachedGlCanvas: HTMLCanvasElement | null = null;
 let cachedProgram: WebGLProgram | null = null;
 
@@ -169,6 +217,7 @@ export function renderWebglTiltedQuad(
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
+  // Interleaved quad vertices [posX, posY, uvU, uvV] for TRIANGLE_STRIP; Y=+1 maps to UV V=0 (top of canvas)
   const aspect = w / Math.max(1, h);
   const quadData = new Float32Array([
     -aspect, -1, 0, 1,
@@ -184,12 +233,14 @@ export function renderWebglTiltedQuad(
   const posLoc = gl.getAttribLocation(cachedProgram, 'aPos');
   const uvLoc = gl.getAttribLocation(cachedProgram, 'aUv');
   gl.enableVertexAttribArray(posLoc);
+  // Stride 16 bytes (4 float32s): position at byte offset 0, UV at byte offset 8
   gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 16, 0);
   gl.enableVertexAttribArray(uvLoc);
   gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, 16, 8);
 
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
+  // Keep straight RGBA alpha so shader discard/blend matches Canvas 2D anti-aliasing
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, flatSubjectCanvas);
   gl.generateMipmap(gl.TEXTURE_2D);
@@ -198,12 +249,14 @@ export function renderWebglTiltedQuad(
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
+  // Request anisotropic mip filtering (capped at 8x) so oblique tilted UI text stays legible
   const anisoExt = gl.getExtension('EXT_texture_filter_anisotropic');
   if (anisoExt) {
     const maxAniso = gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number;
     gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, maxAniso || 4));
   }
 
+  // Exact distance `1 / tan(fov/2)` places an unrotated unit-half-height quad flush with viewport top/bottom
   const fovRad = (32 * Math.PI) / 180;
   const distToFillHeight = 1 / Math.tan(fovRad / 2);
   const perspScale = Math.max(0.65, Math.min(1.4, 1400 / Math.max(600, subject.perspective)));
@@ -211,6 +264,7 @@ export function renderWebglTiltedQuad(
   const tiltMargin = (Math.abs(subject.tiltX) + Math.abs(subject.tiltY)) * 0.0085;
   const zOffset = -distToFillHeight * (1.02 + perspScale * 0.14 + tiltMargin);
 
+  // Compose Euler rotations in intrinsic Z <- Y <- X order, then push along -Z into camera frustum
   const proj = createMat4Perspective(fovRad, aspect, 0.1, 100);
   const model = mulMat4(
     transMat4(0, 0, zOffset),
@@ -272,6 +326,7 @@ export function renderWebglTiltedQuad(
 
   cCtx.drawImage(cachedGlCanvas, 0, 0);
 
+  // Release temporary GPU allocations after 2D readback
   gl.deleteBuffer(buf);
   gl.deleteTexture(tex);
   return composite;

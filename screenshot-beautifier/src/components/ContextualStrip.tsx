@@ -1,3 +1,22 @@
+/**
+ * @module ContextualStrip
+ * Contextual secondary toolbar shown exclusively in `'screenshot'` mode below `TopActionBar`.
+ *
+ * Role in app pipeline:
+ * - Surfaces screenshot-specific framing, privacy, capture, and reset workflows without
+ *   cluttering the persistent top action bar or right-hand inspector tabs.
+ * - Alternates between two mutually exclusive tool rows depending on `isCropping`:
+ *   1. Crop HUD controls (`Reset Crop` / `Done Cropping`) while `AnnotationOverlay` renders
+ *      the rule-of-thirds non-destructive crop handles.
+ *   2. Standard screenshot utilities (`Crop`, `Auto-Balance`, local OCR `Auto-Redact Secrets`
+ *      and `Copy Text`, `Capture Screen`, `Safe Zones`, `Replace`, and full document `Reset`).
+ *
+ * Critical Invariants & Gotchas:
+ * - `onRunAutoRedactOcr` and `onCopyTextOcr` share the `isOcrRunning` lock flag because the
+ *   local Tesseract worker runs one scan at a time and updates `ocrStatusText` ephemerally.
+ * - `Capture Screen` is hidden when `displayCaptureSupported` is false (e.g., restricted
+ *   cross-origin embeds or browsers without `navigator.mediaDevices.getDisplayMedia`).
+ */
 import {
   Camera,
   Check,
@@ -10,24 +29,43 @@ import {
   Sparkles,
 } from 'lucide-react';
 
+/** Props for {@link ContextualStrip}. */
 interface ContextualStripProps {
+  /** Whether non-destructive crop mode (`doc.ui.isCropping`) is currently active on the stage. */
   isCropping: boolean;
+  /** Whether `activeSubject.autoBalance` border normalization is currently enabled. */
   autoBalance: boolean;
+  /** Whether `doc.canvas.showSafeZones` platform guide overlays are visible. */
   showSafeZones: boolean;
+  /** Disables OCR triggers while local Tesseract recognition is executing. */
   isOcrRunning: boolean;
+  /** Ephemeral status readout (e.g. `"Redacted 2 secret(s)"`) auto-cleared by `App.tsx`. */
   ocrStatusText: string | null;
+  /** True when `navigator.mediaDevices.getDisplayMedia` is available in the current context. */
   displayCaptureSupported: boolean;
+  /** Toggles `ui.isCropping` on/off. */
   onToggleCrop: () => void;
+  /** Resets active subject's normalized crop rectangle back to `{ x: 0, y: 0, w: 1, h: 1 }`. */
   onResetCrop: () => void;
+  /** Computes uneven-border insets via `analyzeImageSource` or clears them back to zero. */
   onToggleAutoBalance: () => void;
+  /** Runs local OCR + secret regex scanning and inserts frosted redaction boxes. */
   onRunAutoRedactOcr: () => void;
+  /** Runs local OCR and copies recognized plain text to the system clipboard. */
   onCopyTextOcr: () => void;
+  /** Prompts `getDisplayMedia` to grab a single video frame onto the stage. */
   onCaptureScreen: () => void;
+  /** Toggles `doc.canvas.showSafeZones`. */
   onToggleSafeZones: () => void;
+  /** Opens the hidden main image `<input type="file">` picker in `App.tsx`. */
   onReplaceClick: () => void;
+  /** Clears custom wallpaper and resets `useStudioStore` back to initial defaults. */
   onClearAll: () => void;
 }
 
+/**
+ * Screenshot-mode contextual action bar mounted beneath `TopActionBar`.
+ */
 export function ContextualStrip({
   isCropping,
   autoBalance,
@@ -53,6 +91,7 @@ export function ContextualStrip({
         borderBottom: '1px solid var(--border-hairline)',
       }}
     >
+      {/* Left utility cluster: swaps to dedicated Crop controls while `isCropping` is active */}
       <div className="flex flex-wrap items-center gap-1.5">
         {isCropping ? (
           <>
@@ -146,6 +185,7 @@ export function ContextualStrip({
               <span>Copy Text</span>
             </button>
 
+            {/* Capability-gated live screen/window/tab capture button */}
             {displayCaptureSupported && (
               <button
                 type="button"
@@ -166,6 +206,7 @@ export function ContextualStrip({
         )}
       </div>
 
+      {/* Right utility cluster: ephemeral OCR status, Safe Zone toggle, image replacement, reset */}
       <div className="flex items-center gap-1.5">
         {ocrStatusText && (
           <span

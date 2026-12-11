@@ -1,9 +1,32 @@
+/**
+ * @module ByoAiDrawer
+ *
+ * Role in app pipeline:
+ *   Zero-API-cost "Bring Your Own AI" workflow modal. Injects an optional user topic into
+ *   `BYO_AI_PROMPT_TEMPLATE`, copies the structured Markdown prompt to clipboard for external
+ *   ChatGPT/Claude generation, and parses pasted LLM Markdown responses directly into slides via
+ *   `parseMarkdownOutlineToSlides`.
+ *
+ * Inputs / Outputs:
+ *   - Reads `ui.byoAiOpen` from `useCarouselStore`.
+ *   - Writes formatted prompt to `navigator.clipboard` and commits parsed slides via `replaceSlides`.
+ *
+ * Critical Invariants & Gotchas:
+ *   - Placeholder string `'[INSERT YOUR TOPIC OR PASTE DRAFT NOTES HERE]'` must stay synchronized
+ *     with `BYO_AI_PROMPT_TEMPLATE` in `presets/starterDeck.ts` for topic substitution to work.
+ *   - Clipboard write errors (e.g., restricted iframe permissions) are swallowed silently rather than
+ *     throwing unhandled promise rejections.
+ */
+
 import { Check, Copy, Sparkles, X } from 'lucide-react';
 import { useState } from 'react';
 import { parseMarkdownOutlineToSlides } from '../../engine/parsers';
 import { BYO_AI_PROMPT_TEMPLATE } from '../../presets/starterDeck';
 import { useCarouselStore } from '../../state/store';
 
+/**
+ * Modal assistant guiding users through prompting an external LLM and importing the returned slides.
+ */
 export function ByoAiDrawer() {
   const open = useCarouselStore((s) => s.ui.byoAiOpen);
   const replaceSlides = useCarouselStore((s) => s.replaceSlides);
@@ -15,12 +38,15 @@ export function ByoAiDrawer() {
 
   if (!open) return null;
 
+  // Interpolate user topic into the prompt template placeholder when non-empty.
   const builtPrompt = topic.trim()
     ? BYO_AI_PROMPT_TEMPLATE.replace('[INSERT YOUR TOPIC OR PASTE DRAFT NOTES HERE]', topic.trim())
     : BYO_AI_PROMPT_TEMPLATE;
 
+  // Parse pasted LLM Markdown output continuously so slide count updates live.
   const parsedSlides = parseMarkdownOutlineToSlides(aiResponse);
 
+  /** Copies the assembled prompt to clipboard and flashes temporary confirmation state. */
   const handleCopyPrompt = async () => {
     try {
       await navigator.clipboard.writeText(builtPrompt);

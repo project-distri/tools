@@ -1,9 +1,36 @@
+/**
+ * @module presets/themes
+ *
+ * Curated typography pairings, editorial color/texture themes, and deterministic
+ * browser font-hydration helpers for Canvas 2D rendering.
+ *
+ * Role in app pipeline:
+ * - Provides `FONT_PAIRINGS` and `EDITORIAL_THEMES` consumed by Brand Kit editors,
+ *   `templates/registry.ts`, `engine/slideRenderer.ts`, and `engine/exporter.ts`.
+ * - Ensures Google Fonts and user-uploaded `FontFace` binaries finish loading prior
+ *   to `ctx.measureText` / `ctx.fillText` calls via `ensureFontPairingReady`.
+ *
+ * Inputs / Outputs:
+ * - Pure lookup helpers (`getFontPairing`, `getThemePreset`) and async DOM/CSS font
+ *   preloader (`ensureFontPairingReady`).
+ *
+ * Critical invariants & gotchas:
+ * - Unlike DOM HTML elements, Canvas 2D does not repaint automatically once a webfont
+ *   arrives and will silently measure/draw with fallback fonts if invoked early.
+ * - `ensureFontPairingReady` guards against Node/Vitest SSR (`typeof document === 'undefined'`),
+ *   deduplicates `<link>` injections via `loadedHrefSet`, and bounds network waits to
+ *   1500ms via `Promise.race` so offline exports never hang.
+ */
+
 import type {
   EditorialThemePreset,
   FontPairing,
   FontPairingId,
 } from '../types/carousel';
 
+/**
+ * Curated heading + body font stacks backed by Google Fonts stylesheets and OS fallbacks.
+ */
 export const FONT_PAIRINGS: FontPairing[] = [
   {
     id: 'jakarta-inter',
@@ -63,6 +90,10 @@ export const FONT_PAIRINGS: FontPairing[] = [
   },
 ];
 
+/**
+ * Curated palette + texture + typography combinations for Brand Kits.
+ * All hex colors are `#RRGGBB` strings compatible with WCAG luminance checks in `engine/contrast.ts`.
+ */
 export const EDITORIAL_THEMES: EditorialThemePreset[] = [
   {
     id: 'warm-paper',
@@ -198,14 +229,21 @@ export const EDITORIAL_THEMES: EditorialThemePreset[] = [
   },
 ];
 
+/**
+ * Resolves a `FontPairing` by ID, defaulting to `FONT_PAIRINGS[0]` (`jakarta-inter`) if unknown.
+ */
 export function getFontPairing(id: FontPairingId): FontPairing {
   return FONT_PAIRINGS.find((p) => p.id === id) ?? FONT_PAIRINGS[0]!;
 }
 
+/**
+ * Resolves an `EditorialThemePreset` by ID, defaulting to `EDITORIAL_THEMES[0]` (`warm-paper`) if unknown.
+ */
 export function getThemePreset(id: string): EditorialThemePreset {
   return EDITORIAL_THEMES.find((t) => t.id === id) ?? EDITORIAL_THEMES[0]!;
 }
 
+/** Tracks Google Fonts stylesheet URLs already injected during the current page session. */
 const loadedHrefSet = new Set<string>();
 
 /**
@@ -216,9 +254,11 @@ export async function ensureFontPairingReady(
   pairingId: FontPairingId,
   customFonts: Array<{ name: string; dataUrl: string }> = []
 ): Promise<void> {
+  // No-op safely when running inside Node/Vitest environments without DOM FontFace support
   if (typeof document === 'undefined' || !('fonts' in document)) return;
   const pairing = getFontPairing(pairingId);
 
+  // Inject the pairing's Google Fonts stylesheet once per unique href
   if (pairing.googleFontsHref && !loadedHrefSet.has(pairing.googleFontsHref)) {
     const existing = document.querySelector(`link[href="${pairing.googleFontsHref}"]`);
     if (!existing) {
@@ -231,6 +271,7 @@ export async function ensureFontPairingReady(
     loadedHrefSet.add(pairing.googleFontsHref);
   }
 
+  // Register any user-uploaded custom font data URLs into `document.fonts` before measurement
   for (const cf of customFonts) {
     if (!cf?.name || !cf?.dataUrl) continue;
     const alreadyLoaded = Array.from(document.fonts).some((f) => f.family === cf.name);
@@ -245,6 +286,8 @@ export async function ensureFontPairingReady(
     }
   }
 
+  // Explicitly trigger weight-specific face downloads (700 heading / 500 body) and race
+  // against a 1500ms timeout so offline/blocked Google Fonts never stall canvas exports
   try {
     await Promise.race([
       Promise.all([

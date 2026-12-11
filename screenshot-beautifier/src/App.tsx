@@ -1,3 +1,20 @@
+/**
+ * @module App
+ * Root Application Shell & Orchestrator for DistriDash Screenshot Beautifier & Mockup Studio.
+ *
+ * Architectural Responsibilities:
+ * 1. Hydration & Local Storage: Seeds procedural cold-start sample assets (`sample-dashboard`,
+ *    `sample-mobile`), restores user images/wallpapers from IndexedDB (`state/persistence.ts`),
+ *    and debounces document snapshots + theme preference persistence (`light`/`dark`/`system`).
+ * 2. Embed Bridge Coordination: Syncs light/dark theme and reports outer content height via
+ *    `shared/embed.ts` (`?embed=1`) so `landing-page` iframes resize seamlessly.
+ * 3. Multimodal Ingestion: Accepts Ctrl+V image or multi-line code snippet pastes, drag-and-drop
+ *    (1 file -> single mockup; 2+ files -> Batch Queue), Screen Capture stream, and video clips.
+ * 4. Studio Features: Coordinates lazy Shiki code tokenization (`engine/codeRenderer.ts`), offline
+ *    Tesseract.js secret auto-redaction + text copy (`workers/ocr.worker.ts`), Auto-Vibe backdrop
+ *    palette matching, Pica + WASM WebP + 24-bit store PNG export (`engine/exportPipeline.ts`),
+ *    sharable URL style bookmarks, Command Palette (`Cmd/Ctrl+K`), and keyboard shortcuts (`?`, `1px`/`10px` nudge).
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   renderTokenizedCodeToCanvas,
@@ -50,10 +67,15 @@ import {
 } from '../../shared/embed';
 
 // Let Vite codeRenderer helper not re-export style/auto-vibe unless defined here:
+/** Look up a backdrop preset by ID, gracefully defaulting to the first style if removed/stale. */
 function getStylePresetById(id: string) {
   return ALL_STYLE_PRESETS.find((p) => p.id === id) ?? ALL_STYLE_PRESETS[0]!;
 }
 
+/**
+ * Guards global single-key shortcuts (`S`, `V`, `Cmd+C`, `Cmd+Z`, `Delete`, Arrow nudge) so typing
+ * inside inputs, textareas, contentEditable overlays, or copying highlighted text is never hijacked.
+ */
 function isEditableOrSelectionActive(e?: KeyboardEvent): boolean {
   const target = (e?.target as HTMLElement | null) ?? (document.activeElement as HTMLElement | null);
   if (
@@ -69,6 +91,7 @@ function isEditableOrSelectionActive(e?: KeyboardEvent): boolean {
   return sel.trim().length > 0;
 }
 
+/** Snapshot helper converting an HTMLCanvasElement / ImageBitmap / HTMLVideoElement into PNG Blob for OCR. */
 async function canvasToPngBlob(source: CanvasImageSource, w: number, h: number): Promise<Blob> {
   const c = document.createElement('canvas');
   c.width = Math.max(1, w);
@@ -393,6 +416,7 @@ export function App() {
     handleApplyStylePreset(pick.id);
   }, [doc.background.presetId, handleApplyStylePreset]);
 
+  // 1-Click Auto-Vibe: samples dominant swatches from active screenshot & builds harmonious 4-node mesh + autotint frame
   const handleAutoVibe = useCallback(() => {
     const asset = assets.get(activeSubject.assetId);
     const src = asset?.source;
@@ -442,6 +466,7 @@ export function App() {
     });
   }, [activeSubject.assetId, activeSubject.autoBalance, assets, updateActiveSubject]);
 
+  // Local Tesseract.js OCR Secret Scanner: detects AWS/Stripe/OpenAI/GitHub/JWT/emails/cards and adds redaction layers
   const handleRunAutoRedactOcr = useCallback(async () => {
     const asset = assets.get(activeSubject.assetId);
     if (!asset || doc.ui.isOcrRunning) return;
@@ -530,6 +555,7 @@ export function App() {
     }
   }, [ingestFiles]);
 
+  // Export dispatcher: Batch ZIP, Vector Code SVG, or High-DPI Raster PNG/JPEG/WebP
   const handleDownload = useCallback(async () => {
     setUi({ isExporting: true });
     try {

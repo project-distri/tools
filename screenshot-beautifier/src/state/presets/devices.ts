@@ -1,9 +1,36 @@
+/**
+ * @module state/presets/devices
+ *
+ * Declarative hardware device frame specifications for phones, tablets, laptops,
+ * and a user-configurable generic bezel.
+ *
+ * Role in app pipeline:
+ * - Consumed by `engine/geometry.ts` (`computeSubjectLayout`) to derive natural frame
+ *   dimensions, screen aperture rectangles, and concentric corner radii.
+ * - Consumed by `engine/frames.ts` (`drawWindowAndDeviceShell`, `drawDeviceForegroundOverlay`)
+ *   to paint metallic outer rims, dark glass bezels, and foreground sensor cutouts.
+ * - Consumed by `engine/renderer2d.ts` (`renderMultiSubjectsFallback`) for multi-device spreads.
+ *
+ * Critical Invariants & Gotchas:
+ * - `normalizedScreenRect` values are `[0, 1]` fractions of the outer frame box; thus
+ *   `x + w <= 1` and `y + h <= 1` (symmetrical left/right bezels satisfy `2*x + w === 1`).
+ * - Corner ratios (`outerCornerRatio`, `screenCornerRatio`) scale against
+ *   `min(frameWidth, frameHeight)` so corners remain proportional across export scales.
+ * - `'device-generic'` is special-cased in `geometry.ts` and `frames.ts`: instead of locking
+ *   to `frameAspect`, its bezel thickness and outer color read `subject.genericBezelWidth`
+ *   and `subject.genericBezelColor`.
+ */
 import type { DeviceFrameSpec, FrameStyle } from '../../types/studio';
 
+/**
+ * Lookup map of procedural hardware shell blueprints keyed by `FrameStyle`.
+ * Non-hardware window chrome styles (`'macos-dark'`, `'windows11-light'`, etc.) are omitted.
+ */
 export const DEVICE_FRAME_SPECS: Partial<Record<FrameStyle, DeviceFrameSpec>> = {
   'device-iphone-16-pro': {
     id: 'device-iphone-16-pro',
     label: 'iPhone 16 Pro',
+    // Physical outer chassis ratio (~1296x2660 at 3x reference geometry)
     frameAspect: 1296 / 2660,
     normalizedScreenRect: { x: 0.044, y: 0.022, w: 0.912, h: 0.956 },
     outerCornerRatio: 0.14,
@@ -37,6 +64,7 @@ export const DEVICE_FRAME_SPECS: Partial<Record<FrameStyle, DeviceFrameSpec>> = 
   'device-ipad-pro-13': {
     id: 'device-ipad-pro-13',
     label: 'iPad Pro 13"',
+    // Tandem-OLED 13" M4 portrait proportion with uniform bezel margins
     frameAspect: 2210 / 2900,
     normalizedScreenRect: { x: 0.036, y: 0.028, w: 0.928, h: 0.944 },
     outerCornerRatio: 0.055,
@@ -48,6 +76,7 @@ export const DEVICE_FRAME_SPECS: Partial<Record<FrameStyle, DeviceFrameSpec>> = 
   'device-macbook-pro-14': {
     id: 'device-macbook-pro-14',
     label: 'MacBook Pro 14"',
+    // Lid aspect plus thicker bottom hinge/chin allowance (`y + h = 0.89 < 1`)
     frameAspect: 16 / 10.6,
     normalizedScreenRect: { x: 0.068, y: 0.042, w: 0.864, h: 0.848 },
     outerCornerRatio: 0.032,
@@ -59,6 +88,7 @@ export const DEVICE_FRAME_SPECS: Partial<Record<FrameStyle, DeviceFrameSpec>> = 
   'device-generic': {
     id: 'device-generic',
     label: 'Generic Bezel',
+    // Nominal 16:10 reference; actual bounds wrap cropped screenshot + `genericBezelWidth`
     frameAspect: 16 / 10,
     normalizedScreenRect: { x: 0.03, y: 0.03, w: 0.94, h: 0.94 },
     outerCornerRatio: 0.04,
@@ -69,6 +99,10 @@ export const DEVICE_FRAME_SPECS: Partial<Record<FrameStyle, DeviceFrameSpec>> = 
   },
 };
 
+/**
+ * Type/pipeline predicate checking whether a `FrameStyle` uses hardware shell layout
+ * (`titleBarHeight === 0` and bezel spec lookup) rather than desktop window chrome.
+ */
 export function isHardwareDeviceFrame(style: FrameStyle): boolean {
   return style.startsWith('device-');
 }

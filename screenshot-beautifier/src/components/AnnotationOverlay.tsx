@@ -1,3 +1,35 @@
+/**
+ * @module AnnotationOverlay
+ * Interactive DOM/SVG gesture overlay layered above the Stage `<canvas>` at `z-20`.
+ *
+ * Role in app pipeline:
+ * - Translates pointer gestures on the stage into:
+ *   - Subject framing drag (`move-subject`) and double-click non-destructive Crop HUD (`crop-handle`).
+ *   - Creating new annotation layers (`create-arrow`, `create-box`, `text`, `step-badge`, `loupe`).
+ *   - Direct manipulation of existing layers (`move-layer`, `resize-box`, `arrow-handle`, `loupe-handle`).
+ *   - Inline `<textarea>` text editing, worst-pixel WCAG contrast inspection, and the
+ *     per-layer contextual floating mini-toolbar.
+ *
+ * Coordinate Spaces & Conversions:
+ * - **Client px** (`e.clientX`, `e.clientY`): DOM pointer events relative to viewport.
+ * - **Canvas 1× px** (`cx`, `cy` in `0..canvasWidth × 0..canvasHeight`): SVG `viewBox` units
+ *   matching `computeSubjectLayout(subject, doc, 1)`.
+ * - **Normalized image-local** (`nx`, `ny` typically `0..1`, arrows allow `-0.15..1.15`):
+ *   `(cx - subjectBox.imageX) / subjectBox.imageWidth`. Stored inside `doc.layers` so annotations
+ *   stay anchored to the screenshot content even if canvas padding, platform ratio, or frame changes.
+ * - **Subject anchor** (`subject.position.x/y` in `-1..1`): fraction of free canvas margin.
+ * - **Crop rect** (`subject.crop.{x,y,w,h}` in `0..1`): normalized slice of source asset pixels.
+ *
+ * Critical Invariants & Gotchas:
+ * - **Single-Undo-Step Coalescing**:
+ *   - Creation tools (`create-arrow`, `create-box`, `loupe`) call `addLayer(...)` first (recording
+ *     the creation step), then immediately call `temporal.pause()` with `committedGesture: true`
+ *     so dragging out dimensions mutates that new layer without flooding the 100-step undo history.
+ *   - Edit/move drags (`move-layer`, `resize-box`, `arrow-handle`, `loupe-handle`, `move-subject`,
+ *     `crop-handle`) start with `committedGesture: false` so bare clicks create zero history steps;
+ *     `applyWithSingleUndoStep` runs the first move while tracking is active, then calls
+ *     `temporal.pause()` until `pointerup`/`pointercancel` (or unmount) calls `resume()`.
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -21,20 +53,34 @@ import {
 import { measureWorstPixelWcagContrast } from '../engine/analysis';
 import { useStudioStore } from '../state/store';
 
+/** Props for {@link AnnotationOverlay}. */
 interface AnnotationOverlayProps {
+  /** Logical 1× canvas width in design pixels (defines SVG `viewBox` width). */
   canvasWidth: number;
+  /** Logical 1× canvas height in design pixels (defines SVG `viewBox` height). */
   canvasHeight: number;
+  /** Computed frame, screen, and image rects in 1× canvas coordinates. */
   subjectBox: SubjectRenderBox;
+  /** Active subject whose `position` and `crop` can be manipulated directly on the overlay. */
   subject: MockupSubject;
+  /** Ordered annotation layer list from `doc.layers`. */
   layers: AnnotationLayer[];
+  /** Currently selected layer IDs (`doc.ui.selectedLayerIds`). */
   selectedLayerIds: string[];
+  /** Currently armed pointer tool (`doc.ui.activeTool`). */
   activeTool: AnnotationToolId;
+  /** When true, hides annotation handles and displays the 8-handle rule-of-thirds crop HUD. */
   isCropping: boolean;
+  /** Ref to the live stage `<canvas>` sampled by `measureWorstPixelWcagContrast`. */
   displayCanvasRef: React.RefObject<HTMLCanvasElement | null>;
 }
 
+/** Quick-pick hex palette rendered in the floating contextual mini-toolbar. */
 const SWATCHES = ['#FF3B30', '#F59E0B', '#34D399', '#4A9EFF', '#A855F7', '#FFFFFF', '#18181B'];
 
+/**
+ * Discriminated union describing the active pointer-drag state machine between `pointerdown` and `pointerup`.
+ */
 type DragState =
   | {
       kind: 'create-box';
@@ -113,10 +159,15 @@ type DragState =
       committedGesture: boolean;
     };
 
+/** Generates a collision-resistant client ID for newly created annotation layers. */
 function newLayerId(): string {
   return `layer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+/**
+ * Interactive vector/DOM overlay supporting annotation creation, manipulation, cropping,
+ * inline text editing, WCAG contrast auditing, and floating per-layer controls.
+ */
 export function AnnotationOverlay({
   canvasWidth,
   canvasHeight,
@@ -181,6 +232,11 @@ export function AnnotationOverlay({
     };
   }, []);
 
+  /**
+   * Projects DOM viewport coordinates (`clientX`, `clientY`) into both:
+   * - `cx, cy`: 1× logical canvas pixels (`0..canvasWidth × 0..canvasHeight`)
+   * - `nx, ny`: normalized image-local fractions (`0..1` inside `subjectBox.image*`)
+   */
   const toCanvasCoords = (clientX: number, clientY: number) => {
     const el = overlayRef.current;
     if (!el) return { cx: 0, cy: 0, nx: 0, ny: 0 };
@@ -192,6 +248,7 @@ export function AnnotationOverlay({
     return { cx, cy, nx, ny };
   };
 
+  /** Marks an active drag gesture as having pushed its single undo snapshot. */
   const commitFirstGestureMove = (state: DragState): DragState => {
     if (!state.committedGesture) {
       return { ...state, committedGesture: true };
@@ -199,6 +256,10 @@ export function AnnotationOverlay({
     return state;
   };
 
+  /**
+   * Executes `fn` against the store, ensuring the first move records one undo step before
+   * pausing `zundo` temporal recording for all remaining drag frames.
+   */
   const applyWithSingleUndoStep = (d: DragState, fn: () => void): DragState => {
     const wasCommitted = d.committedGesture;
     fn();
@@ -209,6 +270,7 @@ export function AnnotationOverlay({
     return d;
   };
 
+  // Global window pointermove/up/cancel loop while any drag state is active.
   useEffect(() => {
     if (!drag) return;
 
@@ -216,9 +278,11 @@ export function AnnotationOverlay({
       const { nx, ny } = toCanvasCoords(e.clientX, e.clientY);
 
       if (drag.kind === 'create-arrow') {
+        // Allow arrows to originate or terminate slightly outside image edges (-0.15..1.15).
         let tx = Math.max(-0.15, Math.min(1.15, nx));
         let ty = Math.max(-0.15, Math.min(1.15, ny));
         if (e.shiftKey) {
+          // Snap arrow vector to nearest 45-degree octant (PI/4 radians).
           const dx = tx - drag.startNx;
           const dy = ty - drag.startNy;
           const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
@@ -238,6 +302,7 @@ export function AnnotationOverlay({
 
       if (drag.kind === 'create-box') {
         if (drag.tool === 'loupe') {
+          // Drag distance from source point sets lens radius (`0.06..0.24`), while offsetting callout upper-right.
           const dist = Math.hypot(nx - drag.startNx, ny - drag.startNy);
           const radius = Math.max(0.06, Math.min(0.24, dist));
           setDrag((prev) =>
@@ -253,6 +318,7 @@ export function AnnotationOverlay({
           );
           return;
         }
+        // Normalize drag in any quadrant by taking min corner and clamping min span to 0.02 (2%).
         const x = Math.min(drag.startNx, nx);
         const y = Math.min(drag.startNy, ny);
         const w = Math.max(0.02, Math.abs(nx - drag.startNx));
@@ -276,6 +342,7 @@ export function AnnotationOverlay({
       if (drag.kind === 'move-layer') {
         const dx = nx - drag.startNx;
         const dy = ny - drag.startNy;
+        // Holding Shift constrains motion along whichever orthogonal axis has greater travel.
         const snapDx = e.shiftKey && Math.abs(dx) < Math.abs(dy) ? 0 : dx;
         const snapDy = e.shiftKey && Math.abs(dy) <= Math.abs(dx) ? 0 : dy;
         const snap = drag.origSnapshot;
@@ -306,6 +373,7 @@ export function AnnotationOverlay({
                     targetY: snap.targetY + snapDy,
                   });
                 } else {
+                  // Magnetic center snapping within 1.5% (`0.015`) of horizontal/vertical image centerlines.
                   const centerX = snap.x + snap.w / 2 + snapDx;
                   const centerY = snap.y + snap.h / 2 + snapDy;
                   const nearX = Math.abs(centerX - 0.5) < 0.015;
@@ -326,6 +394,7 @@ export function AnnotationOverlay({
         let { origX: x, origY: y, origW: w, origH: h } = drag;
         const dx = nx - drag.startNx;
         const dy = ny - drag.startNy;
+        // East/south edge handles expand outward from origin; west/north shift origin to keep opposite edge pinned.
         if (drag.handle.includes('e')) w = Math.max(0.025, drag.origW + dx);
         if (drag.handle.includes('s')) h = Math.max(0.025, drag.origH + dy);
         if (drag.handle.includes('w')) {
@@ -373,6 +442,8 @@ export function AnnotationOverlay({
                   }
                   updateLayer(drag.layerId, { x2: tx, y2: ty });
                 } else {
+                  // Solve normalized chord-perpendicular Bezier offset from the dragged curve midpoint B(0.5),
+                  // snapping near-straight curves (`|offset| < 0.025`) cleanly back to 0.
                   const px1 = subjectBox.imageX + drag.origX1 * subjectBox.imageWidth;
                   const py1 = subjectBox.imageY + drag.origY1 * subjectBox.imageHeight;
                   const px2 = subjectBox.imageX + drag.origX2 * subjectBox.imageWidth;
@@ -404,6 +475,7 @@ export function AnnotationOverlay({
                     targetY: Math.max(0.05, Math.min(0.95, ny)),
                   });
                 } else {
+                  // Convert pointer distance from target lens center in 1× canvas px into normalized radius [0.06..0.28].
                   const targetPxX = subjectBox.imageX + drag.origTargetX * subjectBox.imageWidth;
                   const targetPxY = subjectBox.imageY + drag.origTargetY * subjectBox.imageHeight;
                   const ptrPx = toCanvasCoords(e.clientX, e.clientY);
@@ -423,10 +495,12 @@ export function AnnotationOverlay({
         const el = overlayRef.current;
         if (!el) return;
         const rect = el.getBoundingClientRect();
+        // Scale delta by 2.2 so dragging across the stage reaches [-1..+1] anchor extremes comfortably.
         const dxNorm = ((e.clientX - drag.startClientX) / Math.max(1, rect.width)) * 2.2;
         const dyNorm = ((e.clientY - drag.startClientY) / Math.max(1, rect.height)) * 2.2;
         let nextX = Math.max(-1, Math.min(1, drag.origPosX + (e.shiftKey && Math.abs(dxNorm) < Math.abs(dyNorm) ? 0 : dxNorm)));
         let nextY = Math.max(-1, Math.min(1, drag.origPosY + (e.shiftKey && Math.abs(dyNorm) <= Math.abs(dxNorm) ? 0 : dyNorm)));
+        // Magnetic deadzone around exact canvas center (0, 0) within ±0.03.
         const snapX = Math.abs(nextX) < 0.03;
         const snapY = Math.abs(nextY) < 0.03;
         if (snapX) nextX = 0;
@@ -445,6 +519,8 @@ export function AnnotationOverlay({
       }
 
       if (drag.kind === 'crop-handle') {
+        // Scale client pointer delta against current displayed screen image pixels (`origScreenImgW/H`)
+        // multiplied by `origCrop.{w,h}` so crop handles track the pointer 1:1 in source space.
         const dxCrop = ((e.clientX - drag.startClientX) / Math.max(1, drag.origScreenImgW)) * drag.origCrop.w;
         const dyCrop = ((e.clientY - drag.startClientY) / Math.max(1, drag.origScreenImgH)) * drag.origCrop.h;
         const o = drag.origCrop;
@@ -488,6 +564,11 @@ export function AnnotationOverlay({
     };
   }, [drag, subject.position, subjectBox, updateActiveSubject, updateLayer, canvasWidth, canvasHeight]);
 
+  /**
+   * Handles bare stage pointer-down: initiates subject dragging in `'select'` mode, or spawns
+   * and enters drag-to-size mode for active annotation tools (`arrow`, `text`, `step-badge`,
+   * `loupe`, `spotlight`, `redact`, `rect`, `ellipse`).
+   */
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || isCropping) return;
     if (editingTextId) {
@@ -688,7 +769,7 @@ export function AnnotationOverlay({
     }
   };
 
-  // Live worst-pixel WCAG meter for selected text layer
+  // Live worst-pixel WCAG meter for selected text layer (falls back cleanly when pill covers background)
   const selectedTextWcag = useMemo(() => {
     if (!selectedLayer || selectedLayer.type !== 'text') return null;
     const ctx = displayCanvasRef.current?.getContext('2d');
@@ -708,12 +789,13 @@ export function AnnotationOverlay({
     );
   }, [selectedLayer, subjectBox, displayCanvasRef]);
 
+  // CSS percentage helpers relative to full 1× canvas (`toPct*`) vs active screenshot image (`toImgPct*`).
   const toPctX = (canvasX: number) => `${(canvasX / Math.max(1, canvasWidth)) * 100}%`;
   const toPctY = (canvasY: number) => `${(canvasY / Math.max(1, canvasHeight)) * 100}%`;
   const toImgPctX = (nx: number) => toPctX(subjectBox.imageX + nx * subjectBox.imageWidth);
   const toImgPctY = (ny: number) => toPctY(subjectBox.imageY + ny * subjectBox.imageHeight);
 
-  // Floating mini-toolbar anchor in %
+  // Floating mini-toolbar anchor in % clamped inside 18..82% horizontally and 10..88% vertically so edges stay on-stage.
   const toolbarPos = useMemo(() => {
     if (!selectedLayer) return null;
     let anchorX = 0.5;
@@ -851,6 +933,7 @@ export function AnnotationOverlay({
             const isSelected = selectedLayerIds.includes(layer.id);
 
             if (layer.type === 'arrow') {
+              // Convert normalized endpoints to 1× SVG coordinates and derive Bezier control/midpoint handles.
               const x1 = subjectBox.imageX + layer.x1 * subjectBox.imageWidth;
               const y1 = subjectBox.imageY + layer.y1 * subjectBox.imageHeight;
               const x2 = subjectBox.imageX + layer.x2 * subjectBox.imageWidth;
@@ -860,6 +943,7 @@ export function AnnotationOverlay({
 
               return (
                 <g key={layer.id}>
+                  {/* Wide transparent stroke (28px) provides a generous pointer hit target around thin arrows */}
                   <path
                     d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`}
                     fill="none"
@@ -984,6 +1068,7 @@ export function AnnotationOverlay({
             }
 
             if (layer.type === 'loupe') {
+              // Project loupe source sample point, magnified lens center, and radius scaled against min image side.
               const sx = subjectBox.imageX + layer.sourceX * subjectBox.imageWidth;
               const sy = subjectBox.imageY + layer.sourceY * subjectBox.imageHeight;
               const tx = subjectBox.imageX + layer.targetX * subjectBox.imageWidth;

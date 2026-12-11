@@ -1,3 +1,36 @@
+/**
+ * @module engine/slideRenderer
+ *
+ * Unified Canvas 2D slide composition engine shared by live preview stages and
+ * high-DPI PDF / native-resolution ZIP batch exporters.
+ *
+ * Role in app pipeline:
+ * - Single visual renderer converting a `(CarouselDeck, slideIndex, BrandKit, PlatformSpec)`
+ *   tuple into pixels on a `CanvasRenderingContext2D`, returning `RenderedSlideTelemetry`
+ *   (word/font-size guardrail metrics plus `headlineBox`/`bodyBox` hit regions for click-to-edit).
+ *
+ * Inputs / Outputs:
+ * - Inputs: pre-scaled `CanvasRenderingContext2D`, deck/brand/platform specs, pre-decoded
+ *   `Map<string, HTMLImageElement>` (`preloadDeckImages`), optional `includeSafeZones`,
+ *   and optional `precomputedQr` matrix.
+ * - Outputs: `Promise<RenderedSlideTelemetry>` containing `TypographyGuardrailReport` and
+ *   logical pixel bounding boxes.
+ *
+ * Critical invariants & gotchas:
+ * - Coordinate space: Caller must already configure `ctx.setTransform(dpr, ...)` so drawing
+ *   coordinates operate strictly in logical slide pixels `[0, spec.width] × [0, spec.height]`.
+ * - Compact landscape mode: `spec.height <= 680` (e.g. `x-grid-2x1` 1200×600) tightens margins,
+ *   lowers starting font sizes, suppresses author header/footer chrome, and lays out
+ *   `myth-vs-fact` cards side-by-side (`isSideBySide` also activates for `1:1` square slides).
+ * - Visible slide indexing: Progress indicators (`visibleIndex / totalVisible`) skip `hidden`
+ *   slides so exported decks always show contiguous page counters.
+ * - Panoramic split screenshots: `resolveCoverImage` pairs slide `i` (`spanNextSlide: true`)
+ *   with slide `i + 1`, clipping the left half flush to the right canvas edge and the right
+ *   half flush to `x = 0` for seamless swipe continuity.
+ * - QR pixel snapping: `drawQrMatrix` rounds cumulative module edges (`Math.round(...)`) so
+ *   adjacent dark QR squares never exhibit subpixel anti-aliased hairline gaps.
+ */
+
 import { getFontPairing } from '../presets/themes';
 import { resolveEffectiveTemplate } from '../templates/registry';
 import type { CarouselTemplate } from '../templates/types';
@@ -19,12 +52,22 @@ import {
 } from './qrHelper';
 import { fitStyledTextBlock, type WrappedLine } from './textLayout';
 
+/**
+ * Layout telemetry returned by `renderSlideToCanvas` in logical canvas pixels (`px`).
+ */
 export interface RenderedSlideTelemetry {
+  /** Word-count and resolved font-size guardrail metrics + warnings. */
   report: TypographyGuardrailReport;
+  /** Logical bounding box (`px`) of the rendered headline block for click-to-focus hit-testing. */
   headlineBox?: { x: number; y: number; w: number; h: number };
+  /** Logical bounding box (`px`) of the rendered body/content block for click-to-focus hit-testing. */
   bodyBox?: { x: number; y: number; w: number; h: number };
 }
 
+/**
+ * Pre-decodes all unique avatar and slide screenshot data URLs into `HTMLImageElement`s
+ * keyed by original URL so synchronous `ctx.drawImage` calls never stall mid-render.
+ */
 export async function preloadDeckImages(
   slides: SlideItem[],
   brandKit: BrandKit
@@ -36,6 +79,7 @@ export async function preloadDeckImages(
   }
 
   const map = new Map<string, HTMLImageElement>();
+  // Guard for headless Node/Vitest environments lacking global `Image`
   if (typeof Image === 'undefined') return map;
 
   await Promise.all(
@@ -54,10 +98,18 @@ export async function preloadDeckImages(
   return map;
 }
 
+/**
+ * Selects high-contrast foreground text ink (`#09090B` dark vs `#FFFFFF` white) over a
+ * solid accent fill using relative luminance threshold `0.42`.
+ */
 function getContrastingOnColor(bgHex: string): string {
   return relativeLuminance(bgHex) > 0.42 ? '#09090B' : '#FFFFFF';
 }
 
+/**
+ * Draws a template-styled surface card container (`elevated-shadow`, `outlined`, `glass`, or `flat`)
+ * with rounded corners (`tpl.chrome.cardRadius`) and optional semantic border override.
+ */
 function drawTemplateCard(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -71,6 +123,7 @@ function drawTemplateCard(
   const { surface, border, background } = tpl.palette;
   const isLightTheme = relativeLuminance(background) > 0.4;
 
+  // Fill card body inside `save()`/`restore()` so `shadow*` properties don't leak to border or text draws
   ctx.save();
   if (cardStyle === 'elevated-shadow') {
     ctx.shadowColor = isLightTheme ? 'rgba(15, 23, 42, 0.08)' : 'rgba(0, 0, 0, 0.36)';
@@ -83,6 +136,7 @@ function drawTemplateCard(
   ctx.fill();
   ctx.restore();
 
+  // Stroke border for all card styles except `'flat'` (unless an explicit semantic border like myth/fact is requested)
   if (cardStyle !== 'flat' || overrideBorderColor) {
     ctx.save();
     ctx.strokeStyle = overrideBorderColor ?? border;
@@ -93,6 +147,11 @@ function drawTemplateCard(
   }
 }
 
+/**
+ * Renders pre-wrapped `WrappedLine[]` top-aligned starting at `(startX, startY)`,
+ * painting bold spans with either a translucent `highlighter-pill` backdrop or `accentColor` ink.
+ * Returns the bottom `y` coordinate after the final line.
+ */
 function drawStyledLines(
   ctx: CanvasRenderingContext2D,
   lines: WrappedLine[],
@@ -118,6 +177,7 @@ function drawStyledLines(
       const w = ctx.measureText(txt).width;
 
       if (span.bold && emphasisStyle === 'highlighter-pill') {
+        // Draw soft rounded accent highlight slightly padded behind the bold span while keeping `textColor` legible
         ctx.save();
         ctx.fillStyle = `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, 0.18)`;
         drawRoundedRect(ctx, curX - 4, curY - 1, w + 8, fontSizePx * 1.14, 6);
@@ -138,6 +198,11 @@ function drawStyledLines(
   return curY;
 }
 
+/**
+ * Resolves the showcase image source and horizontal split mode (`'full'`, `'left'`, or `'right'`)
+ * for slide `slideIndex`, supporting 2-slide panoramic splits when the current or previous slide
+ * sets `spanNextSlide = true`.
+ */
 function resolveCoverImage(
   slides: SlideItem[],
   slideIndex: number
@@ -147,6 +212,7 @@ function resolveCoverImage(
   if (current.imageDataUrl) {
     return { src: current.imageDataUrl, half: current.spanNextSlide ? 'left' : 'full' };
   }
+  // If this slide has no image of its own, inherit the right half of the preceding slide's spanning image
   const prev = slideIndex > 0 ? slides[slideIndex - 1] : undefined;
   if (prev?.spanNextSlide && prev.imageDataUrl) {
     return { src: prev.imageDataUrl, half: 'right' };
@@ -154,6 +220,11 @@ function resolveCoverImage(
   return { src: null, half: 'full' };
 }
 
+/**
+ * Draws editor-only diagnostic overlays: translucent red outer unsafe bands, dashed green
+ * safe-zone frame, amber Instagram 3:4 profile grid crop lines (on slide 1 only), and optional
+ * simulated platform UI chrome bars (`showMockUi`). Never rendered during final PDF/ZIP export.
+ */
 function drawSafeZoneOverlay(
   ctx: CanvasRenderingContext2D,
   spec: PlatformSpec,
@@ -163,12 +234,14 @@ function drawSafeZoneOverlay(
   const { width: w, height: h, safeZone } = spec;
   ctx.save();
 
+  // Shade the 4 non-overlapping outer inset bands outside the safe zone
   ctx.fillStyle = 'rgba(244, 63, 94, 0.13)';
   ctx.fillRect(0, 0, w, safeZone.top);
   ctx.fillRect(0, h - safeZone.bottom, w, safeZone.bottom);
   ctx.fillRect(0, safeZone.top, safeZone.left, h - safeZone.top - safeZone.bottom);
   ctx.fillRect(w - safeZone.right, safeZone.top, safeZone.right, h - safeZone.top - safeZone.bottom);
 
+  // Dashed green safe-area boundary
   ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
   ctx.lineWidth = 2;
   ctx.setLineDash([10, 8]);
@@ -179,6 +252,7 @@ function drawSafeZoneOverlay(
     h - safeZone.top - safeZone.bottom
   );
 
+  // Instagram 3:4 profile grid crops only the cover slide (first visible slide) horizontally
   if (safeZone.gridCropSidePx && safeZone.gridCropSidePx > 0 && isFirstVisibleSlide) {
     ctx.strokeStyle = 'rgba(245, 158, 11, 0.95)';
     ctx.lineWidth = 2;
@@ -201,6 +275,7 @@ function drawSafeZoneOverlay(
     );
   }
 
+  // Optional mock platform overlay bars simulating LinkedIn document bar, IG chrome, or X tile border
   if (showMockUi) {
     ctx.setLineDash([]);
     if (spec.id === 'linkedin-4x5' || spec.id === 'universal-1x1') {
@@ -228,6 +303,10 @@ function drawSafeZoneOverlay(
   ctx.restore();
 }
 
+/**
+ * Renders a crisp high-contrast QR matrix inside a white rounded quiet-zone card at `(x, y, sizePx)`.
+ * Snaps module coordinates to integer pixels to prevent subpixel anti-aliased seams.
+ */
 function drawQrMatrix(
   ctx: CanvasRenderingContext2D,
   matrix: QrMatrix,
@@ -235,6 +314,7 @@ function drawQrMatrix(
   y: number,
   sizePx: number
 ): void {
+  // Enforce >=12px (or 8%) white quiet zone around dark modules so mobile cameras decode reliably on dark cards
   const pad = Math.max(12, Math.round(sizePx * 0.08));
   ctx.save();
   ctx.fillStyle = '#FFFFFF';
@@ -250,6 +330,7 @@ function drawQrMatrix(
   const originY = y + pad;
   ctx.fillStyle = '#09090B';
   for (let row = 0; row < matrix.size; row++) {
+    // Round adjacent grid boundaries independently so `x1 - x0` / `y1 - y0` tile without gaps
     const y0 = Math.round(originY + row * cellSize);
     const y1 = Math.round(originY + (row + 1) * cellSize);
     const mh = Math.max(1, y1 - y0);
@@ -264,6 +345,10 @@ function drawQrMatrix(
   ctx.restore();
 }
 
+/**
+ * Draws lightweight skeleton wireframes matching each `SlideArchetype` when a slide
+ * contains zero user-entered text or media (`!hasUserText`), previewing layout structure cleanly.
+ */
 function drawArchetypeWireframe(
   ctx: CanvasRenderingContext2D,
   params: {
@@ -421,6 +506,10 @@ function drawArchetypeWireframe(
   }
 }
 
+/**
+ * Renders a single carousel slide onto a pre-transformed `CanvasRenderingContext2D` in logical
+ * `[0, spec.width] × [0, spec.height]` pixel coordinates and returns typography/hitbox telemetry.
+ */
 export async function renderSlideToCanvas(
   ctx: CanvasRenderingContext2D,
   params: {
@@ -435,15 +524,19 @@ export async function renderSlideToCanvas(
 ): Promise<RenderedSlideTelemetry> {
   const { deck, slideIndex, brandKit, spec, images, includeSafeZones = true, precomputedQr } = params;
   const slide = deck.slides[slideIndex] ?? deck.slides[0]!;
+  // Progress counters are numbered exclusively across visible (`!hidden`) slides
   const visibleSlides = deck.slides.filter((s) => !s.hidden);
   const visibleIndex = Math.max(0, visibleSlides.findIndex((s) => s.id === slide.id));
   const totalVisible = Math.max(1, visibleSlides.length);
 
+  // Merge structural template chrome with active BrandKit palette/texture/font overrides
   const tpl = resolveEffectiveTemplate(deck.templateId, brandKit);
   const { palette, chrome } = tpl;
 
+  // Compute safe interior workspace padding (`24px` extra horizontal cushion inside platform safeZone)
   const w = spec.width;
   const h = spec.height;
+  // Compact 2:1 landscape presets (e.g., X 1200x600 grid) require tighter margins and smaller type
   const isCompactLandscape = spec.height <= 680;
   const padL = spec.safeZone.left + 24;
   const padR = spec.safeZone.right + 24;
@@ -451,6 +544,7 @@ export async function renderSlideToCanvas(
   const padB = spec.safeZone.bottom + (isCompactLandscape ? 12 : 24);
   const contentW = w - padL - padR;
 
+  // Prepend custom uploaded font families ahead of the curated Google Fonts stack
   const pairing = getFontPairing(chrome.fontPairingId);
   const headingFont = brandKit.customHeadingFont?.name
     ? `"${brandKit.customHeadingFont.name}", ${pairing.headingFont}`
@@ -459,6 +553,7 @@ export async function renderSlideToCanvas(
     ? `"${brandKit.customBodyFont.name}", ${pairing.bodyFont}`
     : pairing.bodyFont;
 
+  // Bind Canvas `ctx.measureText` to font-specific measurement callbacks for `fitStyledTextBlock`
   const measureWithFont =
     (fontFamily: string) =>
     (text: string, sizePx: number, bold: boolean): number => {
@@ -466,6 +561,7 @@ export async function renderSlideToCanvas(
       return ctx.measureText(text).width;
     };
 
+  // Layer 1: Backdrop fill + procedural texture
   drawSlideBackground(ctx, w, h, {
     backgroundColor: palette.background,
     backgroundEnd: palette.backgroundEnd,
@@ -479,6 +575,7 @@ export async function renderSlideToCanvas(
   const accentRgb = parseHexRgb(palette.accent) ?? { r: 79, g: 70, b: 229 };
   const mutedText = `rgba(${textRgb.r}, ${textRgb.g}, ${textRgb.b}, 0.68)`;
 
+  // Layer 2: Optional author identity header (suppressed on compact 2:1 tiles and CTA slides)
   let topContentY = padT;
   const hasBrandAuthor = Boolean(
     brandKit.avatarDataUrl || brandKit.displayName.trim() || brandKit.handle.trim()
@@ -490,6 +587,7 @@ export async function renderSlideToCanvas(
     const avatarSize = 48;
     const avatarImg = brandKit.avatarDataUrl ? images.get(brandKit.avatarDataUrl) : undefined;
     if (avatarImg) {
+      // Clip uploaded avatar square into a circular portrait badge
       ctx.save();
       ctx.beginPath();
       ctx.arc(padL + avatarSize / 2, padT + avatarSize / 2, avatarSize / 2, 0, Math.PI * 2);
@@ -497,6 +595,7 @@ export async function renderSlideToCanvas(
       ctx.drawImage(avatarImg, padL, padT, avatarSize, avatarSize);
       ctx.restore();
     } else if (brandKit.displayName.trim()) {
+      // Draw initial monogram badge when author name exists without an avatar image
       ctx.fillStyle = palette.accent;
       ctx.beginPath();
       ctx.arc(padL + avatarSize / 2, padT + avatarSize / 2, avatarSize / 2, 0, Math.PI * 2);
@@ -533,6 +632,7 @@ export async function renderSlideToCanvas(
     topContentY += avatarSize + 30;
   }
 
+  // Detect blank starter slides so we render subtle wireframe skeletons instead of empty frames
   const hasUserText = Boolean(
     slide.eyebrow.trim() ||
       slide.headline.trim() ||
@@ -548,6 +648,7 @@ export async function renderSlideToCanvas(
       slide.checklistItems.some((c) => c.trim().length > 0)
   );
 
+  // Reserve vertical footer slot for progress indicator + swipe cue / author footer
   const footerH = isCompactLandscape ? 36 : 58;
   const contentBottomY = h - padB - footerH;
   const availH = Math.max(200, contentBottomY - topContentY);
@@ -557,6 +658,7 @@ export async function renderSlideToCanvas(
   let headlineBox: RenderedSlideTelemetry['headlineBox'];
   let bodyBox: RenderedSlideTelemetry['bodyBox'];
 
+  /** Renders uppercased eyebrow kicker per template style and returns updated Y cursor. */
   const drawEyebrow = (y: number, label: string): number => {
     if (!label.trim()) return y;
     const text = label.toUpperCase();
@@ -587,6 +689,7 @@ export async function renderSlideToCanvas(
     return y + 48;
   };
 
+  /** Renders numeric slide badge (`01`, `/01`, etc.) per template style and returns updated Y cursor. */
   const drawIndex = (y: number, label: string): number => {
     if (!label.trim() || isCompactLandscape) return y;
     if (chrome.indexStyle === 'boxed-mono') {
@@ -628,11 +731,13 @@ export async function renderSlideToCanvas(
     return y + 86;
   };
 
+  // Guardrail warning thresholds vs auto-fit search lower bounds (`autoFitText` allows shrinking further to prevent clipping)
   const minFloorHeading = 36;
   const minFloorBody = 24;
   const bodyMinSearch = deck.autoFitText ? 18 : 26;
   const headMinSearch = deck.autoFitText ? 30 : 40;
 
+  // Layer 3: Archetype-specific content layout
   if (!hasUserText) {
     drawArchetypeWireframe(ctx, {
       archetype: slide.archetype,
@@ -648,6 +753,7 @@ export async function renderSlideToCanvas(
     headlineBox = { x: padL, y: topContentY, w: contentW, h: availH * 0.4 };
     bodyBox = { x: padL, y: topContentY + availH * 0.4, w: contentW, h: availH * 0.4 };
   } else if (slide.archetype === 'cover-hook') {
+    // Cover Hook: vertically biased slightly above center (0.44 slack) for visual breathing room
     const headFit = fitStyledTextBlock({
       text: slide.headline,
       startFontPx: isCompactLandscape ? 54 : 76,
@@ -707,6 +813,7 @@ export async function renderSlideToCanvas(
       chrome.emphasisStyle
     );
   } else if (slide.archetype === 'big-stat') {
+    // Big Stat: oversized hero numeral (`92px`/`136px`) followed by headline, body, and bottom attribution
     const statPx = isCompactLandscape ? 92 : 136;
     const headFit = fitStyledTextBlock({
       text: slide.headline,
@@ -801,6 +908,7 @@ export async function renderSlideToCanvas(
     );
     y += 22;
 
+    // Myth vs Fact: side-by-side columns on compact 2:1 or 1:1 canvases; stacked rows on tall 4:5 / 3:4
     const remH = Math.max(160, contentBottomY - y);
     const gap = 20;
     const isSideBySide = isCompactLandscape || spec.ratioLabel === '1:1';
@@ -825,6 +933,7 @@ export async function renderSlideToCanvas(
       lineHeightRatio: 1.35,
       measure: measureWithFont(bodyFont),
     });
+    // Report the tighter of the two comparison panels to guardrail telemetry
     resolvedBodyPx = Math.min(mythFit.fontSizePx, factFit.fontSizePx);
 
     const drawCompareCard = (
@@ -863,6 +972,7 @@ export async function renderSlideToCanvas(
     );
     bodyBox = { x: padL, y, w: contentW, h: remH };
   } else if (slide.archetype === 'quote-callout') {
+    // Quote Callout: centered surface card with left accent bar, oversized opening quote mark, and author line
     const headFit = fitStyledTextBlock({
       text: slide.headline,
       startFontPx: isCompactLandscape ? 40 : 54,
@@ -960,6 +1070,7 @@ export async function renderSlideToCanvas(
     );
     y += 24;
 
+    // Checklist: cap visible items at 5 cards so rows stay legible within mobile height budgets
     const items = slide.checklistItems.filter((c) => c.trim().length > 0).slice(0, 5);
     const remH = Math.max(180, contentBottomY - y);
     const rowGap = 14;
@@ -1010,6 +1121,7 @@ export async function renderSlideToCanvas(
     resolvedBodyPx = items.length > 0 ? minItemFont : 28;
     bodyBox = { x: padL, y, w: contentW, h: remH };
   } else if (slide.archetype === 'image-showcase') {
+    // Image Showcase: supports full-frame contain-fit OR 2-slide seamless panoramic split (`spanNextSlide`)
     const cover = resolveCoverImage(deck.slides, slideIndex);
     const img = cover.src ? images.get(cover.src) : undefined;
     const isPanoramicSlice = cover.half === 'left' || cover.half === 'right';
@@ -1042,6 +1154,7 @@ export async function renderSlideToCanvas(
     );
     y += 20;
 
+    // Bleed frame to right edge on `'left'` slice and from `x = 0` on `'right'` slice so adjacent slides stitch cleanly
     const frameX = cover.half === 'right' ? 0 : padL;
     const frameW =
       cover.half === 'left' ? w - padL : cover.half === 'right' ? w - padR : contentW;
@@ -1055,6 +1168,7 @@ export async function renderSlideToCanvas(
 
     if (img) {
       if (cover.half === 'left') {
+        // Left slice: crop `[0, naturalWidth/2]` and right-align against the slide seam
         const halfImgW = img.naturalWidth / 2;
         const scale = Math.min(frameW / halfImgW, frameH / img.naturalHeight);
         const dw = halfImgW * scale;
@@ -1071,12 +1185,14 @@ export async function renderSlideToCanvas(
           dh
         );
       } else if (cover.half === 'right') {
+        // Right slice: crop `[naturalWidth/2, naturalWidth]` and left-align at `x = 0` to meet previous slide's right edge
         const halfImgW = img.naturalWidth / 2;
         const scale = Math.min(frameW / halfImgW, frameH / img.naturalHeight);
         const dw = halfImgW * scale;
         const dh = img.naturalHeight * scale;
         ctx.drawImage(img, halfImgW, 0, halfImgW, img.naturalHeight, 0, y + (frameH - dh) / 2, dw, dh);
       } else {
+        // Standard single-slide contain-fit centered inside the showcase frame
         const scale = Math.min(frameW / img.naturalWidth, frameH / img.naturalHeight);
         const dw = img.naturalWidth * scale;
         const dh = img.naturalHeight * scale;
@@ -1101,12 +1217,14 @@ export async function renderSlideToCanvas(
     }
     bodyBox = { x: padL, y: y + frameH, w: contentW, h: captionH };
   } else if (slide.archetype === 'cta-qr') {
+    // CTA + QR: builds optional UTM-tagged URL for QR scanning while keeping displayed text URL clean
     const trackedUrl = buildTrackedCtaUrl(
       slide.ctaUrl,
       deck.platformId,
       deck.title || 'carousel',
       slide.trackWithDistriDash
     );
+    // Reuse precomputed QR matrix from preview stage when supplied (`!== undefined`) to avoid async flicker
     const qrMatrix =
       slide.ctaShowQr && trackedUrl
         ? precomputedQr !== undefined
@@ -1155,6 +1273,7 @@ export async function renderSlideToCanvas(
       (bodyBlockH > 0 ? 16 + bodyBlockH : 0) +
       28 +
       desiredCardH;
+    // Distribute 35% of remaining vertical slack above the CTA block to keep card visually balanced
     const verticalSlack = Math.max(0, availH - estTotalH);
     let y = topContentY + (isCompactLandscape ? 2 : Math.round(verticalSlack * 0.35));
 
@@ -1278,6 +1397,7 @@ export async function renderSlideToCanvas(
     if (qrMatrix && qrSize > 80) {
       drawQrMatrix(ctx, qrMatrix, qx, qy, qrSize);
     } else if (slide.ctaShowQr && qrSize > 80) {
+      // Dashed prompt box when QR toggle is enabled but no URL has been entered yet
       ctx.save();
       ctx.strokeStyle = `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, 0.45)`;
       ctx.lineWidth = 2;
@@ -1360,10 +1480,11 @@ export async function renderSlideToCanvas(
     }
   }
 
-  // Template-driven Progress Indicator & Swipe Cue
+  // Layer 4: Template-driven Progress Indicator & Swipe Cue
   const footerY = h - padB - (isCompactLandscape ? 22 : 34);
   if (deck.showProgressBar && totalVisible > 1) {
     if (chrome.progressStyle === 'segmented-dots') {
+      // Cap dots at 12 so very long decks stay within left footer bounds
       const dotR = 4.5;
       const gap = 14;
       for (let i = 0; i < Math.min(12, totalVisible); i++) {
@@ -1405,6 +1526,7 @@ export async function renderSlideToCanvas(
     }
   }
 
+  // Right-side footer shows "SWIPE →" on intermediate slides, falling back to author handle on the final slide
   if (deck.showSwipeCue && visibleIndex < totalVisible - 1) {
     const cueLabel = 'Swipe →';
     ctx.font = `700 17px ${bodyFont}`;
@@ -1434,10 +1556,12 @@ export async function renderSlideToCanvas(
     ctx.textAlign = 'left';
   }
 
+  // Layer 5: Editor-only safe-zone and mock-platform overlays (disabled during final PDF/ZIP export)
   if (includeSafeZones && deck.showSafeZones) {
     drawSafeZoneOverlay(ctx, spec, visibleIndex === 0, deck.showMockPlatformUi);
   }
 
+  // Layer 6: Compute density and minimum-legibility guardrail warnings
   const wordCount = countDeckWords(slide);
   const coverWordCount =
     slide.archetype === 'cover-hook'

@@ -1,3 +1,27 @@
+/**
+ * @module StageCanvas
+ * Interactive preview stage coordinating Canvas 2D/WebGL2 rendering, DPI scaling, and overlays.
+ *
+ * Role in app pipeline:
+ * - Renders the live scene (`renderScene`) for `'screenshot'`, `'code'`, `'multi'`, and `'motion'`
+ *   modes inside a scrollable dotted-grid studio viewport.
+ * - Composes three aligned DOM/SVG layers over the `<canvas>` preview container:
+ *   1. `SafeZoneOverlay` (`z-10`, pointer-events-none platform guides).
+ *   2. `AnnotationOverlay` (`z-20`, vector selection/drag/crop/WCAG handles in `screenshot`/`code`).
+ *   3. Floating HUD chrome (`showSampleHint`, Motion play/pause pill, bottom-left telemetry,
+ *      `BottomAnnotateDock`, and `PeakEndToast`).
+ *
+ * Coordinate Spaces & Scaling Invariants:
+ * - Logical canvas size (`subjectBox.canvasWidth × subjectBox.canvasHeight`) is computed at `1×`.
+ * - CSS display frame size (`cssFrame.width × cssFrame.height` in CSS px) scales logical size by
+ *   `fitScale` (fitting inside `viewportSize` minus `padX=48` / `padY=64`) or fixed `zoomUi` (`1`/`2`).
+ * - Canvas backing-store pixel dimensions multiply logical size by
+ *   `renderScale = Math.min(2.5, Math.max(0.5, cssFrame.scale * dpr))` where `dpr <= 3`.
+ *   Keeping `renderScale` capped at `2.5` ensures crisp Retina previews without stalling interactive
+ *   pointer drags on 4K/3x displays; full `1×..4×` exports run in `exportPipeline`.
+ * - The preview container uses `m-auto` inside a `flex overflow-auto` parent rather than
+ *   `items-center justify-center`, preventing top/left scroll clipping at `100%`/`200%` zoom.
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Play, Pause, Sparkles, X } from 'lucide-react';
 import type { LoadedAssetEntry } from '../engine/renderer2d';
@@ -11,16 +35,27 @@ import { BottomAnnotateDock } from './BottomAnnotateDock';
 import { PeakEndToast } from './PeakEndToast';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
 
+/** Props for {@link StageCanvas}. */
 interface StageCanvasProps {
+  /** Map of decoded source images and `<video>` elements keyed by `assetId`. */
   assets: Map<string, LoadedAssetEntry>;
+  /** Shiki-rendered offscreen `<canvas>` used as the subject image when `doc.mode === 'code'`. */
   codeCanvas: HTMLCanvasElement | null;
+  /** Decoded custom wallpaper image for `background.mode === 'wallpaper'`. */
   customWallpaper: CanvasImageSource | null;
+  /** Triggers the hidden logo uploader `<input>` in `App.tsx`. */
   onAddLogoClick: () => void;
+  /** Copies shareable `#hash` style URL when triggered from `PeakEndToast`. */
   onCopyStyleLink: () => void;
+  /** Confirmation state passed through to `PeakEndToast`. */
   styleLinkCopied: boolean;
+  /** Opens main image replacement picker from the cold-start sample banner. */
   onUploadClick: () => void;
 }
 
+/**
+ * Responsive stage canvas host managing live 2D/WebGL2 drawing, motion rAF playback, and stage HUDs.
+ */
 export function StageCanvas({
   assets,
   codeCanvas,
@@ -36,12 +71,14 @@ export function StageCanvas({
   const stageViewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 920, height: 620 });
+  // Cap DPR at 3 so ultra-dense mobile viewports do not blow up live canvas backing-store budgets.
   const [dpr, setDpr] = useState(() =>
     typeof window !== 'undefined' ? Math.min(3, window.devicePixelRatio || 1) : 1
   );
   const motionPlaying = doc.ui.motionPlaying;
   const motionProgress = doc.ui.motionProgress;
 
+  // In Code mode, override natural dimensions & reset crop to reflect the dynamic `codeCanvas` bounds.
   const activeSubject = useMemo(() => {
     const base = doc.subjects.find((s) => s.id === doc.ui.activeSubjectId) ?? doc.subjects[0]!;
     if (doc.mode === 'code' && codeCanvas) {
@@ -55,6 +92,7 @@ export function StageCanvas({
     return base;
   }, [doc.subjects, doc.ui.activeSubjectId, doc.mode, codeCanvas]);
 
+  // Compute logical 1× layout box shared by canvas rendering, SafeZoneOverlay, and AnnotationOverlay.
   const subjectBox = useMemo(
     () => computeSubjectLayout(activeSubject, doc, 1),
     [activeSubject, doc]
@@ -76,6 +114,7 @@ export function StageCanvas({
     return () => ro.disconnect();
   }, []);
 
+  // Re-bind media query whenever `dpr` changes so dragging browser windows between 1x/2x monitors updates sharply.
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
     const updateDpr = () => setDpr(Math.min(3, window.devicePixelRatio || 1));
@@ -88,7 +127,7 @@ export function StageCanvas({
     };
   }, [dpr]);
 
-  // Motion mode live preview rAF loop
+  // Motion mode live preview rAF loop: resumes seamlessly from `motionProgress` after pausing/scrubbing.
   useEffect(() => {
     if (doc.mode !== 'motion' || !motionPlaying) return;
     let rafId = 0;
@@ -104,7 +143,7 @@ export function StageCanvas({
     return () => cancelAnimationFrame(rafId);
   }, [doc.mode, doc.motion.durationSec, motionPlaying, setUi]);
 
-  // Compute CSS preview frame size inside available viewport
+  // Compute CSS preview frame size inside available viewport (subtracting `p-6` 24px*2 padding + vertical HUD margin).
   const cssFrame = useMemo(() => {
     const padX = 48;
     const padY = 64;
@@ -130,7 +169,7 @@ export function StageCanvas({
     );
   }, [doc.mode, doc.motion.preset, doc.motion.durationSec, doc.motion.zoomEvents, motionProgress]);
 
-  // Execute live 2D / WebGL2 Stage render
+  // Execute live 2D / WebGL2 Stage render into backing-store resolution `[0.5..2.5] × logical size`.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -146,6 +185,7 @@ export function StageCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    // Only engage the WebGL2 3D quad perspective + ACES glare shader when pitch/yaw tilt is active.
     renderScene(ctx, doc, assets, {
       scale: renderScale,
       codeCanvas,
@@ -238,6 +278,7 @@ export function StageCanvas({
           aria-label="Screenshot studio stage canvas"
         />
 
+        {/* Platform crop & UI danger zone guide layer (`z-10`, pointer-events-none) */}
         <SafeZoneOverlay
           visible={doc.canvas.showSafeZones}
           presetId={doc.canvas.presetId}
@@ -245,6 +286,7 @@ export function StageCanvas({
           canvasHeight={subjectBox.canvasHeight}
         />
 
+        {/* Interactive annotation & crop layer (`z-20`, active in Screenshot and Code modes) */}
         {(doc.mode === 'screenshot' || doc.mode === 'code') && (
           <AnnotationOverlay
             canvasWidth={subjectBox.canvasWidth}
@@ -307,7 +349,7 @@ export function StageCanvas({
         )}
       </div>
 
-      {/* Floating Annotate Dock (Screenshot & Code modes) */}
+      {/* Floating Annotate Dock (Screenshot & Code modes, hidden while cropping) */}
       {(doc.mode === 'screenshot' || doc.mode === 'code') && !doc.ui.isCropping && (
         <div className="pointer-events-none absolute right-0 bottom-3 left-0 z-30 flex justify-center px-3">
           <div className="pointer-events-auto">

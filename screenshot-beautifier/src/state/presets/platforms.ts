@@ -1,11 +1,34 @@
+/**
+ * @module state/presets/platforms
+ *
+ * Output canvas dimension presets, store compliance flags, file-size budgets, and
+ * safe/danger zone overlay definitions across Social, Dev & Web, and App Store targets.
+ *
+ * Role in app pipeline:
+ * - Queried by `state/store.ts` (`applyPlatformPreset`) to reconfigure canvas dimensions,
+ *   toggle `exportPrefs.noAlpha24Bit`, and initialize `exportPrefs.targetMaxBytes`.
+ * - Queried by `engine/geometry.ts` (`computeSubjectLayout`) to determine fixed vs
+ *   auto-fit canvas dimensions.
+ * - Rendered on top of the editor preview when `doc.canvas.showSafeZones` is enabled.
+ *
+ * Critical Invariants & Gotchas:
+ * - The `'auto'` preset uses `width: 0, height: 0` as a sentinel telling
+ *   `computeSubjectLayout` to hug the subject's natural cropped dimensions + padding
+ *   (enabling Pixel-Exact 1:1 blitting).
+ * - Presets with `requireNoAlpha: true` (Apple App Store & Google Play) reject
+ *   transparent exports (`Color Type 2` 24-bit RGB PNG enforced in `exportPipeline.ts`).
+ * - `safeZones` coordinates (`xPct..hPct`) are normalized `[0, 1]` canvas fractions.
+ */
 import type { PlatformPreset } from '../../types/studio';
 
+/** Ordered catalog of platform output targets grouped by distribution channel. */
 export const PLATFORM_PRESETS: PlatformPreset[] = [
   {
     id: 'auto',
     label: 'Auto (Fit Shot)',
     shortLabel: 'Auto',
     category: 'Dev & Web',
+    // Zero sentinel instructs `computeSubjectLayout` to derive canvas size dynamically from subject + padding
     width: 0,
     height: 0,
     ratioLabel: 'Native',
@@ -69,6 +92,7 @@ export const PLATFORM_PRESETS: PlatformPreset[] = [
         xPct: 0,
         yPct: 0,
         wPct: 1,
+        // 60px / 500px = 0.12 top responsive crop margin
         hPct: 0.12,
         kind: 'danger',
         detail: 'Top 60px may crop across viewports',
@@ -153,6 +177,7 @@ export const PLATFORM_PRESETS: PlatformPreset[] = [
     height: 720,
     ratioLabel: '16:9',
     note: 'Target < 2 MB; clears duration & New badges',
+    // YouTube Studio rejects thumbnails >= 2 MB
     maxRecommendedBytes: 2_000_000,
     safeZones: [
       {
@@ -265,6 +290,10 @@ export const PLATFORM_PRESETS: PlatformPreset[] = [
   },
 ];
 
+/**
+ * Resolves a `PlatformPreset` by ID, falling back to `'auto'` (`PLATFORM_PRESETS[0]`)
+ * if a persisted/shared ID is missing or deprecated.
+ */
 export function findPlatformPreset(id: string): PlatformPreset {
   return PLATFORM_PRESETS.find((p) => p.id === id) ?? PLATFORM_PRESETS[0]!;
 }

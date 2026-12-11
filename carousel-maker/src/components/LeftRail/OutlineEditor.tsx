@@ -1,3 +1,29 @@
+/**
+ * @module OutlineEditor
+ *
+ * Role in app pipeline:
+ *   Primary slide-content authoring form inside the left-rail "Write" tab.
+ *   Binds the currently selected `SlideItem` (`deck.activeSlideId`) to archetype-specific
+ *   editors (`cover-hook`, `classic-point`, `big-stat`, `myth-vs-fact`, `quote-callout`,
+ *   `checklist`, `image-showcase`, `cta-qr`), deck title metadata, quick importer modals
+ *   (`Blueprints`, `Markdown`, `BYO AI`, `CSV`), and live Canvas guardrail telemetry.
+ *
+ * Inputs / Outputs:
+ *   - Reads `deck`, `brandKits`, and `ui.focusField` from `useCarouselStore`.
+ *   - Consumes `guardrailReport: TypographyGuardrailReport | null` computed by `SlideStage`.
+ *   - Emits slide mutations via `updateActiveSlide`, `addSlide`, `duplicateSlide`, `deleteSlide`.
+ *
+ * Critical Invariants & Gotchas:
+ *   - Inline accent markup uses `**phrase**`; `wrapSelectionBold` injects `**...**` around the
+ *     current textarea selection (or `'key phrase'` if collapsed) for `textLayout.ts` parsing.
+ *   - `ui.focusField` acts as a one-shot command signal from canvas click hit-testing in
+ *     `SlideStage.tsx`; the effect immediately focuses the matching `<textarea>` and clears `focusField`.
+ *   - Checklist rows cap at 5 items; pressing `Enter` navigates to the next input or appends a row
+ *     using a 20ms timeout so React mounts the new `<input>` ref before calling `.focus()`.
+ *   - On `image-showcase`, enabling `spanNextSlide` renders the left half of `imageDataUrl` on the
+ *     current slide and automatically maps the right half onto `slideIndex + 1` in `slideRenderer.ts`.
+ */
+
 import {
   AlertTriangle,
   BarChart3,
@@ -28,6 +54,7 @@ import { fileToBase64DataUrl } from '../../state/persistence';
 import { useCarouselStore } from '../../state/store';
 import type { SlideArchetype, TypographyGuardrailReport } from '../../types/carousel';
 
+/** Ordered archetype buttons exposed in the quick layout switcher grid. */
 const QUICK_ARCHETYPES: Array<{ id: SlideArchetype; label: string; icon: typeof LayoutGrid }> = [
   { id: 'cover-hook', label: 'Cover', icon: LayoutGrid },
   { id: 'classic-point', label: 'Point', icon: ListOrdered },
@@ -39,10 +66,16 @@ const QUICK_ARCHETYPES: Array<{ id: SlideArchetype; label: string; icon: typeof 
   { id: 'cta-qr', label: 'CTA + QR', icon: QrCode },
 ];
 
+/** Props accepted by {@link OutlineEditor}. */
 interface OutlineEditorProps {
+  /** Latest typography auto-fit and word-count diagnostics from the live Canvas stage. */
   guardrailReport: TypographyGuardrailReport | null;
 }
 
+/**
+ * Form editor for the active carousel slide, quick archetype switching, importer launch,
+ * tracked CTA/QR configuration, and live LinkedIn typography guardrail indicators.
+ */
 export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
   const deck = useCarouselStore((s) => s.deck);
   const brandKits = useCarouselStore((s) => s.brandKits);
@@ -55,6 +88,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
   const setDeck = useCarouselStore((s) => s.setDeck);
   const setUi = useCarouselStore((s) => s.setUi);
 
+  // Store guarantees >= 1 BrandKit and >= 1 SlideItem; clamp active index safely >= 0.
   const activeKit = brandKits.find((k) => k.id === deck.brandKitId) ?? brandKits[0]!;
   const activeSlideIdx = Math.max(
     0,
@@ -68,6 +102,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
   const checklistRefs = useRef<Array<HTMLInputElement | null>>([]);
   const [copiedCta, setCopiedCta] = useState(false);
 
+  // Consume one-shot focus requests emitted when the user clicks headline/body regions on Canvas.
   useEffect(() => {
     if (focusField === 'headline') {
       headlineRef.current?.focus();
@@ -78,6 +113,10 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
     }
   }, [focusField, setUi]);
 
+  /**
+   * Wraps the currently highlighted substring in `headline` or `body` with `**...**`
+   * accent markers (or inserts `**key phrase**` at the caret when no text is selected).
+   */
   const wrapSelectionBold = (field: 'headline' | 'body') => {
     const el = field === 'headline' ? headlineRef.current : bodyRef.current;
     const current = slide[field];
@@ -89,6 +128,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
     updateActiveSlide({ [field]: next });
   };
 
+  // Compute live destination URL encoded into the CTA QR matrix (adds UTM params when tracking is on).
   const trackedCta = buildTrackedCtaUrl(
     slide.ctaUrl,
     deck.platformId,
@@ -96,6 +136,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
     slide.trackWithDistriDash
   );
 
+  /** Converts a local screenshot/graphic upload into a Base64 data URL stored on the active slide. */
   const handleSlideImageUpload = async (file: File | undefined) => {
     if (!file) return;
     const base64 = await fileToBase64DataUrl(file);
@@ -103,6 +144,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
   };
 
   const wordCount = guardrailReport?.wordCount ?? 0;
+  // Strip `**` accent markers before counting headline words against the 8-word cover hook target.
   const coverWords = slide.headline.replace(/\*\*/g, '').trim().split(/\s+/).filter(Boolean).length;
 
   return (
@@ -458,6 +500,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
           </div>
         )}
 
+        {/* Archetype-specific primary body region: Compare cards | Checklist | Image upload | Prose body */}
         {slide.archetype === 'myth-vs-fact' ? (
           <div className="space-y-2.5">
             <div>
@@ -576,6 +619,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
                       checklistRefs.current[idx + 1]?.focus();
                     } else if (slide.checklistItems.length < 5) {
                       updateActiveSlide({ checklistItems: [...slide.checklistItems, ''] });
+                      // Defer focus until React commits the newly appended input element ref.
                       setTimeout(() => checklistRefs.current[idx + 1]?.focus(), 20);
                     }
                   }}
@@ -616,6 +660,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
               <Upload className="h-3.5 w-3.5" />
               <span>{slide.imageDataUrl ? 'Replace Screenshot / Graphic' : 'Upload Image (Base64 Local)'}</span>
             </button>
+            {/* Hidden image file picker; cleared after read so replacing with a modified file works */}
             <input
               id="slide-image-upload"
               name="slide-image-upload"
@@ -629,6 +674,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
               }}
             />
 
+            {/* Panoramic split toggle: renderer crops left 50% here and right 50% onto next slide */}
             <label className="flex items-center justify-between text-[11px]">
               <span style={{ color: 'var(--text-secondary)' }}>Span Panoramic Across Next Slide</span>
               <input
@@ -798,6 +844,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
               </span>
             </label>
 
+            {/* Tracked URL preview + copy action when destination URL is non-empty */}
             {trackedCta ? (
               <div className="space-y-1 text-[10px]">
                 <div className="flex items-center justify-between gap-2">
@@ -854,6 +901,7 @@ export function OutlineEditor({ guardrailReport }: OutlineEditorProps) {
             border: '1px solid var(--border-hairline)',
           }}
         >
+          {/* Word-count & auto-fitted font-size telemetry pills (floors: 36px heading, 24px body) */}
           <div className="flex flex-wrap items-center gap-2">
             <span
               className="font-mono-num rounded px-1.5 py-0.5 text-[10px] font-medium"

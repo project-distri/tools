@@ -1,3 +1,15 @@
+/**
+ * @module video.worker
+ * Deterministic Offline Motion Animator & MP4 / WebM / GIF Exporter.
+ *
+ * Architectural Role:
+ * - Powers both real-time motion keyframe evaluation (`computeMotionFrameTransform`) used by
+ *   `MotionTimeline.tsx` AND offline frame-by-frame video/GIF rendering (`exportMotionVideoOrGif`).
+ * - Stepping offline frame timestamps (`timestamp = i * frameDurationUs`) completely avoids
+ *   dropped frames or variable timing jitter inherent to `canvas.captureStream() + MediaRecorder`.
+ * - MP4 / WebM use browser WebCodecs (`VideoEncoder` + `VideoFrame`) muxed cleanly in-memory
+ *   via `mediabunny`; GIF uses quantized `rgb565` palettes via `gifenc`.
+ */
 import {
   BufferTarget,
   EncodedPacket,
@@ -11,6 +23,15 @@ import type { MotionPresetId, StudioDocumentState, VideoMotionState } from '../t
 import { renderScene, type LoadedAssetEntry } from '../engine/renderer2d';
 import { renderWebglTiltedQuad } from '../engine/webglTilt';
 
+/**
+ * Evaluates normalized animation progress (`0..1`) + keyframe zoom pulses into per-frame
+ * subject offsets, scale multipliers, and perspective 3D tilt deltas consumed by `renderer2d`.
+ *
+ * @param preset - Active motion preset (`float`, `tilt-reveal`, `punch-zoom`, `scroll-pan`, `soft-reveal`).
+ * @param progress - Normalized loop progress `[0, 1)`.
+ * @param durationSec - Total loop duration in seconds (used to match `zoomEvents` timestamps).
+ * @param zoomEvents - User-placed spotlight zoom keyframes (`timeSec`, `durationSec`, `scale`, `x`, `y`).
+ */
 export function computeMotionFrameTransform(
   preset: MotionPresetId,
   progress: number,
@@ -23,9 +44,11 @@ export function computeMotionFrameTransform(
   tiltXDelta?: number;
   tiltYDelta?: number;
 } {
+  // Cubic ease-out clamped early (at progress ~0.71) so hero settle feels decisive
   const easeOnce = 1 - Math.pow(1 - Math.min(1, progress * 1.4), 3);
   const timeSec = progress * durationSec;
 
+  // Evaluate active ScreenStudio-style zoom keyframes; envelope peaks smoothly mid-event via sin(pi*t)
   let zoomScale = 1;
   let panDx = 0;
   let panDy = 0;
@@ -34,6 +57,7 @@ export function computeMotionFrameTransform(
       const local = (timeSec - ev.timeSec) / Math.max(0.1, ev.durationSec);
       const env = Math.sin(local * Math.PI);
       zoomScale = Math.max(zoomScale, 1 + (ev.scale - 1) * env);
+      // Pan toward zoomed target point `(ev.x, ev.y)` relative to center `(0.5, 0.5)`
       panDx = -(ev.x - 0.5) * 0.28 * env;
       panDy = -(ev.y - 0.5) * 0.28 * env;
     }
@@ -41,6 +65,7 @@ export function computeMotionFrameTransform(
 
   switch (preset) {
     case 'float':
+      // Smooth seamless vertical bobbing + subtle yaw oscillation over full 2π cycle
       return {
         dx: panDx,
         dy: Math.sin(progress * Math.PI * 2) * 0.045 + panDy,
@@ -48,6 +73,7 @@ export function computeMotionFrameTransform(
         tiltYDelta: Math.sin(progress * Math.PI * 2) * 3,
       };
     case 'tilt-reveal':
+      // Enters slightly zoomed out & angled, rotating smoothly into resting orientation
       return {
         dx: panDx,
         dy: panDy,
@@ -56,6 +82,7 @@ export function computeMotionFrameTransform(
         tiltYDelta: (1 - easeOnce) * -16,
       };
     case 'punch-zoom': {
+      // Linear triangle envelope: swells cleanly to +6% mid-clip then settles back
       const ease = progress < 0.5 ? progress * 2 : 2 - progress * 2;
       return {
         dx: panDx,
@@ -64,12 +91,14 @@ export function computeMotionFrameTransform(
       };
     }
     case 'scroll-pan':
+      // Gentle horizontal dolly sweep while oversized (`1.08x`) to keep edges framed
       return {
         dx: (0.5 - progress) * 0.16 + panDx,
         dy: panDy,
         scaleMult: 1.08 * zoomScale,
       };
     case 'soft-reveal': {
+      // Rises upward gently into final vertical lock
       const ease = Math.min(1, progress * 1.6);
       return {
         dx: panDx,
@@ -82,10 +111,15 @@ export function computeMotionFrameTransform(
   }
 }
 
+/** Runtime feature detection for hardware/software WebCodecs video encoding APIs. */
 export function isWebCodecsVideoSupported(): boolean {
   return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
 }
 
+/**
+ * Probes supported H.264 (`.mp4`) or VP9/VP8 (`.webm`) encoder configurations in descending
+ * capability order, forcing even pixel dimensions required by YUV 4:2:0 chroma subsampling.
+ */
 async function resolveSupportedVideoConfig(
   format: 'mp4' | 'webm',
   width: number,
@@ -94,9 +128,10 @@ async function resolveSupportedVideoConfig(
 ): Promise<VideoEncoderConfig | null> {
   if (!isWebCodecsVideoSupported()) return null;
 
-  // Enforce even dimensions for H.264/VP9 chroma planes
+  // Enforce even dimensions required by H.264/VP9 4:2:0 macroblock alignment
   const evenW = width % 2 === 0 ? width : width - 1;
   const evenH = height % 2 === 0 ? height : height - 1;
+  // Target crisp bitrate (~0.09 bpp*frame) appropriate for sharp UI text & vector edges
   const bitrate = Math.round(evenW * evenH * fps * 0.09);
 
   const candidates =
@@ -119,15 +154,23 @@ async function resolveSupportedVideoConfig(
         return check.config ?? config;
       }
     } catch {
-      // Try next codec string
+      // Unsupported codec string on this host OS/GPU; try next fallback
     }
   }
   return null;
 }
 
 /**
- * Offline frame-stepping WebCodecs + Mediabunny MP4/WebM exporter (Section 6.5).
- * Runs deterministically without realtime Wall-Clock captureStream jitter.
+ * Renders and muxes every motion animation frame offline into an MP4, WebM, or animated GIF Blob.
+ *
+ * GIF Exports:
+ * - Capped at `800px` wide and `<= 20 fps` (`delay >= 50ms`) with 256-color `rgb565` per-frame
+ *   quantization so loops stay under Product Hunt / X file size limits (~3 MB).
+ * - Uses `fastMode: true` during preview/GIF encoding and yields every 4 frames so UI stays alive.
+ *
+ * MP4 / WebM Exports:
+ * - Steps deterministic microsecond timestamps through `VideoEncoder` -> `mediabunny` PacketSource,
+ *   applying backpressure when `encodeQueueSize >= 8` to keep GPU/memory pressure bounded.
  */
 export async function exportMotionVideoOrGif(
   doc: StudioDocumentState,
@@ -160,6 +203,7 @@ export async function exportMotionVideoOrGif(
 
   if (isGif) {
     const encoder = GIFEncoder();
+    // Round delay to 10ms centiseconds expected by GIF89a graphic control extension
     const delayMs = Math.max(50, Math.round(1000 / fps / 10) * 10);
 
     for (let i = 0; i < totalFrames; i++) {
@@ -186,9 +230,10 @@ export async function exportMotionVideoOrGif(
       encoder.writeFrame(indexed, evenW, evenH, {
         palette,
         delay: delayMs,
-        repeat: 0,
+        repeat: 0, // infinite loop
       });
       onProgress?.(Math.round(((i + 1) / totalFrames) * 100));
+      // Yield periodically so progress UI repaints cleanly between CPU-heavy quantize frames
       if (i % 4 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     encoder.finish();
@@ -225,6 +270,7 @@ export async function exportMotionVideoOrGif(
   const frameDurationUs = Math.round(1_000_000 / fps);
 
   for (let i = 0; i < totalFrames; i++) {
+    // Backpressure guard prevents OOM if encoder falls behind frame synthesis
     while (encoder.encodeQueueSize >= 8) {
       await new Promise((r) => setTimeout(r, 8));
     }
@@ -245,6 +291,7 @@ export async function exportMotionVideoOrGif(
       timestamp: i * frameDurationUs,
       duration: frameDurationUs,
     });
+    // Force an IDR keyframe once per second so scrubbing & loop seeking stay snappy
     encoder.encode(frame, { keyFrame: i % fps === 0 });
     frame.close();
     onProgress?.(Math.round(((i + 1) / totalFrames) * 100));

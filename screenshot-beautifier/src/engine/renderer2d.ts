@@ -1,3 +1,19 @@
+/**
+ * @module renderer2d
+ * Master Canvas 2D Composition & Layer Rendering Engine for Screenshot Beautifier.
+ *
+ * Render Pass Order (strict back-to-front painter's algorithm):
+ * 1. `drawBackdrop`: Solid/Linear/Mesh gradient, noise grain, dots/grid, or custom wallpaper.
+ * 2. Below-frame annotations (`layer.zPlacement === 'below'`): headlines/arrows tucked behind the mockup.
+ * 3. Subject Mockup Pass:
+ *    - Multi-screen grid/fan/bento/desktop+mobile (`renderMultiSubjectsFallback`) OR
+ *    - WebGL2 perspective 3D tilted pass (`webglTiltHook` -> offscreen flat pass + quad warp) OR
+ *    - Standard Canvas 2D `drawSingleFramedSubject` (6-layer ambient/key shadows, macOS/browser/device
+ *      shell, Retina crop, destructive RGBA redaction pixelation/blur, spotlight dimmers, zoom loupes,
+ *      and glass/notch foreground overlays).
+ * 4. Above-frame annotations (`zPlacement !== 'below'`): arrows, badges, callout boxes, text, stickers.
+ * 5. Opt-in watermark (`distridash.com/tools` — disabled by default).
+ */
 import { DEVICE_FRAME_SPECS, isHardwareDeviceFrame } from '../state/presets/devices';
 import type {
   AnnotationLayer,
@@ -22,6 +38,7 @@ import {
 } from './redaction';
 import { drawSixLayerShadow } from './shadows';
 
+/** Cached decoded image or video surface paired with source dimensions, PPI hint, and sampled header hex. */
 export interface LoadedAssetEntry {
   source: CanvasImageSource;
   width: number;
@@ -30,6 +47,7 @@ export interface LoadedAssetEntry {
   topBarColor?: string;
 }
 
+/** Optional GPU hook injected by UI/export callers to isolate WebGL2 perspective tilt from pure Canvas 2D tests. */
 export type WebglTiltHook = (
   flatCanvas: HTMLCanvasElement,
   subject: MockupSubject,
@@ -37,6 +55,7 @@ export type WebglTiltHook = (
   shadow?: StudioDocumentState['shadow']
 ) => HTMLCanvasElement | null;
 
+/** Runtime flags and injected buffers passed per frame to `renderScene()`. */
 export interface RenderSceneOptions {
   scale?: number;
   fastMode?: boolean;
@@ -53,6 +72,11 @@ export interface RenderSceneOptions {
   };
 }
 
+/**
+ * Paints a single normalized `0..1` annotation overlay (`arrow`, `rect`, `ellipse`, `step-badge`,
+ * `text`, or `image`) mapped relative to the primary subject's inner screenshot `refBox`.
+ * Stroke widths and font sizes scale smoothly with `refScale` so annotations look consistent across 1x–3x.
+ */
 function drawAnnotationLayer(
   ctx: CanvasRenderingContext2D,
   layer: AnnotationLayer,
@@ -222,6 +246,11 @@ function drawAnnotationLayer(
   }
 }
 
+/**
+ * Renders one framed mockup subject inside `box`:
+ * shadow stack -> window/hardware chrome -> squircle screen clip -> screenshot/code/video bitmap ->
+ * pixel-level irreversible redactions (when active) -> spotlight dimmer -> zoom loupes -> glare/notch overlay.
+ */
 export function drawSingleFramedSubject(
   ctx: CanvasRenderingContext2D,
   subject: MockupSubject,
@@ -364,6 +393,10 @@ export function drawSingleFramedSubject(
   ctx.restore();
 }
 
+/**
+ * Executes the complete 5-stage Canvas 2D scene composition at logical coordinates scaled by `options.scale`.
+ * Returns resolved layout bounds (`box` and `multiBoxes`) so DOM overlays and click hit-testing stay synced.
+ */
 export function renderScene(
   ctx: CanvasRenderingContext2D,
   doc: StudioDocumentState,
@@ -480,6 +513,11 @@ export function renderScene(
   return { box, multiBoxes };
 }
 
+/**
+ * Computes parametric bounding boxes and renders 2–6 screenshots simultaneously across Multi-Screen
+ * presets (`before-after`, `fan`, `bento`, `desktop-mobile`, `side-by-side`, `store-panorama`).
+ * Hardware device presets scale proportionally inside each slot while chrome windows derive titlebar height.
+ */
 function renderMultiSubjectsFallback(
   ctx: CanvasRenderingContext2D,
   doc: StudioDocumentState,

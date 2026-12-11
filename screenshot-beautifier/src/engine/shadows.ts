@@ -1,16 +1,47 @@
+/**
+ * @module engine/shadows
+ *
+ * Physically inspired 6-layer exponential elevation shadow and tinted ambient glow
+ * synthesizer for Canvas 2D and WebGL2 floor shadow compositing.
+ *
+ * Role in app pipeline:
+ * - Called by `drawSingleFramedSubject` (`engine/renderer2d.ts`) prior to painting
+ *   each window/device shell to cast crisp contact + diffuse umbra shadows.
+ * - Exports `computeTintedShadowRgb` and `computeGlowShadowRgb` for reuse by
+ *   `engine/webglTilt.ts` when casting 3D tilted floor shadows.
+ *
+ * Inputs / Outputs:
+ * - Accepts squircle geometry, `ShadowConfig`, backdrop tint hex, and glass-cutout flag.
+ * - Mutates `ctx` (or a temporary offscreen `<canvas>` for glass cutouts).
+ *
+ * Critical Invariants & Gotchas:
+ * - Exponential `2^k` step spacing (`k = 0..5`) mimics smooth multi-octave Gaussian
+ *   falloff without banding, while `fastMode` reduces to `[1, 4]` for interactive scrubs.
+ * - Translucent glass borders (`light-glass`, `dark-glass`, `liquid`) require rendering
+ *   all 6 shadow fills onto an offscreen buffer and punching out the frame interior via
+ *   `globalCompositeOperation = 'destination-out'`, otherwise the opaque caster fills
+ *   darken behind the translucent bezel.
+ */
 import type { ShadowConfig } from '../types/studio';
 import { hexToRgb, rgbToHsl } from './analysis';
 import { traceSquircleRect } from './geometry';
 
+/** Single offset/blur/opacity octave in the 6-layer exponential shadow stack. */
 export interface ShadowStep {
+  /** Horizontal shadow offset in logical `px`. */
   dx: number;
+  /** Vertical shadow offset in logical `px`. */
   dy: number;
+  /** Gaussian shadow blur radius in logical `px`. */
   blur: number;
+  /** Layer alpha in `(0, 0.82]`. */
   alpha: number;
 }
 
 /**
- * Computes tinted shadow RGB (preserve H, cap S at 45%, drop L to 12-18%) per Section 5.2
+ * Computes tinted shadow RGB (preserve H, cap S at 45%, drop L to 12-18%) per Section 5.2.
+ * Converts the backdrop hex to HSL, clamps saturation and sets lightness to `14%`, then
+ * converts back to RGB via standard HSL sextant chroma decomposition.
  */
 export function computeTintedShadowRgb(hex: string): { r: number; g: number; b: number } {
   const { r, g, b } = hexToRgb(hex);
@@ -18,7 +49,7 @@ export function computeTintedShadowRgb(hex: string): { r: number; g: number; b: 
   const sat = Math.min(45, s) / 100;
   const lig = 0.14;
 
-  // HSL -> RGB
+  // HSL -> RGB sextant projection (C = chroma, X = secondary component, m = floor lightness)
   const c = (1 - Math.abs(2 * lig - 1)) * sat;
   const hp = h / 60;
   const x = c * (1 - Math.abs((hp % 2) - 1));
@@ -37,6 +68,11 @@ export function computeTintedShadowRgb(hex: string): { r: number; g: number; b: 
   };
 }
 
+/**
+ * Builds up to 6 exponentially spaced shadow layers (`2^0..2^5`) scaled by `elevation`
+ * and `preset` (`'hug'`, `'spread'`, `'glow'`). When `fastMode` is true, returns only
+ * 2 representative octaves (`[1, 4]`) for real-time drag responsiveness.
+ */
 export function buildSixShadowSteps(shadow: ShadowConfig, fastMode = false): ShadowStep[] {
   if (shadow.preset === 'none' || shadow.elevation <= 0 || shadow.opacity <= 0) {
     return [];
@@ -51,14 +87,20 @@ export function buildSixShadowSteps(shadow: ShadowConfig, fastMode = false): Sha
   return indices.map((k) => {
     const m = Math.pow(2, k) * elevFactor;
     return {
+      // Glow emits omnidirectionally (zero offset); directional presets bias Y 2x over X for natural overhead light
       dx: shadow.preset === 'glow' ? 0 : Math.cos(rad) * m * 0.5,
       dy: shadow.preset === 'glow' ? 0 : Math.sin(rad) * m,
       blur: m * 1.18,
+      // Tight contact layers carry highest alpha, decaying linearly across wider diffuse layers
       alpha: Math.min(0.82, shadow.opacity * (0.21 - 0.024 * k)),
     };
   });
 }
 
+/**
+ * Computes vibrant mid-lightness (`L = 52%`, `S` clamped `[45%, 85%]`) RGB aura color
+ * from the backdrop hue for the `'glow'` shadow preset.
+ */
 export function computeGlowShadowRgb(hex: string): { r: number; g: number; b: number } {
   const { r, g, b } = hexToRgb(hex);
   const { h, s } = rgbToHsl(r, g, b);
@@ -122,6 +164,7 @@ export function drawSixLayerShadow(
         };
 
   if (glassSafeCutout && typeof document !== 'undefined') {
+    // Paint shadow steps onto an isolated canvas, punch out frame silhouette, then blit onto main canvas
     const off = document.createElement('canvas');
     off.width = Math.max(1, Math.round(canvasW));
     off.height = Math.max(1, Math.round(canvasH));
@@ -139,6 +182,7 @@ export function drawSixLayerShadow(
         oCtx.fill();
         oCtx.restore();
       }
+      // Erase interior under translucent glass frame so only exterior shadow halo remains
       oCtx.save();
       oCtx.globalCompositeOperation = 'destination-out';
       oCtx.fillStyle = '#000000';
@@ -152,6 +196,7 @@ export function drawSixLayerShadow(
     }
   }
 
+  // Opaque-frame fast path: cast each shadow layer directly onto `ctx` (covered subsequently by frame fill)
   for (const s of steps) {
     ctx.save();
     ctx.shadowColor = `rgba(${tintRgb.r}, ${tintRgb.g}, ${tintRgb.b}, ${s.alpha})`;

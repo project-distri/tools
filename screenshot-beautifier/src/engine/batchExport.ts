@@ -1,3 +1,16 @@
+/**
+ * @module batchExport
+ * Multi-Screenshot Batch Export Pipeline (`.zip` Bundle or Direct Local Folder Write).
+ *
+ * Architectural Role:
+ * - Iterates over every checked `BatchItemConfig` in `doc.batchItems` (`included === true`),
+ *   swapping each item's asset/dimensions/crop onto a cloned single-subject `StudioDocumentState`
+ *   while preserving all global canvas wallpaper, device frame, padding, shadow, and export prefs.
+ * - Optionally injects per-screenshot localized caption overlays (`batch-cap-${item.id}`) above
+ *   the mockup for rapid multi-screen App Store / Google Play localization sets.
+ * - Outputs either an `fflate`-compressed `.zip` (supporting `fastlane/screenshots/en-US/<preset>/`
+ *   folder hierarchy) OR writes directly to disk via Chromium's `showDirectoryPicker()`.
+ */
 import { zipSync } from 'fflate';
 import type { BatchItemConfig, StudioDocumentState } from '../types/studio';
 import { renderExportBlob, triggerDownload } from './exportPipeline';
@@ -5,9 +18,14 @@ import type { LoadedAssetEntry } from './renderer2d';
 import { renderWebglTiltedQuad } from './webglTilt';
 
 /**
- * Exports all included Batch Queue items into a single client-side .zip archive via `fflate`
- * (including optional fastlane iOS directory structure) OR directly into a local directory via
- * Chromium `showDirectoryPicker()` (Section 2.5).
+ * Exports all included Batch Queue items into a single `.zip` archive OR a user-selected directory.
+ *
+ * @param doc - Active Studio document holding global styling, batch items, and export preferences.
+ * @param assets - Pre-loaded `LoadedAssetEntry` bitmaps keyed by `assetId`.
+ * @param opts.mode - `'zip'` generates an `fflate` browser download; `'directory'` streams into File System Access API.
+ * @param opts.onProgress - Optional callback updated after each batch item completes (`(done, total)`).
+ * @param opts.customWallpaper - Optional pre-decoded custom wallpaper texture shared across all frames.
+ * @returns Summary object with rendered file count and target zip/folder name.
  */
 export async function exportBatchQueue(
   doc: StudioDocumentState,
@@ -23,6 +41,7 @@ export async function exportBatchQueue(
     throw new Error('Add at least one image to the batch queue first.');
   }
 
+  // When exporting straight to disk, prompt once upfront before heavy rendering begins
   let dirHandle: FileSystemDirectoryHandle | null = null;
   if (opts.mode === 'directory') {
     const picker = (window as unknown as {
@@ -42,6 +61,8 @@ export async function exportBatchQueue(
 
   for (let i = 0; i < included.length; i++) {
     const item = included[i]!;
+    // Build an isolated virtual document replacing the hero subject with the current batch item
+    // while keeping global frame, background, and shadow templates uniform across the batch.
     const itemDoc: StudioDocumentState = {
       ...doc,
       mode: 'screenshot',
@@ -88,6 +109,7 @@ export async function exportBatchQueue(
       webglTiltHook: renderWebglTiltedQuad,
     });
 
+    // Preserve batch ordering cleanly (`01_login-screen.png`) and sanitize unsafe path characters
     const baseName = item.filename.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-');
     const outFilename = `${String(i + 1).padStart(2, '0')}_${baseName}.${ext}`;
 

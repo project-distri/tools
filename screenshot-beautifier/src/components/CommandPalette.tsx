@@ -1,33 +1,75 @@
+/**
+ * @module CommandPalette
+ * Keyboard-driven `⌘K / Ctrl+K` quick launcher for modes, tools, presets, frames, and exports.
+ *
+ * Role in app pipeline:
+ * - Aggregates static Studio actions (`Copy`, `Download`, `Auto-Balance`, `Auto-Vibe`,
+ *   `Auto-Redact`, mode switches, annotation tools, frames) together with every entry from
+ *   `PLATFORM_PRESETS` and `ALL_STYLE_PRESETS` into a single searchable command index.
+ * - Toggled by `Cmd/Ctrl+K` in `App.tsx` or the Command button in `TopActionBar`, and closed
+ *   on backdrop click, item selection, or global `Escape`.
+ *
+ * Critical Invariants & Gotchas:
+ * - Resets `query` and `activeIdx` whenever `open` transitions to `true` so reopening never
+ *   leaves stale filter text or an out-of-bounds highlighted index.
+ * - Caps visible results (`14` unfiltered, `18` filtered) to keep DOM height compact and fast.
+ * - Arrow navigation (`ArrowDown` / `ArrowUp`) stays local inside the search `<input>`'s
+ *   `onKeyDown` handler, while `App.tsx`'s global `onKeyDown` skips arrow nudges whenever an
+ *   `<input>` is focused (`isEditableOrSelectionActive`).
+ */
 import { useEffect, useMemo, useState } from 'react';
 import { Command, Search } from 'lucide-react';
 import { PLATFORM_PRESETS } from '../state/presets/platforms';
 import { ALL_STYLE_PRESETS } from '../state/presets/styles';
 import type { AnnotationToolId, AppMode, FrameStyle } from '../types/studio';
 
+/** Single executable command entry indexed inside {@link CommandPalette}. */
 export interface CommandPaletteAction {
+  /** Unique React key & command identifier. */
   id: string;
+  /** Human-readable action name matched against search queries. */
   label: string;
+  /** Category pill label (`Export`, `Modes`, `Annotate`, `Platform Presets`, `Backdrops`, etc.). */
   group: string;
+  /** Optional shortcut hint badge rendered right-aligned. */
   shortcut?: string;
+  /** Side effect invoked on click or Enter key press. */
   run: () => void;
 }
 
+/** Props for {@link CommandPalette}. */
 interface CommandPaletteProps {
+  /** Controls dialog mount state (`doc.ui.commandPaletteOpen`). */
   open: boolean;
+  /** Closes the palette without running an action. */
   onClose: () => void;
+  /** Switches active Studio workspace mode. */
   onSwitchMode: (mode: AppMode) => void;
+  /** Arms an annotation tool on `AnnotationOverlay`. */
   onSelectTool: (tool: AnnotationToolId) => void;
+  /** Applies a curated backdrop preset ID (`ALL_STYLE_PRESETS`). */
   onApplyStylePreset: (presetId: string) => void;
+  /** Applies a canvas platform dimension preset (`PLATFORM_PRESETS`). */
   onApplyPlatformPreset: (presetId: string) => void;
+  /** Changes active subject's window/device frame style. */
   onSetFrameStyle: (style: FrameStyle) => void;
+  /** Toggles uneven-margin auto-balancing on active subject. */
   onRunAutoBalance: () => void;
+  /** Extracts dominant swatches from the subject and applies matching mesh + autotint. */
   onRunAutoVibe: () => void;
+  /** Triggers local Tesseract OCR secret scanning and redaction. */
   onRunAutoRedact: () => void;
+  /** Randomizes backdrop preset (excluding the currently active preset). */
   onShuffle: () => void;
+  /** Renders and copies PNG to clipboard. */
   onCopy: () => void;
+  /** Renders and downloads active export format. */
   onDownload: () => void;
 }
 
+/**
+ * Searchable modal command palette for rapid keyboard navigation across Studio features.
+ */
 export function CommandPalette({
   open,
   onClose,
@@ -46,6 +88,7 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
 
+  // Clear previous search query and highlight top item every time palette opens.
   useEffect(() => {
     if (open) {
       setQuery('');
@@ -53,6 +96,7 @@ export function CommandPalette({
     }
   }, [open]);
 
+  // Build unified flat list of core commands + dynamically enumerated platform/style presets.
   const actions = useMemo<CommandPaletteAction[]>(() => {
     const list: CommandPaletteAction[] = [
       { id: 'act-copy', label: 'Copy Beautified PNG to Clipboard', group: 'Export', shortcut: '⌘C', run: onCopy },
@@ -110,6 +154,7 @@ export function CommandPalette({
     onSwitchMode,
   ]);
 
+  // Case-insensitive substring filter across both label and group tag, capped for fast list rendering.
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return actions.slice(0, 14);
@@ -129,6 +174,7 @@ export function CommandPalette({
       aria-modal="true"
       aria-label="Quick command palette"
     >
+      {/* Prevent clicks inside the palette card from bubbling to the backdrop `onClose` handler. */}
       <div
         className="w-full max-w-lg overflow-hidden rounded-xl shadow-2xl"
         style={{
@@ -138,6 +184,7 @@ export function CommandPalette({
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Search input header with Arrow/Enter keyboard navigation */}
         <div
           className="flex items-center gap-2.5 px-3.5 py-2.5"
           style={{ borderBottom: '1px solid var(--border-hairline)' }}
@@ -179,6 +226,7 @@ export function CommandPalette({
           </span>
         </div>
 
+        {/* Filtered action list */}
         <div className="studio-scroll max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <div className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>

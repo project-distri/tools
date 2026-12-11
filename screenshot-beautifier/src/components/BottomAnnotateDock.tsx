@@ -1,3 +1,23 @@
+/**
+ * @module BottomAnnotateDock
+ * Floating bottom-center annotation tool palette displayed over `StageCanvas`.
+ *
+ * Role in app pipeline:
+ * - Lets users switch `ui.activeTool` (Select, Arrow, Spotlight, Redact, Text, Loupe,
+ *   Rect, Ellipse, Step Badge) or insert a custom brand logo (`type: 'image'`) layer.
+ * - Mounted by `StageCanvas` only in `'screenshot'` and `'code'` modes when crop mode
+ *   (`ui.isCropping`) is inactive, keeping the viewport unobstructed during crop gestures.
+ *
+ * Inputs / Outputs:
+ * - Inputs: `activeTool` (`AnnotationToolId`), `onSelectTool`, `onAddLogoClick`.
+ * - Outputs: Mutates `ui.activeTool` via `onSelectTool` or opens the hidden logo `<input type="file">`.
+ *
+ * Critical Invariants & Gotchas:
+ * - Keycaps shown here (`V`, `A`, `H`, `P`, `T`, `Z`, `R`, `O`, `N`) must stay synchronized
+ *   with `TOOL_HOTKEYS` in `App.tsx` and the reference list in `ShortcutsModal.tsx`.
+ * - Text labels are hidden below `2xl` (`hidden 2xl:inline`) so the dock fits inside narrow
+ *   embed iframes without wrapping onto three lines; `title` and `aria-pressed` preserve accessibility.
+ */
 import {
   Circle,
   EyeOff,
@@ -12,17 +32,25 @@ import {
 } from 'lucide-react';
 import type { AnnotationToolId } from '../types/studio';
 
+/** Props for {@link BottomAnnotateDock}. */
 interface BottomAnnotateDockProps {
+  /** Currently armed stage pointer tool (synced with `doc.ui.activeTool`). */
   activeTool: AnnotationToolId;
+  /** Callback invoked when the user selects one of the vector/pixel annotation tools. */
   onSelectTool: (tool: AnnotationToolId) => void;
+  /** Opens the hidden image file picker in `App.tsx` to insert a floating logo/watermark layer. */
   onAddLogoClick: () => void;
 }
 
+/**
+ * Floating dock toolbar rendering interactive annotation tool buttons and a logo uploader trigger.
+ */
 export function BottomAnnotateDock({
   activeTool,
   onSelectTool,
   onAddLogoClick,
 }: BottomAnnotateDockProps) {
+  // Ordered tool registry paired with single-letter hotkeys handled in `App.tsx`'s global keydown listener.
   const buttons: Array<{
     id: AnnotationToolId;
     label: string;
@@ -50,6 +78,7 @@ export function BottomAnnotateDock({
       role="toolbar"
       aria-label="Annotation tools dock"
     >
+      {/* Stateful annotation drawing & selection mode buttons */}
       {buttons.map(({ id, label, keycap, Icon }) => {
         const active = activeTool === id;
         return (
@@ -85,8 +114,10 @@ export function BottomAnnotateDock({
         );
       })}
 
+      {/* Hairline separator dividing stateful pointer tools from one-shot image insertion */}
       <div className="mx-0.5 h-4 w-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
 
+      {/* One-shot trigger that adds an `image` annotation layer rather than arming a drag tool */}
       <button
         type="button"
         onClick={onAddLogoClick}

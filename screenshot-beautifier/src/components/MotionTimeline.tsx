@@ -1,3 +1,22 @@
+/**
+ * @module MotionTimeline
+ * Timeline transport, motion preset switcher, zoom-keyframe editor, and video/GIF exporter.
+ *
+ * Role in app pipeline:
+ * - Mounted below `TopActionBar` whenever `doc.mode === 'motion'`.
+ * - Edits `doc.motion` (`preset`, `durationSec`, `fps`, `zoomEvents`) and `doc.ui` playback
+ *   controls (`motionPlaying`, `motionProgress` normalized in `0..1`).
+ * - Shares `computeMotionFrameTransform` (consumed live in `StageCanvas` at `requestAnimationFrame`
+ *   cadence) with `exportMotionVideoOrGif` in `workers/video.worker.ts` so preview and final
+ *   MP4 (H.264), WebM (VP9), or quantized Animated GIF output match frame-for-frame.
+ *
+ * Critical Invariants & Gotchas:
+ * - Dragging the timeline playhead pauses live `rAF` playback (`motionPlaying: false`) so the
+ *   preview stays locked at the scrubbed normalized `motionProgress` (`0..1`).
+ * - Zoom keyframes are stored in seconds (`timeSec`) with a fixed `1.4s` sine-eased pulse,
+ *   clamped at insertion to `durationSec - 0.5` so late keyframes remain visibly active before
+ *   loop wraparound.
+ */
 import { useState } from 'react';
 import { Download, Film, Pause, Play, Plus, X } from 'lucide-react';
 import type { LoadedAssetEntry } from '../engine/renderer2d';
@@ -5,14 +24,21 @@ import type { MotionPresetId } from '../types/studio';
 import { exportMotionVideoOrGif } from '../workers/video.worker';
 import { useStudioStore } from '../state/store';
 
+/** Props for {@link MotionTimeline}. */
 interface MotionTimelineProps {
+  /** Decoded image/video asset map passed directly to the deterministic frame encoder. */
   assets: Map<string, LoadedAssetEntry>;
+  /** Optional rasterized Shiki code canvas if animating a code scene. */
   codeCanvas: HTMLCanvasElement | null;
+  /** Optional decoded custom wallpaper canvas for `'wallpaper'` backdrop rendering. */
   customWallpaper: CanvasImageSource | null;
+  /** Opens the hidden `<input type="file" accept="video/*">` in `App.tsx`. */
   onUploadVideoClick: () => void;
+  /** Surfaces Peak-End toast feedback upon successful MP4/WebM/GIF download. */
   onToast: (headline: string) => void;
 }
 
+/** Curated motion preset curves paired with UI button labels. */
 const MOTION_PRESETS: Array<{ id: MotionPresetId; label: string }> = [
   { id: 'float', label: 'Gentle Float' },
   { id: 'tilt-reveal', label: '3D Tilt Reveal' },
@@ -22,6 +48,9 @@ const MOTION_PRESETS: Array<{ id: MotionPresetId; label: string }> = [
   { id: 'none', label: 'Static' },
 ];
 
+/**
+ * Motion Studio control strip and timeline scrubber for animated exports.
+ */
 export function MotionTimeline({
   assets,
   codeCanvas,
@@ -36,6 +65,11 @@ export function MotionTimeline({
   const [renderPct, setRenderPct] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  /**
+   * Renders every frame deterministically into an MP4, WebM, or GIF Blob and triggers download.
+   *
+   * @param fmt - Target container/codec format (`'mp4'`, `'webm'`, or `'gif'`).
+   */
   const startExport = async (fmt: 'mp4' | 'webm' | 'gif') => {
     setErrorMsg(null);
     setRenderPct(0);
@@ -54,6 +88,7 @@ export function MotionTimeline({
       a.href = url;
       a.download = filename;
       a.click();
+      // Defer object URL revocation briefly so the browser download stream captures the Blob cleanly.
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       onToast(`Exported ${filename}`);
     } catch (err) {
@@ -72,6 +107,7 @@ export function MotionTimeline({
         color: 'var(--text-primary)',
       }}
     >
+      {/* Row 1: Motion curve presets, duration/FPS selectors, video clip import, and direct export buttons */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <Film className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
@@ -147,6 +183,7 @@ export function MotionTimeline({
           </button>
         </div>
 
+        {/* Encoding progress percentage or format download actions */}
         <div className="flex items-center gap-1.5">
           {renderPct !== null ? (
             <span className="font-mono text-[11px]" style={{ color: 'var(--accent-primary)' }}>
@@ -188,6 +225,7 @@ export function MotionTimeline({
           {doc.ui.motionPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
         </button>
 
+        {/* Scrubbing manually pauses rAF playback and sets normalized playhead position (0..1). */}
         <input
           type="range"
           min={0}
@@ -208,6 +246,7 @@ export function MotionTimeline({
           {(doc.ui.motionProgress * doc.motion.durationSec).toFixed(1)}s / {doc.motion.durationSec}s
         </span>
 
+        {/* Insert a 1.4s 1.45x zoom keyframe at playhead, reserving 0.5s minimum before clip end. */}
         <button
           type="button"
           onClick={() =>
@@ -236,6 +275,7 @@ export function MotionTimeline({
           <span>+ Zoom Keyframe</span>
         </button>
 
+        {/* Removable chips for active zoom keyframes */}
         {doc.motion.zoomEvents.map((ev, i) => (
           <span
             key={ev.id}
@@ -263,6 +303,7 @@ export function MotionTimeline({
         ))}
       </div>
 
+      {/* Inline error banner when WebCodecs / encoding fails */}
       {errorMsg && (
         <div className="w-full text-[11px]" style={{ color: 'var(--status-danger)' }}>
           {errorMsg}

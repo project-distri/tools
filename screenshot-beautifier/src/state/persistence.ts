@@ -1,9 +1,41 @@
+/**
+ * @module state/persistence
+ *
+ * Client-only three-tier persistence & URL sharing module for the Screenshot Beautifier.
+ *
+ * Role in app pipeline:
+ * 1. Binary assets (uploaded screenshots, custom wallpapers, image stickers, video clips)
+ *    are stored out-of-band in IndexedDB via `idb-keyval`.
+ * 2. Lightweight document JSON (`StudioDocumentState`) is auto-saved to `localStorage`.
+ * 3. Shareable style presets are serialized into a compact URL `#s=<base64url>` hash
+ *    so links preserve backdrops, shadows, canvas presets, and frame chrome without a backend.
+ *
+ * Inputs / Outputs:
+ * - Reads/writes IndexedDB (`studio-v2-asset:<id>`), `localStorage` (`distridash:studio-v2:document`),
+ *   and `#s=...` hash strings consumed by `state/store.ts` (`hydrateInitialDocument`).
+ *
+ * Critical Invariants & Gotchas:
+ * - Synthetic cold-start `'sample-dashboard'` asset IDs are skipped in IDB calls because
+ *   they are generated procedurally on demand in `engine/sampleGenerator.ts`.
+ * - `batchItems` is stripped before `localStorage` serialization to avoid overflowing the
+ *   ~5 MB synchronous storage quota when queueing up to 100 batch screenshots.
+ * - `encodeStyleToHash` explicitly nulls `background.imageAssetId` since local IDB asset
+ *   handles are non-portable across browsers.
+ * - Storage failures (private browsing, disabled IDB, quota exhaustion) fail silently to
+ *   keep the studio interactive.
+ */
 import { get, set, del } from 'idb-keyval';
 import type { StudioDocumentState } from '../types/studio';
 
+/** `localStorage` key storing serialized `StudioDocumentState` JSON. */
 const DOC_STORAGE_KEY = 'distridash:studio-v2:document';
+/** Key prefix isolating studio binary blobs inside the default `idb-keyval` store. */
 const IDB_ASSET_PREFIX = 'studio-v2-asset:';
 
+/**
+ * Persists a binary image/video `Blob` into IndexedDB under `studio-v2-asset:<assetId>`.
+ * Skips empty IDs and the procedural `'sample-dashboard'` placeholder.
+ */
 export async function saveAssetBlob(assetId: string, blob: Blob): Promise<void> {
   if (!assetId || assetId === 'sample-dashboard') return;
   try {
@@ -13,6 +45,10 @@ export async function saveAssetBlob(assetId: string, blob: Blob): Promise<void> 
   }
 }
 
+/**
+ * Loads a previously persisted asset `Blob` from IndexedDB, returning `null` if absent,
+ * invalid, or blocked by browser storage privacy settings.
+ */
 export async function loadAssetBlob(assetId: string): Promise<Blob | null> {
   if (!assetId || assetId === 'sample-dashboard') return null;
   try {
@@ -23,6 +59,9 @@ export async function loadAssetBlob(assetId: string): Promise<Blob | null> {
   }
 }
 
+/**
+ * Removes an orphaned asset `Blob` from IndexedDB when a subject or layer is replaced.
+ */
 export async function deleteAssetBlob(assetId: string): Promise<void> {
   if (!assetId || assetId === 'sample-dashboard') return;
   try {
@@ -32,6 +71,10 @@ export async function deleteAssetBlob(assetId: string): Promise<void> {
   }
 }
 
+/**
+ * Serializes the active `StudioDocumentState` to `localStorage` (SSR-safe).
+ * Transient `batchItems` are omitted so batch queues never blow past `localStorage` limits.
+ */
 export function savePersistedDocument(doc: StudioDocumentState): void {
   if (typeof window === 'undefined') return;
   try {
@@ -46,6 +89,10 @@ export function savePersistedDocument(doc: StudioDocumentState): void {
   }
 }
 
+/**
+ * Reads and parses the persisted document snapshot from `localStorage`, or returns `null`
+ * in SSR, first-run cold start, or JSON parse corruption.
+ */
 export function loadPersistedDocument(): Partial<StudioDocumentState> | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -57,7 +104,12 @@ export function loadPersistedDocument(): Partial<StudioDocumentState> | null {
   }
 }
 
+/**
+ * Encodes arbitrary UTF-8 payload bytes to unpadded URL-safe Base64 (RFC 4648 §5)
+ * suitable for embedding inside `#s=...` fragment parameters.
+ */
 function bytesToBase64Url(bytes: Uint8Array): string {
+  // Build raw Latin-1 binary string byte-by-byte to avoid `String.fromCharCode(...bytes)` stack overflow
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]!);
@@ -65,7 +117,12 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/**
+ * Decodes an unpadded URL-safe Base64 string back into raw UTF-8 `Uint8Array` bytes
+ * by restoring standard Base64 alphabet characters and `=` padding length.
+ */
 function base64UrlToBytes(str: string): Uint8Array {
+  // Restore `=` padding: length % 4 of 0->0, 2->2, 3->1 (`(len + 3) % 4` indexes `'==='` from 0..3)
   const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
   const binary = atob(padded);
   const out = new Uint8Array(binary.length);
@@ -75,6 +132,10 @@ function base64UrlToBytes(str: string): Uint8Array {
   return out;
 }
 
+/**
+ * Portable subset of `StudioDocumentState` embedded inside shareable `#s=` URLs.
+ * Omits user-specific image assets and annotations while keeping full aesthetic styling.
+ */
 export interface SharedStylePayload {
   background: StudioDocumentState['background'];
   shadow: StudioDocumentState['shadow'];
@@ -95,9 +156,14 @@ export interface SharedStylePayload {
   };
 }
 
+/**
+ * Packs the current backdrop, shadow, canvas preset, and primary subject chrome style
+ * into a compact `#s=<base64url>` hash string for one-click style sharing.
+ */
 export function encodeStyleToHash(doc: StudioDocumentState): string {
   const first = doc.subjects[0];
   const payload: SharedStylePayload = {
+    // Strip custom local wallpaper IDB key so shared links remain self-contained
     background: { ...doc.background, imageAssetId: null },
     shadow: doc.shadow,
     canvas: doc.canvas,
@@ -122,6 +188,10 @@ export function encodeStyleToHash(doc: StudioDocumentState): string {
   return `#s=${bytesToBase64Url(encoded)}`;
 }
 
+/**
+ * Extracts and validates a `SharedStylePayload` from a URL hash string (`#s=...`),
+ * returning `null` if absent, malformed, or missing core `background`/`shadow`/`canvas` objects.
+ */
 export function decodeStyleFromHash(hash: string): SharedStylePayload | null {
   if (!hash) return null;
   const trimmed = hash.startsWith('#') ? hash.slice(1) : hash;

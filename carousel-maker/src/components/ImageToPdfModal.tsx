@@ -1,19 +1,51 @@
+/**
+ * @module ImageToPdfModal
+ *
+ * Role in app pipeline:
+ *   Standalone local utility modal ("Images → LinkedIn PDF Converter") triggered from `TopBar`.
+ *   Lets users upload existing PNG/JPG slides created in Figma, Canva, or Instagram, reorder
+ *   or prune them, choose target PDF page dimensions, and bundle them locally into a multi-page
+ *   LinkedIn-compatible PDF via `bundleImagesToLinkedInPdf`.
+ *
+ * Inputs / Outputs:
+ *   - Reads/writes `ui.imageToPdfOpen` from `useCarouselStore`.
+ *   - Reads `FileList` images into local Base64 data URLs (`fileToBase64DataUrl`).
+ *   - Calls `onBundledToast(filename, sizeBytes, slideCount)` after triggering browser download.
+ *
+ * Critical Invariants & Gotchas:
+ *   - Batch selection caps at 50 files per upload (`slice(0, 50)`) and ignores non-`image/*` MIME files
+ *     to prevent browser OOM while decoding/re-encoding 2× Canvas JPEG pages in `exporter.ts`.
+ *   - `bundleImagesToLinkedInPdf` fits each image using aspect-preserving containment inside either
+ *     `1080×1350` (`linkedin-4x5`), `1080×1080` (`universal-1x1`), or the first image's native pixels.
+ *   - File input resets `e.target.value = ''` after reading so the same image set can be re-selected.
+ */
+
 import { ArrowDown, ArrowUp, FileDown, Trash2, Upload, X } from 'lucide-react';
 import { useState } from 'react';
 import { bundleImagesToLinkedInPdf, triggerBrowserDownload } from '../engine/exporter';
 import { fileToBase64DataUrl } from '../state/persistence';
 import { useCarouselStore } from '../state/store';
 
+/** In-memory representation of a queued slide raster image before PDF bundling. */
 interface DroppedImg {
+  /** Locally generated unique list key for stable React reconciliation during reordering. */
   id: string;
+  /** Original uploaded filename shown in the ordered queue list. */
   name: string;
+  /** Base64-encoded image data URL decoded by `bundleImagesToLinkedInPdf`. */
   dataUrl: string;
 }
 
+/** Props accepted by {@link ImageToPdfModal}. */
 interface ImageToPdfModalProps {
+  /** Notifies `App.tsx` to display `PostExportToast` after the bundled PDF download triggers. */
   onBundledToast: (filename: string, sizeBytes: number, slideCount: number) => void;
 }
 
+/**
+ * Modal dialog for converting an ordered batch of external PNG/JPG slide images
+ * into a multi-page LinkedIn PDF completely inside the browser.
+ */
 export function ImageToPdfModal({ onBundledToast }: ImageToPdfModalProps) {
   const open = useCarouselStore((s) => s.ui.imageToPdfOpen);
   const setUi = useCarouselStore((s) => s.setUi);
@@ -23,6 +55,10 @@ export function ImageToPdfModal({ onBundledToast }: ImageToPdfModalProps) {
 
   if (!open) return null;
 
+  /**
+   * Filters selected files to `image/*`, caps batch size at 50 to avoid Canvas memory spikes,
+   * converts each file to a Base64 data URL, and appends to the ordered slide list.
+   */
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList) return;
     const loaded: DroppedImg[] = [];
@@ -38,6 +74,7 @@ export function ImageToPdfModal({ onBundledToast }: ImageToPdfModalProps) {
     setItems((prev) => [...prev, ...loaded]);
   };
 
+  /** Shifts an image one position up (`dir = -1`) or down (`dir = 1`) with bounds clamping. */
   const move = (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
     if (target < 0 || target >= items.length) return;
@@ -47,6 +84,7 @@ export function ImageToPdfModal({ onBundledToast }: ImageToPdfModalProps) {
     setItems(copy);
   };
 
+  /** Renders queued images into a multi-page jsPDF document, downloads it, and closes the modal. */
   const handleBundle = async () => {
     if (items.length === 0) return;
     setBusy(true);
@@ -99,6 +137,7 @@ export function ImageToPdfModal({ onBundledToast }: ImageToPdfModalProps) {
         >
           <Upload className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
           <span>Select PNG / JPG Slides (up to 50)</span>
+          {/* Reset input value post-read so selecting additional copies of a file still triggers onChange */}
           <input
             type="file"
             multiple

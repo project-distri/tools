@@ -1,13 +1,38 @@
+/**
+ * @module PeakEndToast
+ * Post-action confirmation and sharing toast anchored above the bottom-right corner of `StageCanvas`.
+ *
+ * Role in app pipeline:
+ * - Triggered by `showPeakToast` in `App.tsx` after high-value completion moments
+ *   (clipboard PNG copy, file export, batch queue ingest, OCR secret redaction, motion render).
+ * - Implements the "peak-end rule": surfaces export telemetry (`width×height`, format, PPI),
+ *   a one-click shareable `#hash` Style Link copy action, and a non-intrusive DistriDash link.
+ *
+ * Critical Invariants & Gotchas:
+ * - Positioned at `bottom-14 right-3 z-40` inside `StageCanvas` so it clears `BottomAnnotateDock`
+ *   without obscuring canvas controls or blocking pointer events when `visible` is false (`null` return).
+ * - Uses `role="status"` and `aria-live="polite"` so screen readers announce export completion
+ *   without interrupting active keyboard input.
+ */
 import { ArrowRight, Check, Link2, X } from 'lucide-react';
 
+/** Props for {@link PeakEndToast}. */
 interface PeakEndToastProps {
+  /** Controls visibility; renders `null` when false so zero layout/hit area remains. */
   visible: boolean;
+  /** Short technical confirmation line (e.g., `"Saved 3200×1800 PNG · 192 PPI · 1:1"`). */
   headline: string;
+  /** Encodes current theme/frame/shadow settings into a `#hash` URL and copies it. */
   onCopyStyleLink: () => void;
+  /** Feedback flag flipping button label/color after `onCopyStyleLink` succeeds. */
   styleLinkCopied: boolean;
+  /** Clears `ui.lastSavedToast` in the store. */
   onDismiss: () => void;
 }
 
+/**
+ * Dismissible confirmation toast combining technical export telemetry with style-link sharing.
+ */
 export function PeakEndToast({
   visible,
   headline,
@@ -28,6 +53,7 @@ export function PeakEndToast({
       role="status"
       aria-live="polite"
     >
+      {/* Top row: export status confirmation & manual dismiss */}
       <div className="flex items-start justify-between gap-2">
         <div
           className="font-mono flex items-center gap-1.5 text-[11px] font-semibold"
@@ -47,6 +73,7 @@ export function PeakEndToast({
         </button>
       </div>
 
+      {/* Quick secondary action: share preset styling via URL hash */}
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
@@ -65,6 +92,7 @@ export function PeakEndToast({
 
       <div className="my-2 h-px w-full" style={{ backgroundColor: 'var(--border-hairline)' }} />
 
+      {/* Subtle footer attribution link (never burned onto exported assets) */}
       <a
         href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screenshot_beautifier&ref=studio-toast"
         target="_blank"

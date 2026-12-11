@@ -1,3 +1,19 @@
+/**
+ * @module exportPipeline
+ * Full-Resolution Image Export & Clipboard Pipeline (PNG, JPEG, WebP + Browser Limits).
+ *
+ * Architectural Role:
+ * - Coordinates high-DPI scene rendering (`renderer2d.renderScene`) with platform-specific
+ *   output encoders:
+ *   1. Standard PNG: `toBlob('image/png')` + binary `pHYs` DPI metadata injection (`192`/`288` PPI)
+ *   2. 24-bit Store PNG (`noAlpha24Bit`): flattens alpha onto white matte & emits Color Type 2 PNG
+ *      required by Apple App Store Connect & Google Play Console (`workers/encode.worker.ts`)
+ *   3. JPEG: flattens alpha onto white matte first (avoiding black-transparent halo) before encoding
+ *   4. WebP: prefers native hardware `canvas.toBlob('image/webp')`, verifying actual MIME type so
+ *      Safari's silent `image/png` fallback falls through to WASM `libwebp` (`encodeWebpWasm`)
+ * - Automatically invokes `resampleHighDpiBitmap` (`MKS2013`) when scaling screenshots onto fixed
+ *   social presets (`1:1`, `4:3`) that do not qualify for 1:1 `isPixelExactEligible` pass-through.
+ */
 import type { StudioDocumentState } from '../types/studio';
 import { clampCrop, computeSubjectLayout } from './geometry';
 import { renderScene, type LoadedAssetEntry } from './renderer2d';
@@ -9,11 +25,16 @@ import {
 } from '../workers/encode.worker';
 import { resampleHighDpiBitmap } from '../workers/resize.worker';
 
+/** Browser canvas surface area & single-edge hardware caps enforced prior to allocation. */
 export interface CanvasSizeLimits {
   maxArea: number;
   maxEdge: number;
 }
 
+/**
+ * Returns conservative WebKit/iOS vs Desktop Chromium canvas allocation caps.
+ * iOS Safari silently fails or produces blank 0-byte Blobs above ~16.7 MP or 4096px edge.
+ */
 export function getBrowserCanvasLimits(): CanvasSizeLimits {
   if (typeof navigator !== 'undefined') {
     const ua = navigator.userAgent;
@@ -25,6 +46,10 @@ export function getBrowserCanvasLimits(): CanvasSizeLimits {
   return { maxArea: 268_435_456, maxEdge: 16_384 };
 }
 
+/**
+ * Proportionally scales down requested `(width, height)` if either edge or total pixel area exceeds
+ * browser canvas limits or the VP8/WebP bitstream limit (`16,383` max dimension).
+ */
 export function clampExportDimensions(
   width: number,
   height: number,
@@ -54,6 +79,10 @@ export function clampExportDimensions(
   return { width: Math.max(1, w), height: Math.max(1, h), clamped };
 }
 
+/**
+ * Probes whether the host browser actually encodes `image/webp` from `HTMLCanvasElement.toBlob`.
+ * Necessary because older Safari versions ignore unknown MIME types and silently return `image/png`.
+ */
 export async function detectNativeWebpEncoding(): Promise<boolean> {
   if (typeof document === 'undefined') return false;
   const c = document.createElement('canvas');
@@ -64,6 +93,11 @@ export async function detectNativeWebpEncoding(): Promise<boolean> {
   });
 }
 
+/**
+ * Renders the full scene offscreen at `doc.exportPrefs.scale` (1x/2x/3x, clamped to browser limits),
+ * optionally runs Pica high-DPI Lanczos/MKS2013 resampling and WebGL2 3D tilt, and encodes to the
+ * requested binary image Blob along with pixel & PPI telemetry.
+ */
 export async function renderExportBlob(
   doc: StudioDocumentState,
   assets: Map<string, LoadedAssetEntry>,
@@ -303,6 +337,10 @@ export async function copyCanvasToClipboardSafe(
   }
 }
 
+/**
+ * Triggers an ephemeral programmatic browser file download using a temporary Object URL.
+ * Defers `URL.revokeObjectURL` by 1.5s so async browser download handoffs never race revocation.
+ */
 export function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

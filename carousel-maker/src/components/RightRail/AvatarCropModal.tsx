@@ -1,12 +1,42 @@
+/**
+ * @module AvatarCropModal
+ *
+ * Role in app pipeline:
+ *   Interactive Canvas 2D circular avatar cropper opened by `BrandKitPanel` whenever a user
+ *   selects a profile photo. Lets users adjust zoom (`1.0×–2.6×`) and X/Y pan (`-90..+90 px`)
+ *   before exporting a clean circular PNG (`256×256` transparent-corner raster) stored locally
+ *   on the active `BrandKit`.
+ *
+ * Coordinate Space & Math:
+ *   - Backing `<canvas>` resolution is fixed at `256 × 256` logical pixels (CSS preview `160×160`).
+ *   - `coverScale = Math.max(size / naturalWidth, size / naturalHeight) * zoom` mimics CSS
+ *     `object-fit: cover` so at `zoom >= 1` and zero pan, the source image completely covers the circle.
+ *   - `dx = (size - dw) / 2 + offsetX` centers the zoomed bitmap and applies user pan offsets in
+ *     256-pixel canvas space.
+ *
+ * Critical Invariants & Gotchas:
+ *   - `ctx.save()` / `ctx.clip()` / `ctx.restore()` isolates the circular clip path on each redraw
+ *     so subsequent parameter changes don't compound clip regions.
+ *   - Async `img.decode()` checks `cancelled` before touching `canvasRef.current` to prevent stale
+ *     decodes from overwriting newer slider positions.
+ */
+
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+/** Props accepted by {@link AvatarCropModal}. */
 interface AvatarCropModalProps {
+  /** Base64 image URI awaiting cropping, or `null` when the modal is closed. */
   sourceDataUrl: string | null;
+  /** Dismisses the cropper without modifying the active Brand Kit avatar. */
   onCancel: () => void;
+  /** Emits the `256×256` circular transparent-background PNG data URL on confirmation. */
   onSaveCropped: (croppedDataUrl: string) => void;
 }
 
+/**
+ * Local Canvas 2D circular cropper dialog for Brand Kit profile avatars.
+ */
 export function AvatarCropModal({
   sourceDataUrl,
   onCancel,
@@ -17,6 +47,7 @@ export function AvatarCropModal({
   const [offsetY, setOffsetY] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  // Re-render the 256×256 circular preview canvas whenever source image, zoom, or pan changes.
   useEffect(() => {
     if (!sourceDataUrl) return;
     let cancelled = false;
@@ -31,10 +62,12 @@ export function AvatarCropModal({
       const size = 256;
       ctx.clearRect(0, 0, size, size);
       ctx.save();
+      // Clip to centered circle (`r = 128`) so exported PNG preserves transparent corners.
       ctx.beginPath();
       ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
       ctx.clip();
 
+      // Cover-fit scale ensures shortest edge fills the 256px frame before multiplying user zoom.
       const coverScale = Math.max(size / img.naturalWidth, size / img.naturalHeight) * zoom;
       const dw = img.naturalWidth * coverScale;
       const dh = img.naturalHeight * coverScale;
@@ -51,6 +84,7 @@ export function AvatarCropModal({
 
   if (!sourceDataUrl) return null;
 
+  /** Encodes the current circular canvas buffer into a PNG data URL and commits it to the parent. */
   const handleSave = () => {
     const out = canvasRef.current?.toDataURL('image/png');
     if (out) onSaveCropped(out);
@@ -78,6 +112,7 @@ export function AvatarCropModal({
         </div>
 
         <div className="flex justify-center">
+          {/* Backing buffer is 256×256px while CSS renders at 160×160px (`h-40 w-40`) for crispness */}
           <canvas
             ref={canvasRef}
             width={256}

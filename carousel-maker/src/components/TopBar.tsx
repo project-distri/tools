@@ -1,3 +1,26 @@
+/**
+ * @module TopBar
+ *
+ * Role in app pipeline:
+ *   Top navigation and primary command header for Carousel Studio.
+ *   Exposes global deck actions (`Try Example`, Undo/Redo, Platform Preset switcher,
+ *   `Images → PDF` modal trigger, JSON backup export/import, light/dark UI toggle) and
+ *   the split Export button (`PDF` or `ZIP`) with a target-format configuration popover.
+ *
+ * Inputs / Outputs:
+ *   - Reads `deck`, `brandKits`, and `ui.exportProgress` from `useCarouselStore`.
+ *   - Reads Zundo temporal stack lengths (`pastStates`, `futureStates`) for Undo/Redo affordances.
+ *   - Emits `onExportPrimary(mode)` to `App.tsx` and `onToggleTheme()` for workspace theme updates.
+ *
+ * Critical Invariants & Gotchas:
+ *   - `data-embed-hide` on the left logo link allows the DistriDash embed host bridge to hide
+ *     redundant branding when rendered inside an iframe (`?embed=1`).
+ *   - Hidden `<input type="file">` clears `e.target.value = ''` after selection so importing the
+ *     exact same `.json` backup file twice still fires React's `onChange`.
+ *   - Export dropdown closes both on outside `mousedown` (checked via `menuRef.current.contains`)
+ *     and on `Escape` key press.
+ */
+
 import {
   ArrowRight,
   Download,
@@ -16,13 +39,22 @@ import { PLATFORM_SPECS, getPlatformSpec } from '../presets/platforms';
 import { parseBackupJson, serializeBackupJson } from '../state/persistence';
 import { useCarouselStore } from '../state/store';
 
+/** Props accepted by {@link TopBar}. */
 interface TopBarProps {
+  /** Invoked by the split export button or dropdown targets to start a local PDF or ZIP export. */
   onExportPrimary: (mode: 'pdf' | 'zip') => void;
+  /** Disables the primary export trigger and switches button copy to `current/total` progress. */
   isExporting: boolean;
+  /** Current workspace UI chrome theme (`'dark'` or `'light'`), distinct from slide brand colors. */
   uiTheme: 'dark' | 'light';
+  /** Toggles the studio workspace theme between light and dark modes. */
   onToggleTheme: () => void;
 }
 
+/**
+ * Sticky-style top studio command bar hosting platform ratio switching, history controls,
+ * JSON backup utilities, and the primary zero-watermark export split menu.
+ */
 export function TopBar({
   onExportPrimary,
   isExporting,
@@ -42,13 +74,16 @@ export function TopBar({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Snapshot Zundo undo/redo availability; updates alongside `deck`/`brandKits` store subscriptions.
   const canUndo = useCarouselStore.temporal.getState().pastStates.length > 0;
   const canRedo = useCarouselStore.temporal.getState().futureStates.length > 0;
 
   const spec = getPlatformSpec(deck.platformId);
+  // Exporter always falls back to slide 0 if all slides are hidden, so clamp count >= 1 for size estimates.
   const visibleCount = Math.max(1, deck.slides.filter((s) => !s.hidden).length);
   const estPdfMb = estimatePdfSizeMb(visibleCount);
 
+  // Dismiss the export options popover when clicking outside its container or pressing Escape.
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -66,6 +101,7 @@ export function TopBar({
     };
   }, []);
 
+  /** Serializes current deck and all local brand kits into a portable JSON snapshot download. */
   const handleDownloadBackup = () => {
     const json = serializeBackupJson(deck, brandKits);
     triggerBrowserDownload(
@@ -74,6 +110,7 @@ export function TopBar({
     );
   };
 
+  /** Parses an uploaded `.json` backup file and replaces store deck/brand-kits when valid. */
   const handleImportBackup = async (file: File | undefined) => {
     if (!file) return;
     const parsed = parseBackupJson(await file.text());
@@ -85,6 +122,7 @@ export function TopBar({
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2.5 px-4 sm:px-6">
         {/* Left: Title + Try Example + Undo/Redo */}
         <div className="flex shrink-0 items-center gap-2">
+          {/* `data-embed-hide` lets host embed scripts suppress redundant brand badge inside iframes */}
           <a
             data-embed-hide
             href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=carousel_maker"
@@ -195,6 +233,7 @@ export function TopBar({
           >
             <Upload className="h-3.5 w-3.5" />
           </button>
+          {/* Hidden file input triggered programmatically; cleared after import to allow same-file re-selection */}
           <input
             id="top-import-json"
             name="top-import-json"
@@ -218,6 +257,7 @@ export function TopBar({
             {uiTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
 
+          {/* Split export button: left half exports platform default format; right chevron opens format menu */}
           <div className="relative flex shrink-0 items-center" ref={menuRef}>
             <button
               type="button"
@@ -296,6 +336,7 @@ export function TopBar({
                     </span>
                   </button>
 
+                  {/* ZIP raster encoder toggle: JPEG for smaller IG uploads vs lossless PNG for X/UI graphics */}
                   <div className="flex items-center justify-between pt-1 text-[11px]">
                     <span className="text-zinc-500 dark:text-zinc-400">ZIP Format</span>
                     <div className="flex gap-1">

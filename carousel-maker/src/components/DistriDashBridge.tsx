@@ -1,5 +1,26 @@
+/**
+ * @module DistriDashBridge
+ *
+ * Role in app pipeline:
+ *   Permanent bottom-right attribution spotlight card displayed beneath the live
+ *   `SlideStage` + `Filmstrip` section in `App.tsx`. Connects free zero-watermark
+ *   carousel creation to DistriDash's signup and revenue attribution platform.
+ *
+ * Inputs / Outputs:
+ *   - Pure stateless presentational component; takes no props and accesses no store state.
+ *   - Renders an accessible `<aside>` landmark with UTM-tagged outbound link.
+ *
+ * Critical Invariants & Gotchas:
+ *   - Outbound CTA link preserves `rel="noopener noreferrer"` and `target="_blank"` so
+ *     external navigation cannot retain an opener handle to the tool window/iframe.
+ */
+
 import { ArrowRight } from 'lucide-react';
 
+/**
+ * Spotlight banner card bridging Carousel Studio content creation with DistriDash
+ * post-to-revenue attribution.
+ */
 export function DistriDashBridge() {
   return (
     <aside
@@ -20,6 +41,7 @@ export function DistriDashBridge() {
           </p>
         </div>
 
+        {/* Outbound attribution link carrying fixed free-tool UTM campaign parameters */}
         <a
           href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=carousel_maker"
           target="_blank"

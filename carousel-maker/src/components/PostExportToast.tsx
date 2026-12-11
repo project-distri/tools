@@ -1,19 +1,48 @@
+/**
+ * @module PostExportToast
+ *
+ * Role in app pipeline:
+ *   Non-blocking floating status toast anchored bottom-left after any local PDF, ZIP,
+ *   or `Images → PDF` bundle download completes. Confirms exact filename, human-readable
+ *   byte footprint, zero-watermark guarantee, and surfaces a DistriDash attribution link.
+ *
+ * Inputs / Outputs:
+ *   - Receives `notice: PostExportNotice | null` and `onDismiss: () => void` from `App.tsx`.
+ *   - Renders `null` when `notice` is cleared; otherwise displays a `role="status"` live banner.
+ *
+ * Critical Invariants & Gotchas:
+ *   - Binary units use MiB/KiB (`1024` base) with a minimum floor of `1 KB` for tiny outputs
+ *     so zero-KB labels never confuse users on single-slide exports.
+ *   - Toast stays visible until manually dismissed via `onDismiss` or overwritten by a new export.
+ */
+
 import { CheckCircle2, ExternalLink, X } from 'lucide-react';
 
+/** Metadata summary describing a completed client-side PDF/ZIP download. */
 export interface PostExportNotice {
+  /** Generated download filename (e.g. `my-deck-8-slides.pdf`). */
   filename: string;
+  /** Exact exported Blob byte length (`blob.size`, in bytes). */
   sizeBytes: number;
+  /** Number of exported slides / PDF pages included in the archive. */
   slideCount: number;
 }
 
+/** Props accepted by {@link PostExportToast}. */
 interface PostExportToastProps {
+  /** Active export completion notice, or `null` when no toast should be shown. */
   notice: PostExportNotice | null;
+  /** Callback fired when the user clicks the dismiss button. */
   onDismiss: () => void;
 }
 
+/**
+ * Floating bottom-left download confirmation card shown after PDF/ZIP/bundle exports.
+ */
 export function PostExportToast({ notice, onDismiss }: PostExportToastProps) {
   if (!notice) return null;
 
+  // Format binary byte count cleanly: >= 1 MiB shows two-decimal MB, smaller files clamp >= 1 KB.
   const mb = (notice.sizeBytes / (1024 * 1024)).toFixed(2);
   const sizeLabel =
     notice.sizeBytes >= 1024 * 1024

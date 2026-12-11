@@ -1,3 +1,31 @@
+/**
+ * @module state/store
+ *
+ * Central Zustand store managing `CarouselDeck`, `BrandKit[]`, transient `ui` state,
+ * and undo/redo time-travel history.
+ *
+ * Role in app pipeline:
+ * - Single source of truth consumed by React UI panels, stage previews, and exporters.
+ * - Composes `immer` middleware (ergonomic draft mutations producing structural sharing)
+ *   inside `zundo` `temporal` middleware (undo/redo stacks over `{ deck, brandKits }`).
+ *
+ * Inputs / Outputs:
+ * - Exports `useCarouselStore` hook/store API, `LeftRailTab`, and `CarouselStoreState`.
+ *
+ * Critical invariants & gotchas:
+ * - Undo history (`temporal`) tracks ONLY `PersistedSnapshot` (`{ deck, brandKits }`)
+ *   via `partialize`, deliberately excluding transient `ui` flags (modals, `focusField`,
+ *   `exportProgress`) so opening dialogs or tracking export progress doesn't pollute Ctrl+Z.
+ * - Structural deck invariants enforced inside mutations:
+ *   1) `deck.slides` always retains at least 1 slide (`deleteSlide` guards `length <= 1`).
+ *   2) At least 1 slide remains visible (`toggleHideSlide` prevents hiding the last visible slide).
+ *   3) `brandKits` always retains at least 1 kit (`deleteBrandKit` guards `length <= 1`).
+ * - `duplicateSlide` and `createBrandKit` deep-clone via `JSON.parse(JSON.stringify(...))`
+ *   to sever references to nested `checklistItems` arrays or `CustomFontAsset` objects.
+ * - `applyTemplate` synchronizes the active `BrandKit`'s colors/texture/font/emphasis
+ *   to match the selected template so subsequent Brand Kit sliders reflect the new base.
+ */
+
 import { create } from 'zustand';
 import { temporal } from 'zundo';
 import { immer } from 'zustand/middleware/immer';
@@ -6,53 +34,90 @@ import { createDefaultBrandKit, createEmptySlide, createExampleDeckAndBrand, cre
 import { getCarouselTemplate } from '../templates/registry';
 import type { BrandKit, CarouselDeck, SlideItem } from '../types/carousel';
 
+/** Active tab identifier in the left editor rail. */
 export type LeftRailTab = 'outline' | 'caption';
 
+/**
+ * Full Zustand state + action contract for the carousel editor.
+ */
 export interface CarouselStoreState {
+  /** Active carousel deck configuration and ordered slide list. */
   deck: CarouselDeck;
+  /** Available creator brand kits (invariant: length >= 1). */
   brandKits: BrandKit[];
+  /** Ephemeral UI control state excluded from undo/redo snapshots. */
   ui: {
+    /** Active left-rail view (`'outline'` slide editor vs `'caption'` composer). */
     leftTab: LeftRailTab;
     blueprintModalOpen: boolean;
     markdownModalOpen: boolean;
     byoAiOpen: boolean;
     csvModalOpen: boolean;
     imageToPdfOpen: boolean;
+    /** Requests focus jump to `'headline'` or `'body'` input after stage click. */
     focusField: 'headline' | 'body' | null;
+    /** Active batch export progress `(current, total)`, or `null` when idle. */
     exportProgress: { current: number; total: number } | null;
   };
 
+  /** Applies an Immer draft updater directly to `state.deck`. */
   setDeck: (updater: (d: CarouselDeck) => void) => void;
+  /** Switches the target social platform preset (`PlatformPresetId`). */
   setPlatform: (platformId: CarouselDeck['platformId']) => void;
+  /** Selects `slideId` as `deck.activeSlideId` if it exists in `deck.slides`. */
   setActiveSlide: (slideId: string) => void;
+  /** Merges a partial `SlideItem` patch into the currently active slide. */
   updateActiveSlide: (patch: Partial<SlideItem>) => void;
+  /** Inserts a fresh `'classic-point'` slide after `afterSlideId` (or at deck end) and selects it. */
   addSlide: (afterSlideId?: string) => void;
+  /** Deep-clones `slideId`, marks the copy visible, inserts immediately after source, and selects it. */
   duplicateSlide: (slideId: string) => void;
+  /** Toggles `hidden` on `slideId` while guaranteeing >= 1 visible slide remains in the deck. */
   toggleHideSlide: (slideId: string) => void;
+  /** Deletes `slideId` if >1 slide exists, selecting an adjacent slide when deleting the active one. */
   deleteSlide: (slideId: string) => void;
+  /** Moves a slide from `fromIndex` to `toIndex` cleanly within bounds. */
   reorderSlides: (fromIndex: number, toIndex: number) => void;
+  /** Replaces `deck.slides` (e.g., from Markdown/CSV import) and optionally updates `deck.title`. */
   replaceSlides: (slides: SlideItem[], deckTitle?: string) => void;
+  /** Replaces `deck.slides` from a narrative blueprint and selects slide `0`. */
   applyBlueprint: (slides: SlideItem[]) => void;
 
+  /** Sets `deck.templateId` and copies the template's palette/texture/font tokens onto the active BrandKit. */
   applyTemplate: (templateId: string) => void;
+  /** Merges a partial patch onto the active `BrandKit` (falling back to `brandKits[0]`). */
   updateActiveBrandKit: (patch: Partial<BrandKit>) => void;
+  /** Clones the active `BrandKit` under a new ID and switches `deck.brandKitId` to it. */
   createBrandKit: (name?: string) => void;
+  /** Switches `deck.brandKitId` to `id` if found in `brandKits`. */
   selectBrandKit: (id: string) => void;
+  /** Deletes `id` if >1 kit exists, reassigning `deck.brandKitId` to `brandKits[0]` if deleted. */
   deleteBrandKit: (id: string) => void;
+  /** Runs `autoFixBrandContrast` on the active `BrandKit` to ensure WCAG AA legibility. */
   autoFixActiveContrast: () => void;
 
+  /** Replaces both `deck` and `brandKits` from a user-imported JSON backup. */
   restoreBackup: (deck: CarouselDeck, brandKits: BrandKit[]) => void;
+  /** Hydrates store state from IndexedDB / `localStorage` on application boot. */
   hydrateState: (deck: CarouselDeck, brandKits: BrandKit[]) => void;
+  /** Loads the DistriDash showcase deck (`'obsidian-glass'` template + dark sky palette). */
   loadExampleDeck: () => void;
+  /** Resets `deck` to a fresh blank initial deck while preserving the selected `brandKitId`. */
   resetDeck: () => void;
+  /** Merges partial ephemeral flags into `state.ui`. */
   setUi: (patch: Partial<CarouselStoreState['ui']>) => void;
 }
 
+/** Subset of `CarouselStoreState` tracked by `zundo` undo/redo history. */
 type PersistedSnapshot = Pick<CarouselStoreState, 'deck' | 'brandKits'>;
 
 const initialDeck = createInitialDeck();
 const initialKit = createDefaultBrandKit();
 
+/**
+ * Primary Zustand store hook (`useCarouselStore`) enhanced with `temporal` (100-step undo/redo)
+ * and `immer` mutable-draft updates.
+ */
 export const useCarouselStore = create<CarouselStoreState>()(
   temporal(
     immer((set) => ({
@@ -99,7 +164,9 @@ export const useCarouselStore = create<CarouselStoreState>()(
           const idx = afterSlideId
             ? draft.deck.slides.findIndex((s) => s.id === afterSlideId)
             : draft.deck.slides.length - 1;
+          // Insert immediately after `afterSlideId`, or append if ID wasn't found/provided
           const insertAt = idx >= 0 ? idx + 1 : draft.deck.slides.length;
+          // Combine timestamp + random suffix to prevent ID collision during rapid clicks
           const newId = `slide-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
           const created = createEmptySlide(newId, {
             archetype: 'classic-point',
@@ -114,8 +181,10 @@ export const useCarouselStore = create<CarouselStoreState>()(
           if (idx < 0) return;
           const src = draft.deck.slides[idx]!;
           const copyId = `slide-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+          // Deep clone so nested arrays (`checklistItems`) are not shared with the original slide
           const copy: SlideItem = JSON.parse(JSON.stringify(src));
           copy.id = copyId;
+          // Duplicated slides always start visible even if the source slide was hidden
           copy.hidden = false;
           draft.deck.slides.splice(idx + 1, 0, copy);
           draft.deck.activeSlideId = copyId;
@@ -133,10 +202,12 @@ export const useCarouselStore = create<CarouselStoreState>()(
 
       deleteSlide: (slideId) =>
         set((draft) => {
+          // Enforce minimum 1-slide deck invariant
           if (draft.deck.slides.length <= 1) return;
           const idx = draft.deck.slides.findIndex((s) => s.id === slideId);
           if (idx < 0) return;
           draft.deck.slides.splice(idx, 1);
+          // Re-anchor activeSlideId to the neighbor occupying the removed slot (or new tail)
           if (draft.deck.activeSlideId === slideId) {
             const next = draft.deck.slides[Math.min(idx, draft.deck.slides.length - 1)]!;
             draft.deck.activeSlideId = next.id;
@@ -179,6 +250,7 @@ export const useCarouselStore = create<CarouselStoreState>()(
         set((draft) => {
           const tpl = getCarouselTemplate(templateId);
           draft.deck.templateId = tpl.id;
+          // Sync active BrandKit overrides with the template so `resolveEffectiveTemplate` renders the new palette
           const kit = draft.brandKits.find((k) => k.id === draft.deck.brandKitId) ?? draft.brandKits[0];
           if (kit) {
             kit.backgroundColor = tpl.palette.background;
@@ -202,6 +274,7 @@ export const useCarouselStore = create<CarouselStoreState>()(
       createBrandKit: (name) =>
         set((draft) => {
           const active = draft.brandKits.find((k) => k.id === draft.deck.brandKitId) ?? draft.brandKits[0]!;
+          // Deep clone to isolate nested `customHeadingFont` / `customBodyFont` objects
           const copy: BrandKit = {
             ...JSON.parse(JSON.stringify(active)),
             id: `kit-${Date.now()}`,
@@ -220,6 +293,7 @@ export const useCarouselStore = create<CarouselStoreState>()(
 
       deleteBrandKit: (id) =>
         set((draft) => {
+          // Always keep at least 1 BrandKit available
           if (draft.brandKits.length <= 1) return;
           draft.brandKits = draft.brandKits.filter((k) => k.id !== id);
           if (draft.deck.brandKitId === id) {
@@ -273,6 +347,7 @@ export const useCarouselStore = create<CarouselStoreState>()(
           const fresh = createInitialDeck();
           draft.deck = {
             ...fresh,
+            // Preserve the user's selected BrandKit when resetting deck slides
             brandKitId: draft.deck.brandKitId,
           };
         }),
@@ -283,11 +358,14 @@ export const useCarouselStore = create<CarouselStoreState>()(
         }),
     })),
     {
+      // Cap undo/redo stack to 100 snapshots to bound memory when slides hold base64 screenshots
       limit: 100,
+      // Exclude ephemeral `ui` state from history snapshots
       partialize: (state): PersistedSnapshot => ({
         deck: state.deck,
         brandKits: state.brandKits,
       }),
+      // Rely on Immer structural sharing references so UI-only updates skip history entries
       equality: (past, curr) => past.deck === curr.deck && past.brandKits === curr.brandKits,
     }
   )

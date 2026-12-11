@@ -1,10 +1,39 @@
+/**
+ * @module engine/backgrounds
+ *
+ * Canvas 2D master backdrop renderer and tileable anti-banding film grain generator.
+ *
+ * Role in app pipeline:
+ * - Step 1 of `renderScene` (`engine/renderer2d.ts`): clears the target canvas and paints
+ *   transparent, solid, pattern, linear gradient, radial gradient, multi-blob mesh gradient,
+ *   built-in procedural wallpaper, or blurred user wallpaper backgrounds.
+ * - Appends optional edge-darkening radial vignette and a cached 256x256 overlay grain pass
+ *   to eliminate 8-bit gradient color banding.
+ *
+ * Inputs / Outputs:
+ * - Accepts `CanvasRenderingContext2D`, logical `width` / `height`, `BackgroundConfig`,
+ *   optional `customWallpaperSource`, and `forceTransparent` flag.
+ * - Mutates `ctx` in place; caches a single `256x256` noise `<canvas>` tile in memory.
+ *
+ * Critical Invariants & Gotchas:
+ * - `drawBackdrop` always executes `ctx.clearRect(0, 0, width, height)` first so stale
+ *   pixels from previous frames never leak under transparent exports or motion frames.
+ * - `ctx.filter` blur for wallpapers is isolated inside `ctx.save()` / `ctx.restore()`
+ *   so blur never bleeds into subsequent vignette, grain, or mockup frame passes.
+ * - Linear gradient angles follow CSS convention (`0deg` = upward) and are rotated by
+ *   `-90deg` to align with standard Canvas 2D polar coordinates (`0rad` = rightward).
+ */
 import type { BackgroundConfig } from '../types/studio';
 import { hexToRgb } from './analysis';
 
+/** Module-level singleton noise tile reused across frames to avoid regenerating 65k pixels. */
 let cachedNoiseTile: HTMLCanvasElement | null = null;
 
 /**
- * Generates a tileable 256x256 OffscreenCanvas monochrome grain tile centered around 128 (Section 5.3)
+ * Generates a tileable 256x256 OffscreenCanvas monochrome grain tile centered around 128 (Section 5.3).
+ * Uses a deterministic 32-bit linear congruential generator (Numerical Recipes constants)
+ * mapping grayscale intensity into `[56, 199]` so `'overlay'` compositing smoothly dithers
+ * smooth gradient bands without shifting overall exposure.
  */
 export function getCached256NoiseTile(): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
@@ -21,7 +50,9 @@ export function getCached256NoiseTile(): HTMLCanvasElement | null {
   const d = img.data;
   let seed = 0x5a7b9c11;
   for (let i = 0; i < d.length; i += 4) {
+    // 32-bit LCG step (`>>> 0` preserves unsigned 32-bit integer arithmetic in JS)
     seed = (seed * 1664525 + 1013904223) >>> 0;
+    // Upper byte mapped to [56, 199] centered around 127.5 neutral overlay midpoint
     const centered = 56 + ((seed >>> 24) % 144);
     d[i] = centered;
     d[i + 1] = centered;
@@ -33,11 +64,17 @@ export function getCached256NoiseTile(): HTMLCanvasElement | null {
   return cachedNoiseTile;
 }
 
+/** Formats CSS `#RRGGBB` hex + alpha into a Canvas 2D `rgba(...)` color string. */
 function rgba(hex: string, alpha: number): string {
   const { r, g, b } = hexToRgb(hex);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+/**
+ * Procedurally paints one of the 4 built-in studio wallpapers (`wall-monterey`,
+ * `wall-studio-silk`, `wall-neon-horizon`, or default `wall-sequoia`) using
+ * layered linear + radial gradients so presets work at arbitrary DPI with zero network fetch.
+ */
 function drawBuiltinWallpaper(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -95,6 +132,11 @@ function drawBuiltinWallpaper(
   }
 }
 
+/**
+ * Renders the full canvas backdrop (pattern, gradient, mesh, or wallpaper) plus
+ * optional vignette and anti-banding film grain. Exits immediately after `clearRect`
+ * when `forceTransparent` is set or `config.mode === 'transparent'`.
+ */
 export function drawBackdrop(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -127,6 +169,7 @@ export function drawBackdrop(
         }
       } else if (config.patternType === 'grid') {
         ctx.lineWidth = 1;
+        // Offset coordinates by +0.5 so 1px grid lines sit squarely on pixel centers without blurring
         for (let x = 0; x <= width; x += step) {
           ctx.beginPath();
           ctx.moveTo(x + 0.5, 0);
@@ -140,6 +183,7 @@ export function drawBackdrop(
           ctx.stroke();
         }
       } else {
+        // Diagonal 45-degree stripes starting at x = -height so top-left corner is fully covered
         ctx.lineWidth = 1.5;
         for (let i = -height; i < width + height; i += 22) {
           ctx.beginPath();
@@ -151,9 +195,11 @@ export function drawBackdrop(
       ctx.restore();
     }
   } else if (config.mode === 'linear') {
+    // Convert CSS gradient angle (0deg = up) to standard Canvas angle (0rad = right)
     const rad = ((config.linearAngle - 90) * Math.PI) / 180;
     const cx = width / 2;
     const cy = height / 2;
+    // Use half-diagonal radius so start/end stops span beyond all four canvas corners at any angle
     const half = Math.hypot(width, height) / 2;
     const grad = ctx.createLinearGradient(
       cx - Math.cos(rad) * half,
@@ -187,6 +233,7 @@ export function drawBackdrop(
     if (customWallpaperSource) {
       const iw = (customWallpaperSource as HTMLImageElement).naturalWidth || (customWallpaperSource as HTMLCanvasElement).width || width;
       const ih = (customWallpaperSource as HTMLImageElement).naturalHeight || (customWallpaperSource as HTMLCanvasElement).height || height;
+      // Aspect-fill ('cover') scale ensuring no edge letterboxing when canvas aspect differs
       const cover = Math.max(width / Math.max(1, iw), height / Math.max(1, ih));
       const dw = iw * cover;
       const dh = ih * cover;

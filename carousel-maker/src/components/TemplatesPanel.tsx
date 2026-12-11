@@ -1,3 +1,26 @@
+/**
+ * @module TemplatesPanel
+ *
+ * Role in app pipeline:
+ *   Left-rail "Templates" tab panel responsible for non-destructive visual styling:
+ *     - Live miniature gallery of declarative presets from `CAROUSEL_TEMPLATES`.
+ *     - Deck-level layout chrome toggles (`showProgressBar`, `showSwipeCue`, `autoFitText`).
+ *     - Collapsible fine-tuning section for active Brand Kit colors, WCAG AA contrast audit +
+ *       auto-fix, procedural background textures, font pairings, and local `.woff2`/`.ttf` upload.
+ *
+ * Inputs / Outputs:
+ *   - Reads `deck` and `brandKits` from `useCarouselStore`.
+ *   - Mutates store via `applyTemplate`, `updateActiveBrandKit`, `autoFixActiveContrast`, and `setDeck`.
+ *
+ * Critical Invariants & Gotchas:
+ *   - `applyTemplate` swaps template geometry, palette, texture, and font pairing without altering
+ *     any slide text copy (`headline`, `body`, `checklistItems`, etc.).
+ *   - Selecting a built-in `fontPairingId` explicitly clears `customHeadingFont: null` so the
+ *     chosen Google/system pairing isn't overridden by a previously uploaded custom font file.
+ *   - Custom font filenames are stripped down to `[a-zA-Z0-9_-]` before registration so Canvas 2D
+ *     `FontFace` / CSS `ctx.font` strings never break on spaces or punctuation.
+ */
+
 import { AlertCircle, CheckCircle2, Sparkles, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { auditBrandContrast } from '../engine/contrast';
@@ -7,6 +30,7 @@ import { useCarouselStore } from '../state/store';
 import { CAROUSEL_TEMPLATES } from '../templates/registry';
 import type { BackgroundTexture, FontPairingId } from '../types/carousel';
 
+/** Available procedural Canvas 2D background patterns rendered by `engine/backgrounds.ts`. */
 const TEXTURES: Array<{ id: BackgroundTexture; label: string }> = [
   { id: 'solid', label: 'Clean' },
   { id: 'radial-glow', label: 'Glow' },
@@ -16,6 +40,9 @@ const TEXTURES: Array<{ id: BackgroundTexture; label: string }> = [
   { id: 'corner-accent', label: 'Rings' },
 ];
 
+/**
+ * Templates and visual fine-tuning control panel inside the left-rail workspace.
+ */
 export function TemplatesPanel() {
   const deck = useCarouselStore((s) => s.deck);
   const brandKits = useCarouselStore((s) => s.brandKits);
@@ -26,17 +53,24 @@ export function TemplatesPanel() {
 
   const [showCustomize, setShowCustomize] = useState(false);
   const customFontInputRef = useRef<HTMLInputElement | null>(null);
+  // Store invariants guarantee >= 1 kit; fallback protects against stale `deck.brandKitId`.
   const activeKit = brandKits.find((k) => k.id === deck.brandKitId) ?? brandKits[0]!;
 
+  // Compute minimum WCAG contrast ratio across text-on-background and text-on-card-surface pairs.
   const contrast = auditBrandContrast(
     activeKit.textColor,
     activeKit.backgroundColor,
     activeKit.surfaceColor
   );
 
+  /**
+   * Encodes an uploaded `.woff`/`.woff2`/`.ttf`/`.otf` font file as a local Base64 data URL
+   * and attaches it as `customHeadingFont` on the active Brand Kit for offline Canvas rendering.
+   */
   const handleUploadCustomFont = async (file: File | undefined) => {
     if (!file) return;
     const dataUrl = await fileToBase64DataUrl(file);
+    // Strip extension and non-identifier characters so `ctx.font` family quoting remains valid.
     const fontName =
       file.name.replace(/\.(woff2?|ttf|otf)$/i, '').replace(/[^a-zA-Z0-9_-]+/g, '') ||
       'CustomFont';
@@ -61,6 +95,7 @@ export function TemplatesPanel() {
         <div className="grid grid-cols-2 gap-2.5">
           {CAROUSEL_TEMPLATES.map((tpl) => {
             const active = deck.templateId === tpl.id;
+            // Match sharp Swiss-style corners (`cardRadius === 0`) on the gallery button shell itself.
             const radiusClass =
               tpl.chrome.cardRadius === 0 ? 'rounded-none' : 'rounded-xl';
             return (
@@ -228,6 +263,7 @@ export function TemplatesPanel() {
               ))}
             </div>
 
+            {/* Live WCAG AA (>= 4.5:1) legibility status pill with one-click contrast auto-repair */}
             <div
               className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
               style={{
@@ -290,6 +326,7 @@ export function TemplatesPanel() {
                 >
                   <Upload className="h-2.5 w-2.5" /> Upload .woff2 / .ttf
                 </button>
+                {/* Clearing value after read ensures re-uploading an edited font file triggers onChange */}
                 <input
                   id="upload-custom-font"
                   name="upload-custom-font"
@@ -312,6 +349,7 @@ export function TemplatesPanel() {
                 onChange={(e) =>
                   updateActiveBrandKit({
                     fontPairingId: e.target.value as FontPairingId,
+                    // Clear uploaded custom font so the newly chosen pairing renders immediately.
                     customHeadingFont: null,
                   })
                 }

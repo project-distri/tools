@@ -1,5 +1,20 @@
+/**
+ * @module encode.worker
+ * Pure Client-Side Image Binary Encoders (24-bit Store PNG with pHYs DPI + WASM WebP).
+ *
+ * Architectural Role:
+ * - App Store Connect and Google Play Console reject screenshots containing alpha transparency
+ *   (PNG Color Type 6 / RGBA), even when every pixel has alpha = 255. `encodeStore24BitRgbPng`
+ *   constructs a compliant PNG Color Type 2 (24-bit RGB, zero alpha channel) from raw RGBA
+ *   canvas pixels using `fflate.deflateSync` and injects valid `pHYs` DPI metadata.
+ * - `injectPngPhysDpi` splices high-DPI print/Retina headers (`192`/`288` PPI) directly into
+ *   native browser-encoded `canvas.toBlob('image/png')` buffers.
+ * - `encodeWebpWasm` lazy-loads `@jsquash/webp/encode` (libwebp WASM) as a Safari fallback
+ *   and for multi-pass byte-budget compression (`target_size`).
+ */
 import { deflateSync } from 'fflate';
 
+/** Controls WASM libwebp compression quality, lossless mode, and target file size budget. */
 export interface WebpWorkerEncodeOptions {
   quality: number;
   lossless: boolean;
@@ -7,8 +22,11 @@ export interface WebpWorkerEncodeOptions {
 }
 
 /**
- * Un-premultiplied alpha matte flattening onto RGB matte (default white),
- * deliberately avoiding double +127 rounding (Section 6.3 #3).
+ * Composites RGBA pixels onto an opaque RGB matte (white default) and resets alpha to 255
+ * in-place, deliberately avoiding premultiplied double-rounding drift.
+ *
+ * @param imageData - Mutable ImageData buffer whose pixels will be flattened onto `matte`.
+ * @param matte - Background `[R, G, B]` tuple used behind translucent edge pixels.
  */
 export function flattenAlphaOntoMatte(
   imageData: ImageData,
@@ -28,7 +46,7 @@ export function flattenAlphaOntoMatte(
   return imageData;
 }
 
-// IEEE-802.3 CRC32 lookup table
+/** Precomputed IEEE-802.3 CRC32 lookup table required by PNG chunk trailers. */
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -41,6 +59,7 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
+/** Computes standard unsigned 32-bit CRC checksum over a PNG chunk type+payload slice. */
 export function crc32(bytes: Uint8Array): number {
   let c = 0xffffffff;
   for (let i = 0; i < bytes.length; i++) {
@@ -50,19 +69,24 @@ export function crc32(bytes: Uint8Array): number {
 }
 
 /**
- * Injects W3C PNG pHYs DPI chunk at byte offset 33 right after IHDR (Section 6.3 #5).
- * 1x = 3780 px/m (96 PPI), 2x = 7559 px/m (192 PPI), 3x = 11339 px/m (288 PPI).
+ * Splices a 21-byte W3C PNG `pHYs` chunk at byte offset 33 (immediately after signature + IHDR).
+ * Ensures Retina (`2x`/`3x`) PNGs declare physical resolution (`192`/`288` PPI) so Figma,
+ * Word, and macOS Preview display physical print dimensions rather than blowing up to 200%.
+ *
+ * Conversion: `pixelsPerMeter = Math.round((96 * scale) / 0.0254)`.
  */
 export function injectPngPhysDpi(pngBytes: Uint8Array, scale: number): Uint8Array {
+  // Valid PNG needs at least 8-byte signature + 25-byte IHDR chunk = 33 bytes
   if (pngBytes.length < 33) return pngBytes;
   const ppm = Math.round((96 * scale) / 0.0254);
   const chunk = new Uint8Array(21);
   const view = new DataView(chunk.buffer);
-  view.setUint32(0, 9, false);
-  chunk.set([0x70, 0x48, 0x59, 0x73], 4); // "pHYs"
-  view.setUint32(8, ppm, false);
-  view.setUint32(12, ppm, false);
-  chunk[16] = 1; // meter
+  view.setUint32(0, 9, false); // payload length = 9
+  chunk.set([0x70, 0x48, 0x59, 0x73], 4); // ASCII "pHYs"
+  view.setUint32(8, ppm, false); // X pixels per unit
+  view.setUint32(12, ppm, false); // Y pixels per unit
+  chunk[16] = 1; // unit specifier: 1 = meter
+  // CRC covers bytes [4..16] (chunk type + data)
   view.setUint32(17, crc32(chunk.subarray(4, 17)), false);
 
   const out = new Uint8Array(pngBytes.length + 21);
@@ -72,6 +96,7 @@ export function injectPngPhysDpi(pngBytes: Uint8Array, scale: number): Uint8Arra
   return out;
 }
 
+/** Wraps a PNG chunk payload with big-endian length header, 4-char ASCII type, and trailing CRC32. */
 function makePngChunk(type: string, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(12 + data.length);
   const view = new DataView(out.buffer);
@@ -85,10 +110,11 @@ function makePngChunk(type: string, data: Uint8Array): Uint8Array {
 }
 
 /**
- * Emits a store-compliant 24-bit PNG (Color Type 2 — strictly zero alpha channel)
- * with embedded pHYs DPI header for Google Play & App Store Connect (Section 6.3 #3).
+ * Emits a store-compliant 24-bit truecolor PNG (Color Type 2 — strictly zero alpha channel)
+ * with embedded `pHYs` DPI chunk for Apple App Store Connect & Google Play Console validation.
  */
 export function encodeStore24BitRgbPng(imageData: ImageData, scale = 1): Uint8Array {
+  // Clone pixel buffer before flattening onto opaque white matte so caller's ImageData isn't mutated
   const flattened = flattenAlphaOntoMatte({
     width: imageData.width,
     height: imageData.height,
@@ -97,11 +123,12 @@ export function encodeStore24BitRgbPng(imageData: ImageData, scale = 1): Uint8Ar
   } as ImageData);
   const { width, height, data } = flattened;
 
+  // Build raw PNG scanlines: 1 leading filter byte (`0 = None`) + 3 bytes per RGB pixel (drop alpha)
   const scanlineStride = 1 + width * 3;
   const raw = new Uint8Array(scanlineStride * height);
   for (let y = 0; y < height; y++) {
     const rowOut = y * scanlineStride;
-    raw[rowOut] = 0; // filter type 0
+    raw[rowOut] = 0; // filter type 0 (None)
     for (let x = 0; x < width; x++) {
       const si = (y * width + x) * 4;
       const di = rowOut + 1 + x * 3;
@@ -111,26 +138,28 @@ export function encodeStore24BitRgbPng(imageData: ImageData, scale = 1): Uint8Ar
     }
   }
 
+  // Construct IHDR: 8-bit depth, Color Type 2 (RGB without alpha)
   const ihdrData = new Uint8Array(13);
   const iv = new DataView(ihdrData.buffer);
   iv.setUint32(0, width, false);
   iv.setUint32(4, height, false);
   ihdrData[8] = 8; // bit depth
-  ihdrData[9] = 2; // Color Type 2: truecolor RGB (NO alpha!)
-  ihdrData[10] = 0;
-  ihdrData[11] = 0;
-  ihdrData[12] = 0;
+  ihdrData[9] = 2; // Color Type 2: truecolor RGB (strictly NO alpha channel)
+  ihdrData[10] = 0; // compression method: deflate
+  ihdrData[11] = 0; // filter method: adaptive
+  ihdrData[12] = 0; // interlace: none
 
   const ppm = Math.round((96 * scale) / 0.0254);
   const physData = new Uint8Array(9);
   const pv = new DataView(physData.buffer);
   pv.setUint32(0, ppm, false);
   pv.setUint32(4, ppm, false);
-  physData[8] = 1;
+  physData[8] = 1; // meter unit
 
   const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = makePngChunk('IHDR', ihdrData);
   const phys = makePngChunk('pHYs', physData);
+  // Compress scanlines using standard zlib stream (`deflateSync` includes zlib header + adler32)
   const idat = makePngChunk('IDAT', deflateSync(raw, { level: 6 }));
   const iend = makePngChunk('IEND', new Uint8Array(0));
 
@@ -145,8 +174,8 @@ export function encodeStore24BitRgbPng(imageData: ImageData, scale = 1): Uint8Ar
 }
 
 /**
- * Lazy-loads `@jsquash/webp/encode` on demand when Safari lacks native `image/webp`,
- * or when Lossless WebP or a `targetMaxBytes` budget (`pass: 6`) is active (Section 6.3 #1).
+ * Lazy-loads `@jsquash/webp/encode` (WASM) on demand when the browser lacks native WebP encoding,
+ * or when Lossless WebP or a `targetMaxBytes` byte-size cap (`pass: 6` rate control) is requested.
  */
 export async function encodeWebpWasm(
   imageData: ImageData,

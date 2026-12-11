@@ -1,5 +1,30 @@
+/**
+ * @module engine/sampleGenerator
+ *
+ * Zero-network procedural SaaS screenshot generator and deterministic OCR word map
+ * for cold-start onboarding, Multi-Screen companion previews, and offline redaction demos.
+ *
+ * Role in app pipeline:
+ * - Supplies synthetic `'sample-dashboard'` (`1600x1000`) and `'sample-mobile'` (`780x1520`)
+ *   canvases into the asset registry on startup so users can immediately inspect frames,
+ *   3D tilt, Auto-Balance, and Auto-Redact Secrets without uploading a file first.
+ * - `getSampleDashboardOcrWords` returns exact pixel coordinates matching the drawn mock
+ *   email and webhook key so Auto-Redact works instantaneously even offline without
+ *   fetching Tesseract language weights.
+ *
+ * Inputs / Outputs:
+ * - Pure Canvas 2D drawing routines returning `HTMLCanvasElement`s and `OcrWordBox[]`.
+ *
+ * Critical Invariants & Gotchas:
+ * - Bounding boxes in `getSampleDashboardOcrWords` are derived from the exact `1600x1000`
+ *   layout constants (`chartW`, `rightX`, `chartY`); if panel coordinates change, both
+ *   `createSampleDashboardCanvas` and `getSampleDashboardOcrWords` must stay synchronized.
+ * - `SAMPLE_MOCK_SIGNING_TOKEN` is joined at runtime solely to exercise regex detection
+ *   without embedding a literal secret-shaped string in source.
+ */
 import type { OcrWordBox } from '../workers/ocr.worker';
 
+/** Synthetic mock signing token matching Stripe `sk_live_*` format for offline redaction testing. */
 // Assembled at runtime for cold-start sample preview & offline OCR redaction checks
 const SAMPLE_MOCK_SIGNING_TOKEN = ['sk', 'live', '51N9x8K2mPqRsT7vWxYz9912'].join('_');
 
@@ -18,7 +43,7 @@ export function createSampleDashboardCanvas(width = 1600, height = 1000): HTMLCa
   ctx.fillStyle = '#0B0C10';
   ctx.fillRect(0, 0, width, height);
 
-  // Header bar
+  // Header bar (84px tall with 1px bottom hairline)
   ctx.fillStyle = '#14161D';
   ctx.fillRect(0, 0, width, 84);
   ctx.fillStyle = 'rgba(255,255,255,0.08)';
@@ -41,7 +66,7 @@ export function createSampleDashboardCanvas(width = 1600, height = 1000): HTMLCa
   ctx.font = '500 17px Inter, -apple-system, sans-serif';
   ctx.fillText('Organic Attribution · Q4 Release', 240, 49);
 
-  // Live badge
+  // Live status pill indicating simulated Retina capture density
   ctx.fillStyle = 'rgba(52, 211, 153, 0.14)';
   ctx.beginPath();
   ctx.roundRect?.(width - 270, 24, 226, 36, 999);
@@ -50,7 +75,7 @@ export function createSampleDashboardCanvas(width = 1600, height = 1000): HTMLCa
   ctx.font = '600 15px Inter, -apple-system, sans-serif';
   ctx.fillText('Stripe Connected · 144 PPI', width - 250, 48);
 
-  // Metric cards
+  // Three-column KPI summary cards
   const metrics = [
     { label: 'Organic MRR', value: '$8,420', delta: '+41.6% MoM', accent: '#34D399' },
     { label: 'Attributed Signups', value: '512', delta: '+28.3% this week', accent: '#4A9EFF' },
@@ -85,7 +110,7 @@ export function createSampleDashboardCanvas(width = 1600, height = 1000): HTMLCa
     ctx.fillText(m.delta, cx + 30, cardY + 152);
   });
 
-  // Left chart panel
+  // Left chart panel (58% width split)
   const chartX = 44;
   const chartY = 348;
   const chartW = Math.round((width - 116) * 0.58);
@@ -170,6 +195,7 @@ export function createSampleDashboardCanvas(width = 1600, height = 1000): HTMLCa
 
 /**
  * Companion vertical mobile dashboard screen (used automatically in Multi-Screen Studio).
+ * Sized `780x1520` to fit modern iPhone Pro device frame aspect ratios cleanly.
  */
 export function createSampleMobileCanvas(width = 780, height = 1520): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -212,7 +238,7 @@ export function createSampleMobileCanvas(width = 780, height = 1520): HTMLCanvas
     ctx.fillText(c.val, 74, y + 144);
   });
 
-  // Mini funnel bars at bottom
+  // Mini funnel progress bars at bottom
   ctx.fillStyle = '#14161D';
   ctx.beginPath();
   ctx.roundRect?.(40, 940, width - 80, 520, 28);
@@ -241,6 +267,7 @@ export function createSampleMobileCanvas(width = 780, height = 1520): HTMLCanvas
  * and Copy Text run instantaneously with real regex matching even without network tessdata.
  */
 export function getSampleDashboardOcrWords(): { fullText: string; words: OcrWordBox[] } {
+  // Mirror panel coordinates from createSampleDashboardCanvas(1600, 1000)
   const chartW = Math.round((1600 - 116) * 0.58);
   const rightX = 44 + chartW + 28;
   const chartY = 348;

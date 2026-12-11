@@ -1,5 +1,34 @@
+/**
+ * @module presets/platforms
+ *
+ * Canonical social platform dimension, safe-zone, and export format presets.
+ *
+ * Role in app pipeline:
+ * - Supplies `PlatformSpec` geometry (`width` × `height` in `px`, `safeZone` margins,
+ *   export file format defaults, and platform crop advisories) to `engine/slideRenderer.ts`,
+ *   `engine/exporter.ts`, `state/bootPresets.ts`, and platform selector UI components.
+ *
+ * Inputs / Outputs:
+ * - Exports `PLATFORM_SPECS` (ordered list used in UI pickers) and `getPlatformSpec(id)`.
+ *
+ * Critical invariants & gotchas:
+ * - `width` and `height` serve simultaneously as logical Canvas 2D coordinates (`px`)
+ *   and PDF page dimensions (`unit: 'px'` with `hotfixes: ['px_scaling']` in `jsPDF`).
+ * - `x-grid-2x1` has `height: 600` (`<= 680`), which activates compact-landscape layout
+ *   rules in `renderSlideToCanvas` (tighter padding, side-by-side comparison cards, and
+ *   suppressed author header/footer chrome).
+ * - Instagram's Publishing API rejects `3:4` (`instagram-3x4`, Meta Error 36003), so
+ *   `instagram-scheduler-4x5` (`1080×1350`) is provided separately with a `34px/side`
+ *   IG 3:4 profile-grid crop indicator (`(1080 - 1350*3/4)/2 ≈ 33.75px`).
+ */
+
 import type { PlatformPresetId, PlatformSpec } from '../types/carousel';
 
+/**
+ * Registry of supported social platform carousel specifications.
+ * Order determines display order in platform preset selectors; index `0` (`linkedin-4x5`)
+ * also acts as the fallback in `getPlatformSpec`.
+ */
 export const PLATFORM_SPECS: PlatformSpec[] = [
   {
     id: 'linkedin-4x5',
@@ -17,6 +46,7 @@ export const PLATFORM_SPECS: PlatformSpec[] = [
       right: 40,
       bottom: 80,
       left: 40,
+      // 1080px wide vs 3:4 aspect at 1350px height (1012.5px) crops ~33.75px per side in IG profile grids
       gridCropSidePx: 34,
     },
     platformWarning:
@@ -38,6 +68,7 @@ export const PLATFORM_SPECS: PlatformSpec[] = [
       right: 60,
       bottom: 100,
       left: 60,
+      // Exact 3:4 native match requires zero side crop on IG profile grids
       gridCropSidePx: 0,
     },
     platformWarning:
@@ -80,6 +111,7 @@ export const PLATFORM_SPECS: PlatformSpec[] = [
       right: 40,
       bottom: 80,
       left: 40,
+      // 1080px square center-cropped to 3:4 (810px visible width) removes (1080 - 810)/2 = 135px per side
       gridCropSidePx: 135,
     },
     platformWarning:
@@ -121,6 +153,7 @@ export const PLATFORM_SPECS: PlatformSpec[] = [
       right: 64,
       bottom: 56,
       left: 64,
+      // Triggers compact landscape behavior in slideRenderer (`spec.height <= 680`)
       verticalCenterLock: true,
     },
     platformWarning:
@@ -128,6 +161,10 @@ export const PLATFORM_SPECS: PlatformSpec[] = [
   },
 ];
 
+/**
+ * Resolves a `PlatformSpec` by preset ID, falling back to `linkedin-4x5` (`PLATFORM_SPECS[0]`)
+ * if an unrecognized or legacy preset ID is supplied.
+ */
 export function getPlatformSpec(id: PlatformPresetId): PlatformSpec {
   return PLATFORM_SPECS.find((p) => p.id === id) ?? PLATFORM_SPECS[0]!;
 }

@@ -1,9 +1,30 @@
+/**
+ * @module CsvImportModal
+ *
+ * Role in app pipeline:
+ *   Bulk spreadsheet-to-carousel importer modal supporting pasted CSV text or uploaded `.csv`
+ *   files. Live-parses rows via `parseCsvToSlides` (`engine/parsers.ts`) and replaces the active
+ *   deck slides when submitted.
+ *
+ * Inputs / Outputs:
+ *   - Reads `ui.csvModalOpen` from `useCarouselStore`.
+ *   - Dispatches `replaceSlides(previewSlides)` and closes modal via `setUi({ csvModalOpen: false })`.
+ *
+ * Critical Invariants & Gotchas:
+ *   - Expected column headers handled by `parseCsvToSlides`: `archetype, eyebrow, headline, body, stat, url`.
+ *   - File input clears `e.target.value = ''` after reading `file.text()` so re-uploading an edited
+ *     `.csv` file with the same path still fires React's `onChange`.
+ */
+
 import { Upload, X } from 'lucide-react';
 import { useState } from 'react';
 import { parseCsvToSlides } from '../../engine/parsers';
 import { SAMPLE_CSV_OUTLINE } from '../../presets/starterDeck';
 import { useCarouselStore } from '../../state/store';
 
+/**
+ * Modal dialog for converting structured CSV rows into carousel slides.
+ */
 export function CsvImportModal() {
   const open = useCarouselStore((s) => s.ui.csvModalOpen);
   const replaceSlides = useCarouselStore((s) => s.replaceSlides);
@@ -12,8 +33,10 @@ export function CsvImportModal() {
 
   if (!open) return null;
 
+  // Live-parse CSV buffer on every edit to show accurate slide count and gate submit readiness.
   const previewSlides = parseCsvToSlides(csv);
 
+  /** Reads a local `.csv` file as UTF-8 text into the modal editor textarea. */
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     setCsv(await file.text());
@@ -54,6 +77,7 @@ export function CsvImportModal() {
         >
           <Upload className="h-3.5 w-3.5" />
           <span>Upload .CSV File</span>
+          {/* Reset file input value so selecting the same updated CSV filename triggers onChange */}
           <input
             type="file"
             accept=".csv,text/csv"

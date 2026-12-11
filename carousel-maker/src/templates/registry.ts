@@ -1,3 +1,26 @@
+/**
+ * @module templates/registry
+ *
+ * Declarative visual template catalog (`CAROUSEL_TEMPLATES`) and BrandKit merge helper.
+ *
+ * Role in app pipeline:
+ * - Supplies structural card chrome, color palettes, and typography defaults to
+ *   `state/store.ts` (`applyTemplate`), template selection panels, and `engine/slideRenderer.ts`
+ *   (`resolveEffectiveTemplate`).
+ *
+ * Inputs / Outputs:
+ * - Exports `CAROUSEL_TEMPLATES`, `getCarouselTemplate(id)`, and
+ *   `resolveEffectiveTemplate(templateId, brandKit)`.
+ *
+ * Critical invariants & gotchas:
+ * - `CAROUSEL_TEMPLATES[0]` (`minimal-essay`) acts as the guaranteed fallback whenever an
+ *   unknown template ID is passed to `getCarouselTemplate`.
+ * - `resolveEffectiveTemplate` lets active `BrandKit` color/texture/font fields override
+ *   the template's base palette/chrome while preserving structural geometry (`cardRadius`,
+ *   `cardStyle`, `cardBorderWidth`, `eyebrowStyle`, `indexStyle`, `progressStyle`,
+ *   `swipeCueStyle`, `headingUppercase`) and semantic `mythAccent`/`factAccent`/`border` tokens.
+ */
+
 import type { BrandKit } from '../types/carousel';
 import type { CarouselTemplate } from './types';
 
@@ -292,6 +315,10 @@ export const CAROUSEL_TEMPLATES: CarouselTemplate[] = [
   },
 ];
 
+/**
+ * Looks up a `CarouselTemplate` by `id`, falling back to `CAROUSEL_TEMPLATES[0]` (`minimal-essay`)
+ * when the ID is missing or obsolete.
+ */
 export function getCarouselTemplate(id: string): CarouselTemplate {
   return CAROUSEL_TEMPLATES.find((t) => t.id === id) ?? CAROUSEL_TEMPLATES[0]!;
 }
@@ -307,6 +334,7 @@ export function resolveEffectiveTemplate(
   const base = getCarouselTemplate(templateId);
   return {
     ...base,
+    // BrandKit colors take precedence when non-empty; structural tokens (`border`, `mythAccent`, `factAccent`, `backgroundEnd`) stay template-driven
     palette: {
       ...base.palette,
       background: brandKit.backgroundColor || base.palette.background,
@@ -314,6 +342,7 @@ export function resolveEffectiveTemplate(
       text: brandKit.textColor || base.palette.text,
       accent: brandKit.accentColor || base.palette.accent,
     },
+    // BrandKit texture/typography/emphasis override base defaults while preserving card chrome geometry
     chrome: {
       ...base.chrome,
       texture: brandKit.texture || base.chrome.texture,
