@@ -21,6 +21,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   Code2,
@@ -200,8 +201,23 @@ export function TopActionBar({
         borderBottom: '1px solid var(--border-hairline)',
       }}
     >
-      {/* Left: Brand & Mode Switcher */}
+      {/* Left: Back to Tools, Brand & Mode Switcher */}
       <div className="flex flex-wrap items-center gap-2">
+        {!isEmbed && (
+          <a
+            href="/tools"
+            title="Back to all free DistriDash tools"
+            className="studio-focus inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition hover:opacity-90"
+            style={{
+              backgroundColor: 'var(--surface-canvas)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <ArrowLeft className="h-3 w-3" />
+            <span className="hidden sm:inline">Tools</span>
+          </a>
+        )}
         {!isEmbed && (
           <a
             href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screenshot_beautifier"

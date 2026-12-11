@@ -33,6 +33,7 @@ function injectEmbedBridge(htmlPath) {
 const tools = discoverTools();
 
 fs.rmSync(outDir, { recursive: true, force: true });
+fs.mkdirSync(path.join(outDir, 'tools'), { recursive: true });
 fs.mkdirSync(path.join(outDir, 'embed', '_shared'), { recursive: true });
 fs.copyFileSync(bridgeSourcePath, path.join(outDir, 'embed', '_shared', 'embed-bridge.js'));
 
@@ -47,9 +48,23 @@ for (const tool of tools) {
   }
 
   runNpm(tool.dir, ['run', 'build']);
-  const targetDir = path.join(outDir, 'embed', tool.slug);
-  fs.cpSync(toolDistDir, targetDir, { recursive: true });
-  injectEmbedBridge(path.join(targetDir, 'index.html'));
+
+  // Primary standalone tool path: distridash.com/tools/<slug>/
+  const standaloneTargetDir = path.join(outDir, 'tools', tool.slug);
+  fs.cpSync(toolDistDir, standaloneTargetDir, { recursive: true });
+
+  // Legacy /embed/<slug>/ path preserved with embed bridge for optional iframe usage
+  const embedTargetDir = path.join(outDir, 'embed', tool.slug);
+  fs.cpSync(toolDistDir, embedTargetDir, { recursive: true });
+  injectEmbedBridge(path.join(embedTargetDir, 'index.html'));
+
+  // Lightweight direct-slug redirect (/qr-code-generator/ -> /tools/qr-code-generator/)
+  const slugRedirectDir = path.join(outDir, tool.slug);
+  fs.mkdirSync(slugRedirectDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(slugRedirectDir, 'index.html'),
+    `<!doctype html><html><head><meta charset="UTF-8"><meta http-equiv="refresh" content="0;url=/tools/${tool.slug}/"><script>window.location.replace('/tools/${tool.slug}/');</script></head><body><a href="/tools/${tool.slug}/">Open ${tool.title}</a></body></html>`
+  );
 }
 
 const manifestPayload = {
@@ -60,9 +75,14 @@ const manifestPayload = {
     tag,
     description,
     ctaLabel,
+    path: `/tools/${slug}/`,
     embedPath: `/embed/${slug}/`,
   })),
 };
+fs.writeFileSync(
+  path.join(outDir, 'tools', 'manifest.json'),
+  `${JSON.stringify(manifestPayload, null, 2)}\n`
+);
 fs.writeFileSync(
   path.join(outDir, 'embed', 'manifest.json'),
   `${JSON.stringify(manifestPayload, null, 2)}\n`
@@ -71,7 +91,7 @@ fs.writeFileSync(
 const cardsHtml = tools
   .map(
     (tool) => `
-      <a href="./embed/${tool.slug}/" class="card">
+      <a href="/tools/${tool.slug}/" class="card">
         <div class="badge">${tool.tag}</div>
         <h2>${tool.title}</h2>
         <p>${tool.description}</p>
@@ -175,17 +195,32 @@ const notFoundHtml = `<!doctype html>
     <div class="box">
       <h1>Page not found</h1>
       <p>The tool URL you requested doesn&apos;t exist.</p>
-      <a href="/">View all tools</a>
+      <a href="/tools">View all tools</a>
     </div>
   </body>
 </html>
 `;
 
 fs.writeFileSync(path.join(outDir, 'index.html'), indexHtml);
+fs.writeFileSync(path.join(outDir, 'tools', 'index.html'), indexHtml);
 fs.writeFileSync(path.join(outDir, '404.html'), notFoundHtml);
 fs.writeFileSync(
   path.join(outDir, 'embed', 'index.html'),
   `<!doctype html><html><head><meta charset="UTF-8"><meta http-equiv="refresh" content="0;url=/tools"><script>window.location.replace('/tools');</script></head><body><a href="/tools">Continue to DistriDash Tools</a></body></html>`
 );
+
+// Verify wrangler.jsonc routes cover every discovered tool slug
+const wranglerPath = path.join(rootDir, 'wrangler.jsonc');
+if (fs.existsSync(wranglerPath)) {
+  const wranglerRaw = fs.readFileSync(wranglerPath, 'utf8');
+  const missing = tools.filter((t) => !wranglerRaw.includes(`/tools/${t.slug}*`));
+  if (missing.length > 0) {
+    console.warn(
+      `\n[warn] Missing standalone Worker routes in wrangler.jsonc for: ${missing
+        .map((m) => `distridash.com/tools/${m.slug}*`)
+        .join(', ')}`
+    );
+  }
+}
 
 console.log(`\nDone! Unified output (${tools.length} tools) ready in ${outDir}`);

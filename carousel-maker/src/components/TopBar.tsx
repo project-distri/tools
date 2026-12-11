@@ -22,6 +22,7 @@
  */
 
 import {
+  ArrowLeft,
   ArrowRight,
   Download,
   FileJson,
@@ -120,8 +121,18 @@ export function TopBar({
   return (
     <header className="relative z-30 border-b border-zinc-200/80 bg-white dark:border-zinc-800 dark:bg-zinc-950">
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2.5 px-4 sm:px-6">
-        {/* Left: Title + Try Example + Undo/Redo */}
+        {/* Left: All Tools + Title + Try Example + Undo/Redo */}
         <div className="flex shrink-0 items-center gap-2">
+          <a
+            data-embed-hide
+            href="/tools"
+            title="Back to all free DistriDash tools"
+            className="studio-focus inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-200 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-600 transition hover:border-zinc-300 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:text-zinc-100"
+          >
+            <ArrowLeft className="h-3 w-3 shrink-0" />
+            <span className="hidden xl:inline">Tools</span>
+          </a>
+
           {/* `data-embed-hide` lets host embed scripts suppress redundant brand badge inside iframes */}
           <a
             data-embed-hide

@@ -52,8 +52,8 @@ function renderLocalHubHtml() {
         <h2>${escapeHtml(tool.title)}</h2>
         <p>${escapeHtml(tool.description)}</p>
         <div class="actions">
-          <a class="btn primary" href="/preview/${encodeURIComponent(tool.slug)}">Test Embed Shell</a>
-          <a class="btn" href="/embed/${encodeURIComponent(tool.slug)}/">Standalone</a>
+          <a class="btn primary" href="/tools/${encodeURIComponent(tool.slug)}/">Open Tool (Standalone)</a>
+          <a class="btn" href="/preview/${encodeURIComponent(tool.slug)}">Legacy Embed</a>
         </div>
       </div>`
     )
@@ -91,11 +91,11 @@ function renderLocalHubHtml() {
       <div class="top">
         <div>
           <h1>DistriDash Tools · Local Team Preview</h1>
-          <p class="sub">Test every tool standalone OR inside a simulated <code>distridash.com/tools/&lt;slug&gt;</code> embed host.</p>
+          <p class="sub">Test every standalone tool directly at <code>/tools/&lt;slug&gt;/</code> matching production <code>distridash.com/tools/&lt;slug&gt;/</code>.</p>
         </div>
       </div>
       <section class="grid">${rows}</section>
-      <p class="manifest">Public build manifest: <a href="/embed/manifest.json">/embed/manifest.json</a></p>
+      <p class="manifest">Public build manifest: <a href="/tools/manifest.json">/tools/manifest.json</a></p>
     </main>
   </body>
 </html>`;
@@ -295,7 +295,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (pathname === '/' || pathname === '/preview' || pathname === '/preview/') {
+  if (pathname === '/' || pathname === '/tools' || pathname === '/tools/' || pathname === '/preview' || pathname === '/preview/') {
     res.writeHead(200, { 'Content-Type': MIME_TYPES['.html'] });
     res.end(renderLocalHubHtml());
     return;
@@ -348,9 +348,9 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`\nDistriDash Tools Local Preview running at http://127.0.0.1:${PORT}`);
-  console.log('Test any tool embedded locally without landing-page:');
+  console.log('Open any standalone tool directly (matching distridash.com/tools/<slug>/):');
   for (const tool of tools) {
-    console.log(`  • http://127.0.0.1:${PORT}/preview/${tool.slug}`);
+    console.log(`  • http://127.0.0.1:${PORT}/tools/${tool.slug}/`);
   }
   console.log('');
 });
