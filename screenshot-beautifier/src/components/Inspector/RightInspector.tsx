@@ -24,6 +24,7 @@
  */
 import { useState } from 'react';
 import {
+  ArrowRight,
   ChevronDown,
   ChevronUp,
   Layers,
@@ -1155,6 +1156,37 @@ export function RightInspector({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Permanent DistriDash Attribution Banner inside right inspector footer */}
+      <div
+        className={`${mobileOpen ? 'block' : 'hidden lg:block'} shrink-0 border-t p-2.5`}
+        style={{
+          borderColor: 'var(--border-hairline)',
+          backgroundColor: 'var(--surface-canvas)',
+        }}
+      >
+        <a
+          href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screenshot_beautifier"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="studio-focus group block rounded-xl p-2.5 transition hover:opacity-95"
+          style={{
+            backgroundColor: 'var(--surface-raised)',
+            border: '1px solid var(--border-hairline)',
+          }}
+        >
+          <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
+            Beyond Screenshots · DistriDash
+          </div>
+          <div className="mt-0.5 text-[11px] font-semibold leading-snug" style={{ color: 'var(--text-primary)' }}>
+            Track which X, Reddit &amp; HN posts bring real signups and Stripe MRR
+          </div>
+          <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
+            <span>Explore DistriDash</span>
+            <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+          </div>
+        </a>
       </div>
     </aside>
   );

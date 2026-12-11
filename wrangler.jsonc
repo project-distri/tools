@@ -8,6 +8,26 @@
   },
   "routes": [
     {
+      "pattern": "distridash.com/tools/bulk-organic-utm-generator*",
+      "zone_name": "distridash.com"
+    },
+    {
+      "pattern": "distridash.com/tools/og-image-generator*",
+      "zone_name": "distridash.com"
+    },
+    {
+      "pattern": "distridash.com/tools/qr-code-generator*",
+      "zone_name": "distridash.com"
+    },
+    {
+      "pattern": "distridash.com/tools/screenshot-beautifier*",
+      "zone_name": "distridash.com"
+    },
+    {
+      "pattern": "distridash.com/tools/carousel-maker*",
+      "zone_name": "distridash.com"
+    },
+    {
       "pattern": "distridash.com/embed/*",
       "zone_name": "distridash.com"
     }
