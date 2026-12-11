@@ -12,7 +12,7 @@ import {
   isEmbedMode,
   observeEmbedHeight,
   subscribeToParentTheme,
-} from './lib/embed';
+} from '../../shared/embed';
 import { loadImageElement } from './lib/logoLoader';
 import {
   encodeStateToHash,

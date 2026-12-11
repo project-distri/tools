@@ -1,5 +1,11 @@
 export type EmbedTheme = 'light' | 'dark';
 
+declare global {
+  interface Window {
+    __DISTRIDASH_EMBED_BRIDGE__?: boolean;
+  }
+}
+
 export function isEmbedMode(): boolean {
   if (typeof window === 'undefined') {
     return false;
@@ -25,6 +31,11 @@ export function getInitialEmbedTheme(): EmbedTheme | null {
     return param;
   }
 
+  const currentAttr = document.documentElement.getAttribute('data-theme');
+  if (currentAttr === 'dark' || currentAttr === 'light') {
+    return currentAttr;
+  }
+
   try {
     if (window.parent && window.parent !== window) {
       const parentAttr = window.parent.document.documentElement.getAttribute('data-theme');
@@ -36,7 +47,7 @@ export function getInitialEmbedTheme(): EmbedTheme | null {
       }
     }
   } catch {
-    // Cross-origin parent fallback
+    // Ignore cross-origin parent read
   }
 
   return null;
@@ -84,6 +95,21 @@ export function subscribeToParentTheme(onTheme: (theme: EmbedTheme) => void): ()
     return () => {};
   }
 
+  const handleBridgeTheme = (event: Event) => {
+    const custom = event as CustomEvent<EmbedTheme>;
+    if (custom.detail === 'dark' || custom.detail === 'light') {
+      onTheme(custom.detail);
+    }
+  };
+  window.addEventListener('distridash:themechange', handleBridgeTheme);
+
+  // When running outside the injected production bridge (e.g. direct Vite HMR), also listen directly
+  if (window.__DISTRIDASH_EMBED_BRIDGE__) {
+    return () => {
+      window.removeEventListener('distridash:themechange', handleBridgeTheme);
+    };
+  }
+
   const handleMessage = (event: MessageEvent) => {
     const data = event.data as { type?: string; theme?: string } | null;
     if (data?.type === 'distridash:theme' && (data.theme === 'dark' || data.theme === 'light')) {
@@ -107,10 +133,11 @@ export function subscribeToParentTheme(onTheme: (theme: EmbedTheme) => void): ()
       observer.observe(target, { attributes: true, attributeFilter: ['data-theme', 'class'] });
     }
   } catch {
-    // Ignore cross-origin parent access
+    // Ignore cross-origin parent
   }
 
   return () => {
+    window.removeEventListener('distridash:themechange', handleBridgeTheme);
     window.removeEventListener('message', handleMessage);
     observer?.disconnect();
   };

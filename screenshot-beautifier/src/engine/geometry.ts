@@ -1,0 +1,497 @@
+/**
+ * @module engine/geometry
+ *
+ * Pure geometric layout solver, squircle path builder, and quadratic Bezier arrow
+ * math for the Screenshot Beautifier rendering pipeline.
+ *
+ * Role in app pipeline:
+ * - Translates abstract `StudioDocumentState` + `MockupSubject` parameters (crop,
+ *   insets, frame style, platform preset, pan/scale, and export DPR scale) into
+ *   exact logical-canvas bounding boxes (`SubjectRenderBox`).
+ * - Supplies `traceSquircleRect` to `frames.ts`, `shadows.ts`, and `renderer2d.ts`
+ *   so frame shells, shadow casters, inner screen clips, and annotation pills share
+ *   identical corner geometry.
+ * - Provides bidirectional conversion between normalized arrow `curveOffset` and
+ *   screen-space quadratic Bezier control/midpoint handles for canvas pointer editing.
+ *
+ * Inputs / Outputs:
+ * - Pure deterministic math (`SubjectRenderBox` in logical `1x` canvas coordinates,
+ *   plus Canvas 2D / `Path2D` subpath commands). No DOM or mutable global state.
+ *
+ * Critical Invariants & Gotchas:
+ * - All boxes inside `SubjectRenderBox` are expressed in logical `1x` canvas `px`;
+ *   `renderer2d.ts` scales the Canvas 2D CTM by `exportScale` before drawing.
+ * - Pixel-Exact 1:1 blitting (`isPixelExactEligible`) holds ONLY when 2D/3D rotations
+ *   are zero and `imageWidth * exportScale` matches `croppedW` within `0.5px`; when
+ *   eligible, `imageX`/`imageY` are snapped onto the physical pixel grid (`1 / exportScale`)
+ *   to prevent bilinear sub-pixel blur on crisp UI typography.
+ * - `clampCrop` enforces a minimum `0.05` (5%) span in both axes so extreme crops never
+ *   collapse to zero dimensions or divide by zero.
+ */
+import type {
+  FrameStyle,
+  MockupSubject,
+  StudioDocumentState,
+} from '../types/studio';
+import { DEVICE_FRAME_SPECS, isHardwareDeviceFrame } from '../state/presets/devices';
+import { findPlatformPreset } from '../state/presets/platforms';
+
+/**
+ * Resolved bounding boxes and corner radii for a single framed subject, expressed
+ * in logical `1x` canvas pixels (`0..canvasWidth`, `0..canvasHeight`).
+ */
+export interface SubjectRenderBox {
+  /** Total logical canvas width in `px` (before `exportScale` multiplication). */
+  canvasWidth: number;
+  /** Total logical canvas height in `px` (before `exportScale` multiplication). */
+  canvasHeight: number;
+  /** Outer frame/shell top-left X in logical `px`. */
+  frameX: number;
+  /** Outer frame/shell top-left Y in logical `px`. */
+  frameY: number;
+  /** Outer frame/shell width in logical `px` (includes chrome, insets, and bezels). */
+  frameWidth: number;
+  /** Outer frame/shell height in logical `px`. */
+  frameHeight: number;
+  /** Scaled window title-bar height in logical `px` (`0` for `none`, `outline`, and hardware devices). */
+  titleBarHeight: number;
+  /** Inner screen aperture top-left X in logical `px`. */
+  screenX: number;
+  /** Inner screen aperture top-left Y in logical `px`. */
+  screenY: number;
+  /** Inner screen aperture width in logical `px`. */
+  screenWidth: number;
+  /** Inner screen aperture height in logical `px`. */
+  screenHeight: number;
+  /** Cropped screenshot draw destination X (differs from `screenX` when aspect-fitted inside hardware). */
+  imageX: number;
+  /** Cropped screenshot draw destination Y. */
+  imageY: number;
+  /** Cropped screenshot draw destination width in logical `px`. */
+  imageWidth: number;
+  /** Cropped screenshot draw destination height in logical `px`. */
+  imageHeight: number;
+  /** Outer frame corner radius in logical `px`. */
+  outerRadius: number;
+  /** Inner screen clip corner radius in logical `px` (concentric-locked when enabled). */
+  innerRadius: number;
+  /** Scaled inset padding along top/right/bottom/left screen edges in logical `px`. */
+  insetTop: number;
+  insetRight: number;
+  insetBottom: number;
+  insetLeft: number;
+  /** `true` when zero rotation/tilt and physical output pixel dimensions match cropped pixels 1:1. */
+  isPixelExactEligible: boolean;
+}
+
+/**
+ * Computes an optically concentric inner corner radius by subtracting inset padding
+ * and border stroke width from the outer radius (`R_inner = round(R_outer - inset - border)`),
+ * clamping to `0` so negative radii never occur.
+ */
+export function computeConcentricRadius(
+  outerRadius: number,
+  inset: number,
+  borderWidth = 0
+): number {
+  if (outerRadius <= 0) return 0;
+  const reduced = outerRadius - (inset + borderWidth);
+  if (reduced <= 0) return 0;
+  return Math.round(reduced);
+}
+
+/**
+ * Traces a continuous-curvature Squircle or classic rounded rectangle onto Canvas 2D / Path2D.
+ *
+ * Accepts either a uniform radius or `[topLeft, topRight, bottomRight, bottomLeft]` tuple in `px`.
+ * `smoothing` in `[0, 0.6]` pulls the straight-edge anchor back by `shoulder = 1 + s * 0.45`
+ * and extends the cubic Bezier tangent handles via `k = 0.55228 + s * 0.65` to emulate
+ * Apple-style G2-continuous superellipse corner transitions.
+ */
+export function traceSquircleRect(
+  ctx: CanvasRenderingContext2D | Path2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radii: number | [number, number, number, number],
+  smoothing = 0
+): void {
+  const [tl, tr, br, bl] = typeof radii === 'number' ? [radii, radii, radii, radii] : radii;
+  // Cap per-corner radius at half the shorter box edge so adjacent curves never invert
+  const maxR = Math.min(w, h) / 2;
+  const rTL = Math.max(0, Math.min(maxR, tl));
+  const rTR = Math.max(0, Math.min(maxR, tr));
+  const rBR = Math.max(0, Math.min(maxR, br));
+  const rBL = Math.max(0, Math.min(maxR, bl));
+
+  // Note: when s > 0, shoulder can reach 1.27; clamp radius below assumes moderate corners relative to span
+  const s = Math.max(0, Math.min(0.6, smoothing));
+  // Cubic bezier kappa (0.55228) stretches smoothly toward continuous Apple superellipse at 60%
+  const k = 0.55228 + s * 0.65;
+  const shoulder = 1 + s * 0.45;
+
+  // Trace clockwise from top-left straight shoulder -> top-right -> bottom-right -> bottom-left -> close
+  ctx.moveTo(x + rTL * shoulder, y);
+  ctx.lineTo(x + w - rTR * shoulder, y);
+  ctx.bezierCurveTo(
+    x + w - rTR * (1 - k * 0.6),
+    y,
+    x + w,
+    y + rTR * (1 - k * 0.6),
+    x + w,
+    y + rTR * shoulder
+  );
+  ctx.lineTo(x + w, y + h - rBR * shoulder);
+  ctx.bezierCurveTo(
+    x + w,
+    y + h - rBR * (1 - k * 0.6),
+    x + w - rBR * (1 - k * 0.6),
+    y + h,
+    x + w - rBR * shoulder,
+    y + h
+  );
+  ctx.lineTo(x + rBL * shoulder, y + h);
+  ctx.bezierCurveTo(
+    x + rBL * (1 - k * 0.6),
+    y + h,
+    x,
+    y + h - rBL * (1 - k * 0.6),
+    x,
+    y + h - rBL * shoulder
+  );
+  ctx.lineTo(x, y + rTL * shoulder);
+  ctx.bezierCurveTo(
+    x,
+    y + rTL * (1 - k * 0.6),
+    x + rTL * (1 - k * 0.6),
+    y,
+    x + rTL * shoulder,
+    y
+  );
+  ctx.closePath();
+}
+
+/**
+ * Returns the unscaled title-bar chrome height in logical `px` for `subject.frameStyle`:
+ * - `0px`: `'none'`, `'outline'`, and all `'device-*'` hardware frames
+ * - `32px` / `48px`: Windows 11 (taller when `windowsSearchBar` is active)
+ * - `66px`: Full dual-row browser (tab strip + URL toolbar)
+ * - `40px`: Standard macOS / minimal browser title bars
+ */
+export function getTitleBarHeight(subject: MockupSubject): number {
+  const style: FrameStyle = subject.frameStyle;
+  if (style === 'none' || style === 'outline' || isHardwareDeviceFrame(style)) {
+    return 0;
+  }
+  if (style === 'windows11-light' || style === 'windows11-dark') {
+    return subject.windowsSearchBar ? 48 : 32;
+  }
+  if (style === 'browser-full-light' || style === 'browser-full-dark') {
+    return 66;
+  }
+  return 40;
+}
+
+/**
+ * Clamps a normalized `[0, 1]` crop rectangle so width/height are at least `0.05` (5%)
+ * and `(x + w, y + h)` never exceed `1.0`.
+ */
+export function clampCrop(crop: { x: number; y: number; w: number; h: number }) {
+  const minSpan = 0.05;
+  const w = Math.max(minSpan, Math.min(1, crop.w));
+  const h = Math.max(minSpan, Math.min(1, crop.h));
+  const x = Math.max(0, Math.min(1 - w, crop.x));
+  const y = Math.max(0, Math.min(1 - h, crop.y));
+  return { x, y, w, h };
+}
+
+/**
+ * Computes the quadratic Bezier control point `(cx, cy)` from endpoints `P1=(x1,y1)`,
+ * `P2=(x2,y2)` and normalized perpendicular offset `curveOffset` (in chord-length units).
+ * Uses the 90°-rotated unit normal `n = (-vy/L, vx/L)` around chord midpoint `M`.
+ */
+export function computeChordBezierControl(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  curveOffset: number
+): { cx: number; cy: number } {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const L = Math.hypot(vx, vy) || 1;
+  const mx = (x1 + x2) / 2;
+  const my = (y1 + y2) / 2;
+  const nx = -vy / L;
+  const ny = vx / L;
+  return {
+    cx: mx + curveOffset * L * nx,
+    cy: my + curveOffset * L * ny,
+  };
+}
+
+/**
+ * Inverse projection of `computeChordBezierControl`: projects vector `(control - M)`
+ * onto unit normal `n` and normalizes by chord length `L` to recover `curveOffset`.
+ */
+export function computeCurveOffsetFromControlPoint(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  controlX: number,
+  controlY: number
+): number {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const L = Math.hypot(vx, vy);
+  if (L < 1e-6) return 0;
+  const mx = (x1 + x2) / 2;
+  const my = (y1 + y2) / 2;
+  const nx = -vy / L;
+  const ny = vx / L;
+  return ((controlX - mx) * nx + (controlY - my) * ny) / L;
+}
+
+/**
+ * Converts a dragged on-curve midpoint handle `B(0.5)` into the normalized `curveOffset`
+ * by solving the de Casteljau midpoint identity for the off-curve control point `C`.
+ */
+export function computeCurveOffsetFromMidpoint(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  midPointX: number,
+  midPointY: number
+): number {
+  // Since B(0.5) = 0.25*P1 + 0.5*C + 0.25*P2 = 0.5*M + 0.5*C => C = 2*B(0.5) - M
+  const mx = (x1 + x2) / 2;
+  const my = (y1 + y2) / 2;
+  const cx = 2 * midPointX - mx;
+  const cy = 2 * midPointY - my;
+  return computeCurveOffsetFromControlPoint(x1, y1, x2, y2, cx, cy);
+}
+
+/**
+ * Evaluates the on-curve midpoint `B(0.5)` of quadratic Bezier `(P1, C, P2)` for
+ * rendering interactive curve-bend drag handles directly on the arrow shaft.
+ */
+export function computeBezierMidpoint(
+  x1: number,
+  y1: number,
+  cx: number,
+  cy: number,
+  x2: number,
+  y2: number
+): { mx: number; my: number } {
+  return {
+    mx: 0.25 * x1 + 0.5 * cx + 0.25 * x2,
+    my: 0.25 * y1 + 0.5 * cy + 0.25 * y2,
+  };
+}
+
+/**
+ * Master layout solver converting subject dimensions, crop, chrome, hardware bezels,
+ * platform canvas preset, and `exportScale` into pixel-accurate `SubjectRenderBox` geometry.
+ *
+ * Step-by-step pipeline:
+ * 1. Clamp crop and derive cropped source pixel dimensions (`croppedW`, `croppedH`).
+ * 2. Compute unscaled natural frame dimensions (`naturalFrameW/H`) from title bar +
+ *    manual/Auto-Balance insets + glass bezel cushion OR hardware `DeviceFrameSpec`.
+ * 3. Resolve canvas dimensions and `fitScale` (either wrapping tightly around `'auto'`
+ *    canvas + padding, or fitting inside fixed platform dimensions minus padding).
+ * 4. Apply signed pan offset `position.x/y` (`[-1, 1]`) damped by `0.9` of free margin.
+ * 5. Derive `screenX..H` and aspect-fitted `imageX..H` inside hardware device apertures.
+ * 6. Detect `isPixelExactEligible` and snap image origin to physical `exportScale` grid.
+ * 7. Compute outer and concentric-locked inner corner radii.
+ */
+export function computeSubjectLayout(
+  subject: MockupSubject,
+  doc: StudioDocumentState,
+  exportScale = 1
+): SubjectRenderBox {
+  const safeCrop = clampCrop(subject.crop);
+  const croppedW = Math.max(16, Math.round(subject.naturalWidth * safeCrop.w));
+  const croppedH = Math.max(16, Math.round(subject.naturalHeight * safeCrop.h));
+
+  const titleBarH = getTitleBarHeight(subject);
+  const isDevice = isHardwareDeviceFrame(subject.frameStyle);
+  const deviceSpec = isDevice ? DEVICE_FRAME_SPECS[subject.frameStyle] : undefined;
+
+  // Translucent glass/liquid treatments expand the outer border shell beyond hairline width
+  const bezelInset =
+    subject.borderTreatment === 'light-glass' ||
+    subject.borderTreatment === 'dark-glass' ||
+    subject.borderTreatment === 'liquid'
+      ? Math.max(14, subject.borderWidth * 8)
+      : 0;
+
+  const baseInsetTop = subject.inset.top + bezelInset;
+  const baseInsetRight = subject.inset.right + bezelInset;
+  const baseInsetBottom = subject.inset.bottom + bezelInset;
+  const baseInsetLeft = subject.inset.left + bezelInset;
+
+  let naturalFrameW = croppedW + baseInsetLeft + baseInsetRight;
+  let naturalFrameH = croppedH + titleBarH + baseInsetTop + baseInsetBottom;
+
+  if (deviceSpec) {
+    if (subject.frameStyle === 'device-generic') {
+      const bz = Math.max(4, subject.genericBezelWidth);
+      naturalFrameW = croppedW + bz * 2;
+      naturalFrameH = croppedH + bz * 2;
+    } else {
+      // Lock outer shell to hardware spec aspect while guaranteeing the screen aperture can fit croppedW/H
+      const screenAspect =
+        (deviceSpec.frameAspect * deviceSpec.normalizedScreenRect.w) /
+        deviceSpec.normalizedScreenRect.h;
+      const baseScreenH = Math.max(croppedH, Math.round(croppedW / screenAspect));
+      naturalFrameW = (baseScreenH * screenAspect) / deviceSpec.normalizedScreenRect.w;
+      naturalFrameH = baseScreenH / deviceSpec.normalizedScreenRect.h;
+    }
+  }
+
+  const preset = findPlatformPreset(doc.canvas.presetId);
+  let canvasWidth = preset.width;
+  let canvasHeight = preset.height;
+  let fitScale = subject.position.scale;
+
+  if (preset.id === 'auto' || canvasWidth <= 0 || canvasHeight <= 0) {
+    // Auto canvas tightly wraps scaled subject frame plus symmetrical outer padding
+    const pad = Math.max(0, doc.canvas.padding);
+    canvasWidth = Math.max(320, Math.round(naturalFrameW * subject.position.scale + pad * 2));
+    canvasHeight = Math.max(240, Math.round(naturalFrameH * subject.position.scale + pad * 2));
+  } else {
+    // Fixed platform preset: fit subject cleanly within available inner rectangle, then apply user zoom
+    const pad = Math.max(8, doc.canvas.padding);
+    const availW = Math.max(80, canvasWidth - pad * 2);
+    const availH = Math.max(80, canvasHeight - pad * 2);
+    fitScale = Math.min(availW / naturalFrameW, availH / naturalFrameH) * subject.position.scale;
+  }
+
+  const frameWidth = naturalFrameW * fitScale;
+  const frameHeight = naturalFrameH * fitScale;
+
+  // Map normalized pan [-1, 1] across 90% of available margin so edges retain subtle breathing room
+  const freeX = Math.max(0, (canvasWidth - frameWidth) / 2);
+  const freeY = Math.max(0, (canvasHeight - frameHeight) / 2);
+  const cx = canvasWidth / 2 + Math.max(-1, Math.min(1, subject.position.x)) * freeX * 0.9;
+  const cy = canvasHeight / 2 + Math.max(-1, Math.min(1, subject.position.y)) * freeY * 0.9;
+
+  let frameX = cx - frameWidth / 2;
+  let frameY = cy - frameHeight / 2;
+
+  let screenX: number;
+  let screenY: number;
+  let screenWidth: number;
+  let screenHeight: number;
+  let scaledTitleBar = titleBarH * fitScale;
+  let scaledInTop = baseInsetTop * fitScale;
+  let scaledInRight = baseInsetRight * fitScale;
+  let scaledInBottom = baseInsetBottom * fitScale;
+  let scaledInLeft = baseInsetLeft * fitScale;
+
+  if (deviceSpec) {
+    scaledTitleBar = 0;
+    if (subject.frameStyle === 'device-generic') {
+      const bz = Math.max(4, subject.genericBezelWidth) * fitScale;
+      screenX = frameX + bz;
+      screenY = frameY + bz;
+      screenWidth = Math.max(20, frameWidth - bz * 2);
+      screenHeight = Math.max(20, frameHeight - bz * 2);
+    } else {
+      screenX = frameX + deviceSpec.normalizedScreenRect.x * frameWidth;
+      screenY = frameY + deviceSpec.normalizedScreenRect.y * frameHeight;
+      screenWidth = deviceSpec.normalizedScreenRect.w * frameWidth;
+      screenHeight = deviceSpec.normalizedScreenRect.h * frameHeight;
+    }
+    scaledInTop = 0;
+    scaledInRight = 0;
+    scaledInBottom = 0;
+    scaledInLeft = 0;
+  } else {
+    screenX = frameX + scaledInLeft;
+    screenY = frameY + scaledTitleBar + scaledInTop;
+    screenWidth = Math.max(20, frameWidth - scaledInLeft - scaledInRight);
+    screenHeight = Math.max(20, frameHeight - scaledTitleBar - scaledInTop - scaledInBottom);
+  }
+
+  let imageX = screenX;
+  let imageY = screenY;
+  let imageWidth = screenWidth;
+  let imageHeight = screenHeight;
+
+  // Contain-fit screenshots whose aspect ratio differs from the fixed hardware screen aperture
+  if (deviceSpec && subject.frameStyle !== 'device-generic') {
+    const imgFit = Math.min(screenWidth / croppedW, screenHeight / croppedH);
+    imageWidth = croppedW * imgFit;
+    imageHeight = croppedH * imgFit;
+    imageX = screenX + (screenWidth - imageWidth) / 2;
+    imageY = screenY + (screenHeight - imageHeight) / 2;
+  }
+
+  // Pixel-Exact 1:1 blit detection at export scale
+  const renderedPixelW = imageWidth * exportScale;
+  const renderedPixelH = imageHeight * exportScale;
+  const isPixelExactEligible =
+    subject.tiltX === 0 &&
+    subject.tiltY === 0 &&
+    subject.rotationDeg === 0 &&
+    Math.abs(renderedPixelW - croppedW) <= 0.5 &&
+    Math.abs(renderedPixelH - croppedH) <= 0.5;
+
+  if (isPixelExactEligible && exportScale > 0) {
+    // Snap integer coordinates cleanly on the physical export grid
+    const snapX = Math.round(imageX * exportScale) / exportScale;
+    const snapY = Math.round(imageY * exportScale) / exportScale;
+    const dx = snapX - imageX;
+    const dy = snapY - imageY;
+    frameX += dx;
+    frameY += dy;
+    screenX = snapX;
+    screenY = snapY;
+    imageX = snapX;
+    imageY = snapY;
+  }
+
+  const outerRadius = deviceSpec
+    ? subject.frameStyle === 'device-generic'
+      ? subject.outerRadius
+      : Math.round(Math.min(frameWidth, frameHeight) * deviceSpec.outerCornerRatio)
+    : subject.outerRadius;
+
+  const avgInset = (scaledInLeft + scaledInRight + scaledInTop + scaledInBottom) / 4;
+  const innerRadius = deviceSpec
+    ? subject.frameStyle === 'device-generic'
+      ? Math.max(2, outerRadius - Math.round(Math.max(4, subject.genericBezelWidth) * fitScale))
+      : Math.round(Math.min(frameWidth, frameHeight) * deviceSpec.screenCornerRatio)
+    : subject.concentricLock
+      ? computeConcentricRadius(outerRadius, avgInset, subject.borderTreatment === 'outline' ? 1 : 0)
+      : outerRadius;
+
+  return {
+    canvasWidth,
+    canvasHeight,
+    frameX,
+    frameY,
+    frameWidth,
+    frameHeight,
+    titleBarHeight: scaledTitleBar,
+    screenX,
+    screenY,
+    screenWidth,
+    screenHeight,
+    imageX,
+    imageY,
+    imageWidth,
+    imageHeight,
+    outerRadius,
+    innerRadius,
+    insetTop: scaledInTop,
+    insetRight: scaledInRight,
+    insetBottom: scaledInBottom,
+    insetLeft: scaledInLeft,
+    isPixelExactEligible,
+  };
+}
