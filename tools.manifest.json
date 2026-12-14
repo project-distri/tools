@@ -34,6 +34,13 @@
       "tag": "Social & Content",
       "description": "Write or paste Markdown outlines, pick editorial themes with auto WCAG contrast, and export watermark-free LinkedIn PDFs and Instagram/X ZIPs.",
       "ctaLabel": "Open Carousel Studio"
+    },
+    {
+      "slug": "mrr-milestone-card-generator",
+      "title": "MRR & Milestone Card Generator",
+      "tag": "Social & Revenue",
+      "description": "Create build-in-public revenue, growth-curve, and channel attribution milestone cards in 2x PNG with companion launch post templates.",
+      "ctaLabel": "Create Milestone Card"
     }
   ]
 }
