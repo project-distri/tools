@@ -15,7 +15,12 @@ import type {
   StylePatch,
   ThemePreference,
 } from "../engine/scene/types";
-import { hydrateStoredAsset, ingestBlobAsset, loadSampleImageAsset } from "./assets";
+import {
+  ensureBuiltinBackgroundAsset,
+  hydrateStoredAsset,
+  ingestBlobAsset,
+  loadSampleImageAsset,
+} from "./assets";
 
 export interface ToastItem {
   id: string;
@@ -68,6 +73,7 @@ export interface StudioState extends StudioHistorySlice {
   loadSample: (
     sampleId: "sample-dashboard-light" | "sample-mobile-habits" | "sample-terminal-code",
   ) => Promise<void>;
+  preloadBackgroundAsset: (assetId: string) => Promise<void>;
   hydrateDraft: () => Promise<void>;
 
   pushToast: (message: string, tone?: ToastItem["tone"]) => void;
@@ -315,6 +321,13 @@ export const useStudioStore = create<StudioState>()(
         }
       },
 
+      preloadBackgroundAsset: async (assetId) => {
+        const ok = await ensureBuiltinBackgroundAsset(assetId);
+        if (ok) {
+          setState((s) => ({ assetsVersion: s.assetsVersion + 1 }));
+        }
+      },
+
       hydrateDraft: async () => {
         if (typeof indexedDB === "undefined") return;
         try {
@@ -322,6 +335,9 @@ export const useStudioStore = create<StudioState>()(
           if (!draft?.scene) return;
           if (draft.scene.content.kind === "image" && draft.scene.content.assetId) {
             await hydrateStoredAsset(draft.scene.content.assetId);
+          }
+          if (draft.scene.background.fill.kind === "image") {
+            await ensureBuiltinBackgroundAsset(draft.scene.background.fill.assetId);
           }
           useStudioStore.temporal.getState().clear();
           setState((s) => ({

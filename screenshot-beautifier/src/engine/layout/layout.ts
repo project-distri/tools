@@ -1,0 +1,464 @@
+/**
+ * Deterministic Card & Scene Layout Engine
+ * Adapted directly from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
+ * Pure geometry (no Canvas/DOM) — shared identically by Stage, Hit-Testing, and Export.
+ */
+import {
+  type Point,
+  type Radii,
+  type Rect,
+  type Size,
+  boundsOfPoints,
+  expandRadii,
+  rectCorners,
+  unionRect,
+} from "../math/geometry";
+import {
+  type Mat3,
+  applyMat3,
+  invert,
+  isAffine,
+  multiply,
+  scaling,
+  tiltHomography,
+  translation,
+} from "../math/matrix";
+import { resolveShadowLayers } from "../presets/shadows";
+import type { CanvasAnchor, CropRect, ImageContent, Scene } from "../scene/types";
+
+export const CONTENT_UNITS = 1000;
+export const REFERENCE_ASPECT_CAP = 1.8;
+export const MAX_CANVAS_SIDE = 16384;
+export const TALL_THRESHOLD = 3;
+
+export interface Shape {
+  rect: Rect;
+  radii: Radii;
+  smoothing: number;
+}
+
+export interface FrameLayoutMeta {
+  id: string;
+  barHeight: number;
+  bezelPad: number;
+  bottomBezel: number;
+}
+
+export interface CardGeometry {
+  size: Size;
+  inset: number;
+  frame: FrameLayoutMeta | null;
+  outline: Shape[];
+  borderOutline: Shape[] | null;
+  plate: Rect;
+  plateRadii: Radii;
+  smoothing: number;
+  content: Rect;
+  contentRadii: Radii;
+}
+
+export interface SceneLayout {
+  canvas: Size;
+  k: number;
+  card: CardGeometry;
+  cardToCanvas: Mat3;
+  canvasToCard: Mat3 | null;
+  perspective: boolean;
+  cardQuad: [Point, Point, Point, Point];
+  contentPixels: Size;
+}
+
+export function referenceSide(px: Size): number {
+  const long = Math.max(px.width, px.height, 1e-9);
+  const short = Math.max(Math.min(px.width, px.height), 1e-9);
+  return Math.min(long, REFERENCE_ASPECT_CAP * short);
+}
+
+export function contentUnits(px: Size): Size {
+  const m = referenceSide(px);
+  return {
+    width: (px.width / m) * CONTENT_UNITS,
+    height: (px.height / m) * CONTENT_UNITS,
+  };
+}
+
+const FULL_CROP: CropRect = { x: 0, y: 0, width: 1, height: 1 };
+
+export function tallCap(frameId: string, widthPx: number): number {
+  if (frameId === "phone") return 19.5 / 9;
+  if (frameId === "tablet") return 1.4;
+  if (frameId === "laptop") return 0.625;
+  return widthPx <= 1290 ? 19.5 / 9 : 0.75;
+}
+
+export function effectiveCrop(
+  content: ImageContent,
+  assetSize: Size | null,
+  frameId: string,
+): { crop: CropRect; capped: boolean } {
+  const base = content.crop ?? FULL_CROP;
+  if (!assetSize || content.tall === "full") return { crop: base, capped: false };
+  const w = assetSize.width * base.width;
+  const h = assetSize.height * base.height;
+  const aspect = h / Math.max(1e-9, w);
+  const cap = tallCap(frameId, w);
+  const limit = content.tall === "top" || aspect > TALL_THRESHOLD ? cap : Infinity;
+  if (aspect <= limit + 1e-9) return { crop: base, capped: false };
+  return { crop: { ...base, height: base.height * (limit / aspect) }, capped: true };
+}
+
+export function contentFade(content: ImageContent, capped: boolean): number {
+  if (!capped) return 0;
+  return Math.min(0.5, Math.max(0, content.fade ?? 0.18));
+}
+
+function offsetShape(s: Shape, dx: number, dy: number): Shape {
+  return { ...s, rect: { ...s.rect, x: s.rect.x + dx, y: s.rect.y + dy } };
+}
+
+function growShape(s: Shape, d: number): Shape {
+  return {
+    rect: {
+      x: s.rect.x - d,
+      y: s.rect.y - d,
+      width: s.rect.width + 2 * d,
+      height: s.rect.height + 2 * d,
+    },
+    radii: expandRadii(s.radii, d),
+    smoothing: s.smoothing,
+  };
+}
+
+function computeFrameChrome(frameId: string, c: Size, radius: number): FrameLayoutMeta | null {
+  if (frameId === "none") return null;
+  const ch = Math.min(1, Math.max(0, c.width) / 625);
+  if (frameId === "macos") return { id: frameId, barHeight: 22 * ch, bezelPad: 0, bottomBezel: 0 };
+  if (frameId === "browser") return { id: frameId, barHeight: 34 * ch, bezelPad: 0, bottomBezel: 0 };
+  if (frameId === "phone" || frameId === "tablet" || frameId === "laptop") {
+    const pad = Math.min(c.width, c.height) * 0.036;
+    const bottom = frameId === "laptop" ? pad * 1.4 : pad;
+    return { id: frameId, barHeight: pad, bezelPad: pad, bottomBezel: bottom };
+  }
+  if (frameId === "canvas") return { id: frameId, barHeight: 0, bezelPad: 0, bottomBezel: 0 };
+  void radius;
+  return null;
+}
+
+export function computeCardGeometry(scene: Scene, contentPx: Size): CardGeometry {
+  return cardGeometryForUnits(scene, contentUnits(contentPx));
+}
+
+export function cardGeometryForUnits(scene: Scene, c: Size): CardGeometry {
+  const { card } = scene;
+  const frameMeta = computeFrameChrome(card.frame.id, c, card.radius);
+  const supportsInset = frameMeta?.id !== "phone" && frameMeta?.id !== "tablet" && frameMeta?.id !== "laptop";
+  const inset = supportsInset ? card.inset.width : 0;
+  const plate: Size = { width: c.width + 2 * inset, height: c.height + 2 * inset };
+
+  const padX = frameMeta?.bezelPad ?? 0;
+  const topBar = frameMeta?.barHeight ?? 0;
+  const bottomPad = frameMeta?.bottomBezel ?? 0;
+
+  const totalW = plate.width + 2 * padX;
+  const totalH = plate.height + topBar + bottomPad;
+  const r = Math.max(0, Math.min(card.radius, plate.width / 2, plate.height / 2));
+  const outerR = padX > 0 ? Math.max(r + padX * 0.7, 28) : r;
+  const outerRadii: Radii = [outerR, outerR, outerR, outerR];
+
+  let outline: Shape[] = [
+    {
+      rect: { x: 0, y: 0, width: totalW, height: totalH },
+      radii: outerRadii,
+      smoothing: card.smoothing,
+    },
+  ];
+  let plateRect: Rect = {
+    x: padX,
+    y: topBar,
+    width: plate.width,
+    height: plate.height,
+  };
+  const plateRadii: Radii =
+    topBar > 0 && padX === 0 ? [0, 0, r, r] : [r, r, r, r];
+
+  const border = card.border.width;
+  let borderOutline = border > 0 ? outline.map((s) => growShape(s, border)) : null;
+  let bounds: Rect = { x: 0, y: 0, width: totalW, height: totalH };
+  if (borderOutline) for (const s of borderOutline) bounds = unionRect(bounds, s.rect);
+
+  const dx = -bounds.x;
+  const dy = -bounds.y;
+  outline = outline.map((s) => offsetShape(s, dx, dy));
+  borderOutline = borderOutline?.map((s) => offsetShape(s, dx, dy)) ?? null;
+  plateRect = { ...plateRect, x: plateRect.x + dx, y: plateRect.y + dy };
+
+  const content: Rect = {
+    x: plateRect.x + inset,
+    y: plateRect.y + inset,
+    width: c.width,
+    height: c.height,
+  };
+  const contentRadii = plateRadii.map((rad) =>
+    rad > 0 ? Math.max(0, rad - inset) : 0,
+  ) as unknown as Radii;
+
+  return {
+    size: { width: bounds.width, height: bounds.height },
+    inset,
+    frame: frameMeta,
+    outline,
+    borderOutline,
+    plate: plateRect,
+    plateRadii,
+    smoothing: card.smoothing,
+    content,
+    contentRadii,
+  };
+}
+
+export function contentPixelSize(scene: Scene, assetSize: Size | null): Size {
+  const content = scene.content;
+  if (content.kind !== "image") return assetSize ?? { width: 1600, height: 1000 };
+  const base = assetSize ?? { width: 1600, height: 1000 };
+  const crop = effectiveCrop(content, assetSize, scene.card.frame.id).crop;
+  if (crop === FULL_CROP) return base;
+  return {
+    width: Math.max(1, base.width * crop.width),
+    height: Math.max(1, base.height * crop.height),
+  };
+}
+
+const ANCHORS: Record<CanvasAnchor, [number, number]> = {
+  center: [0, 0],
+  top: [0, -1],
+  bottom: [0, 1],
+  left: [-1, 0],
+  right: [1, 0],
+  "top-left": [-1, -1],
+  "top-right": [1, -1],
+  "bottom-left": [-1, 1],
+  "bottom-right": [1, 1],
+};
+
+export interface Composition {
+  width: number;
+  height: number;
+  cardX: number;
+  cardY: number;
+  bleedX: boolean;
+  bleedY: boolean;
+}
+
+export function shadowDrop(scene: Scene): number {
+  let drop = 0;
+  for (const l of resolveShadowLayers(scene.card.shadow)) drop = Math.max(drop, l.y * l.opacity);
+  return drop;
+}
+
+export function upscaleFactor(scene: Scene, contentPx: Size): number {
+  if (scene.canvas.upscale === "off" || scene.canvas.size.kind === "fixed") return 1;
+  if (scene.content.kind !== "image") return 1;
+  const long = Math.max(contentPx.width, contentPx.height);
+  if (long >= 1000) return 1;
+  return Math.min(8, Math.max(1, Math.ceil(1200 / Math.max(1, long))));
+}
+
+const AUTO_BAND = 0.22;
+const AUTO_GROW_MAX = 1.5;
+
+export function compose(scene: Scene, bw: number, bh: number, drop = 0): Composition {
+  const p = scene.canvas.padding;
+  const [ax0, ay0] = ANCHORS[scene.canvas.anchor ?? "center"] ?? [0, 0];
+  const bleed = Math.min(0.7, Math.max(0, scene.canvas.bleed ?? 0));
+  let ax = ax0;
+  let ay = ay0;
+  let bleedX = ax !== 0 && bleed > 0;
+  let bleedY = ay !== 0 && bleed > 0;
+  const refl = scene.card.reflection;
+  const floor =
+    refl && refl.opacity > 0 && !(bleedY && ay < 0)
+      ? Math.max(0, Math.min(1, refl.height)) * bh * 0.62 + refl.gap
+      : 0;
+  const dW = bleedX ? bw * (1 - bleed) + p : bw + 2 * p;
+  const dH = (bleedY ? bh * (1 - bleed) + p : bh + 2 * p) + floor;
+  const size = scene.canvas.size;
+
+  if (size.kind === "auto") {
+    return {
+      width: dW,
+      height: dH,
+      cardX: bleedX && ax > 0 ? dW - p - bw : p,
+      cardY: bleedY && ay > 0 ? dH - p - bh - floor : p,
+      bleedX,
+      bleedY,
+    };
+  }
+
+  const r = size.kind === "fixed" ? size.width / size.height : size.ratioW / size.ratioH;
+  let W = Math.max(dW, dH * r);
+  let Hc = W / r;
+  const fit = scene.canvas.fit ?? "auto";
+  const looseX = W - dW > Hc - dH;
+  const band = looseX ? (W - dW) / W : (Hc - dH) / Hc;
+  const tightBled = looseX ? bleedY : bleedX;
+
+  if (fit === "fill" || (fit === "auto" && band > AUTO_BAND)) {
+    const Cl = looseX ? W : Hc;
+    const Ct = looseX ? Hc : W;
+    const bt = looseX ? bh : bw;
+    const looseBled = looseX ? bleedX : bleedY;
+    const cap = fit === "fill" ? Infinity : AUTO_GROW_MAX;
+    const gLoose = Cl / (looseX ? dW : dH);
+    const gTight = tightBled ? Ct / (0.5 * bt + p) : Ct / (bt + p);
+    let g = Math.min(gLoose, gTight, cap);
+    const bandAfter = (Cl / g - (looseX ? dW : dH)) / (Cl / g);
+    const croppable = scene.content.kind === "image" && (scene.card.frame.id === "none" || fit === "fill");
+    if (croppable && !tightBled && (fit === "fill" || bandAfter > 0.22 || looseBled)) {
+      const minVisible = fit === "fill" ? 0.45 : 0.7;
+      const gBleedMin = Ct / (0.9 * bt + p);
+      const gVis = Ct / (minVisible * bt + p);
+      const gb = Math.min(gLoose, gVis, cap);
+      if (gb >= gBleedMin && gb > g) {
+        g = gb;
+        if (looseX) {
+          bleedY = true;
+          if (ay === 0) ay = -1;
+        } else {
+          bleedX = true;
+          if (ax === 0) ax = -1;
+        }
+      }
+    }
+    if (g > 1.005) {
+      W /= g;
+      Hc /= g;
+    }
+  }
+
+  const axis = (C: number, b: number, a: number, bled: boolean, lift: number) => {
+    if (bled) {
+      const t = bleed > 0 ? 1 - bleed : 0.9;
+      return a > 0 ? Math.min(C - p - b, -b * (1 - t)) : Math.max(p, C - b * t);
+    }
+    const free = C - b - 2 * p;
+    if (free <= 0) return (C - b) / 2;
+    return p + (free * (a + 1)) / 2 - (a === 0 ? Math.min(free / 2, lift) : 0);
+  };
+  const lift = 0.02 * Hc + 0.35 * drop;
+  return {
+    width: W,
+    height: Hc,
+    cardX: axis(W, bw, ax, bleedX, 0),
+    cardY: axis(Hc, bh + floor, ay, bleedY, floor > 0 ? 0 : lift),
+    bleedX,
+    bleedY,
+  };
+}
+
+export function computeLayout(scene: Scene, assetSize: Size | null): SceneLayout {
+  const contentPx = contentPixelSize(scene, assetSize);
+  const card = computeCardGeometry(scene, contentPx);
+  const { tilt, transform } = scene.card;
+
+  const H = tiltHomography(card.size.width, card.size.height, tilt);
+  const projected = rectCorners({
+    x: 0,
+    y: 0,
+    width: card.size.width,
+    height: card.size.height,
+  }).map((p) => applyMat3(H, p));
+  const bbox = boundsOfPoints(projected);
+
+  const comp = compose(scene, bbox.width, bbox.height, shadowDrop(scene));
+  let kNat = (referenceSide(contentPx) / CONTENT_UNITS) * upscaleFactor(scene, contentPx);
+  const size = scene.canvas.size;
+  let canvas: Size;
+  let kFit: number;
+
+  if (size.kind === "fixed") {
+    canvas = { width: size.width, height: size.height };
+    kFit = Math.min(size.width / comp.width, size.height / comp.height);
+  } else {
+    const cap = Math.min(1, MAX_CANVAS_SIDE / Math.max(comp.width * kNat, comp.height * kNat));
+    kNat *= cap;
+    canvas = {
+      width: Math.max(1, Math.round(comp.width * kNat)),
+      height: Math.max(1, Math.round(comp.height * kNat)),
+    };
+    kFit = kNat;
+  }
+
+  const k = kFit * transform.scale;
+  const ox = (canvas.width - comp.width * kFit) / 2;
+  const oy = (canvas.height - comp.height * kFit) / 2;
+  const cx = ox + (comp.cardX + bbox.width / 2) * kFit + transform.offsetX * canvas.width;
+  const cy = oy + (comp.cardY + bbox.height / 2) * kFit + transform.offsetY * canvas.height;
+  const bboxCx = bbox.x + bbox.width / 2;
+  const bboxCy = bbox.y + bbox.height / 2;
+
+  let cardToCanvas = multiply(
+    translation(cx, cy),
+    multiply(scaling(k), multiply(translation(-bboxCx, -bboxCy), H)),
+  );
+
+  const perspective = !isAffine(cardToCanvas, 1e-12);
+  if (!perspective && Math.abs(cardToCanvas[1]) < 1e-9 && Math.abs(cardToCanvas[3]) < 1e-9) {
+    cardToCanvas = [
+      cardToCanvas[0],
+      0,
+      Math.round(cardToCanvas[2] + card.content.x * cardToCanvas[0]) - card.content.x * cardToCanvas[0],
+      0,
+      cardToCanvas[4],
+      Math.round(cardToCanvas[5] + card.content.y * cardToCanvas[4]) - card.content.y * cardToCanvas[4],
+      0,
+      0,
+      1,
+    ];
+  } else if (!perspective) {
+    cardToCanvas = [
+      cardToCanvas[0],
+      cardToCanvas[1],
+      cardToCanvas[2],
+      cardToCanvas[3],
+      cardToCanvas[4],
+      cardToCanvas[5],
+      0,
+      0,
+      1,
+    ];
+  }
+
+  const quad = rectCorners({ x: 0, y: 0, width: card.size.width, height: card.size.height }).map(
+    (p) => applyMat3(cardToCanvas, p),
+  ) as [Point, Point, Point, Point];
+
+  return {
+    canvas,
+    k,
+    card,
+    cardToCanvas,
+    canvasToCard: invert(cardToCanvas),
+    perspective,
+    cardQuad: quad,
+    contentPixels: contentPx,
+  };
+}
+
+export function outputSize(layout: SceneLayout, scale: number): Size {
+  return {
+    width: Math.max(1, Math.round(layout.canvas.width * scale)),
+    height: Math.max(1, Math.round(layout.canvas.height * scale)),
+  };
+}
+
+export function contentToCanvas(layout: SceneLayout, u: number, v: number): Point {
+  const c = layout.card.content;
+  return applyMat3(layout.cardToCanvas, { x: c.x + u * c.width, y: c.y + v * c.height });
+}
+
+export function canvasToContent(layout: SceneLayout, x: number, y: number): Point | null {
+  if (!layout.canvasToCard) return null;
+  const p = applyMat3(layout.canvasToCard, { x, y });
+  const c = layout.card.content;
+  return { x: (p.x - c.x) / c.width, y: (p.y - c.y) / c.height };
+}

@@ -1,74 +1,142 @@
 /**
- * Center Dotted Workbench Stage
- * Renders EmptyState until media or mode content exists, hosts zoom/pan viewport,
- * drag-and-drop overlay veil, and a clean live composition preview before Step 2's
- * full Canvas 2D + Inverse-Homography renderer mounts.
+ * Center Dotted Studio Stage — Deterministic Canvas 2D Viewport
+ * Renders directly through ShotCandy's pure `renderScene` + `layoutScene` pipeline
+ * so what you see on Stage matches high-DPI PNG/WebP/JPEG exports pixel-for-pixel.
  */
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
-import { getLoadedAsset } from "../../state/assets";
+import { RenderCache } from "../../engine/render/cache";
+import { layoutScene, renderScene } from "../../engine/render/render";
+import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { EmptyState } from "./EmptyState";
-
-function resolveFillCss(sceneBg: ReturnType<typeof useStudioStore.getState>["scene"]["background"]["fill"]): string {
-  switch (sceneBg.kind) {
-    case "solid":
-      return sceneBg.color;
-    case "linear": {
-      const stops = sceneBg.stops
-        .map((s) => `${s.color} ${Math.round(s.offset * 100)}%`)
-        .join(", ");
-      return `linear-gradient(${sceneBg.angle}deg, ${stops})`;
-    }
-    case "css":
-      return sceneBg.value;
-    case "none":
-      return "transparent";
-    default:
-      return "linear-gradient(135deg, #ffb38a 0%, #ff6f91 100%)";
-  }
-}
-
-const SHADOW_CSS: Record<string, string> = {
-  none: "none",
-  hug: "0 2px 6px rgba(42,20,8,0.16), 0 0 0 1px rgba(42,20,8,0.08)",
-  soft: "0 14px 36px -6px rgba(42,20,8,0.24), 0 4px 10px -2px rgba(42,20,8,0.14)",
-  float: "0 28px 65px -12px rgba(42,20,8,0.34), 0 10px 24px -6px rgba(42,20,8,0.18)",
-  dramatic: "0 42px 96px -14px rgba(10,6,4,0.48), 0 16px 32px -8px rgba(10,6,4,0.26)",
-};
 
 export function StageShell() {
   const scene = useStudioStore((s) => s.scene);
   const zoom = useStudioStore((s) => s.zoom);
+  const panX = useStudioStore((s) => s.panX);
+  const panY = useStudioStore((s) => s.panY);
   const stepZoom = useStudioStore((s) => s.stepZoom);
+  const setPan = useStudioStore((s) => s.setPan);
   const resetView = useStudioStore((s) => s.resetView);
   const dragActive = useStudioStore((s) => s.dragActive);
+  const assetsVersion = useStudioStore((s) => s.assetsVersion);
+  const preloadBackgroundAsset = useStudioStore((s) => s.preloadBackgroundAsset);
 
-  // Subscribe to assetsVersion so preview updates immediately upon image decode.
-  useStudioStore((s) => s.assetsVersion);
+  const stageRef = useRef<HTMLElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const cacheRef = useRef<RenderCache | null>(null);
+  if (!cacheRef.current) cacheRef.current = new RenderCache(96 * 1024 * 1024);
 
-  const asset =
-    scene.content.kind === "image" && scene.content.assetId
-      ? getLoadedAsset(scene.content.assetId)
-      : undefined;
+  const [boxSize, setBoxSize] = useState({ width: 960, height: 700 });
+  const [panning, setPanning] = useState(false);
+  const panStart = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
 
-  const hasContent = Boolean(asset) || scene.content.kind !== "image";
-  const effectiveZoom = zoom === "fit" ? 1 : zoom;
+  const hasContent =
+    (scene.content.kind === "image" && Boolean(scene.content.assetId)) ||
+    scene.content.kind !== "image";
 
-  const f = scene.card.filters;
-  const filterCss = [
-    `brightness(${f.brightness}%)`,
-    `contrast(${f.contrast}%)`,
-    `saturate(${f.saturate}%)`,
-    f.blur > 0 ? `blur(${f.blur}px)` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  // Preload builtin background asset automatically whenever scene references one
+  useEffect(() => {
+    if (scene.background.fill.kind === "image") {
+      void preloadBackgroundAsset(scene.background.fill.assetId);
+    }
+  }, [scene.background.fill, preloadBackgroundAsset]);
 
-  const hasChrome =
-    scene.card.frame.id === "macos" || scene.card.frame.id === "browser";
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (r && r.width > 0 && r.height > 0) {
+        setBoxSize({ width: r.width, height: r.height });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const assets = useMemo(() => getEngineAssetResolver(), [assetsVersion]);
+  const layout = useMemo(() => {
+    if (!hasContent) return null;
+    return layoutScene(scene, assets);
+  }, [scene, assets, hasContent]);
+
+  const fitScale = useMemo(() => {
+    if (!layout) return 1;
+    const pad = 64;
+    const availW = Math.max(200, boxSize.width - pad);
+    const availH = Math.max(200, boxSize.height - pad);
+    return Math.min(1, availW / layout.canvas.width, availH / layout.canvas.height);
+  }, [layout, boxSize]);
+
+  const effectiveZoom = zoom === "fit" ? fitScale : zoom;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !layout || !hasContent) return;
+
+    const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
+    const cssW = Math.max(1, layout.canvas.width * effectiveZoom);
+    const cssH = Math.max(1, layout.canvas.height * effectiveZoom);
+    // Target device scale capped cleanly so 3D warp sliders stay responsive at 60fps
+    const renderScale = Math.min(2, Math.max(0.2, (cssW * dpr) / layout.canvas.width));
+    const pxW = Math.max(1, Math.round(layout.canvas.width * renderScale));
+    const pxH = Math.max(1, Math.round(layout.canvas.height * renderScale));
+
+    if (canvas.width !== pxW) canvas.width = pxW;
+    if (canvas.height !== pxH) canvas.height = pxH;
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    renderScene(ctx, scene, assets, {
+      scale: renderScale,
+      cache: cacheRef.current ?? undefined,
+    });
+  }, [scene, assets, layout, hasContent, effectiveZoom, assetsVersion]);
+
+  useEffect(() => {
+    return () => {
+      cacheRef.current?.clear();
+    };
+  }, []);
 
   return (
-    <main className="studio-stage" aria-label="Canvas workbench">
+    <main
+      ref={stageRef}
+      className="studio-stage"
+      aria-label="Canvas workbench"
+      onWheel={(e) => {
+        if (!hasContent) return;
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          stepZoom(e.deltaY < 0 ? 0.1 : -0.1, effectiveZoom);
+        }
+      }}
+      onPointerDown={(e) => {
+        if (!hasContent) return;
+        if (e.button === 1 || (e.button === 0 && e.altKey)) {
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setPanning(true);
+          panStart.current = { x: e.clientX, y: e.clientY, px: panX, py: panY };
+        }
+      }}
+      onPointerMove={(e) => {
+        if (!panStart.current) return;
+        setPan(
+          panStart.current.px + (e.clientX - panStart.current.x),
+          panStart.current.py + (e.clientY - panStart.current.y),
+        );
+      }}
+      onPointerUp={() => {
+        panStart.current = null;
+        setPanning(false);
+      }}
+    >
       {dragActive && (
         <div className="drop-veil" role="status">
           <div className="msg">Drop screenshot to frame it</div>
@@ -78,72 +146,38 @@ export function StageShell() {
       {!hasContent ? (
         <EmptyState />
       ) : (
-        <div className="w-full h-full flex items-center justify-center p-8 overflow-auto">
+        <div
+          className="w-full h-full flex items-center justify-center overflow-hidden select-none"
+          style={{ cursor: panning ? "grabbing" : "default" }}
+        >
           <div
-            data-testid="stage-composition-preview"
             style={{
-              background: resolveFillCss(scene.background.fill),
-              padding: `${Math.round(scene.canvas.padding * 0.6)}px`,
-              borderRadius: `${scene.canvas.borderRadius ?? 0}px`,
-              transform: `scale(${effectiveZoom})`,
-              transformOrigin: "center center",
-              boxShadow: "var(--sc-shadow-float)",
-              transition: "padding 120ms ease, border-radius 120ms ease",
-              maxWidth: "880px",
+              transform: `translate(${panX}px, ${panY}px)`,
+              borderRadius: `${(scene.canvas.borderRadius ?? 0) * effectiveZoom}px`,
+              boxShadow: "0 20px 60px -18px rgba(42, 20, 8, 0.25)",
+              lineHeight: 0,
             }}
           >
-            <div
-              style={{
-                borderRadius: `${scene.card.radius}px`,
-                overflow: "hidden",
-                boxShadow: SHADOW_CSS[scene.card.shadow.preset] ?? SHADOW_CSS.soft,
-                border:
-                  scene.card.border.width > 0
-                    ? `${scene.card.border.width}px solid ${scene.card.border.color}`
-                    : undefined,
-                transform: `perspective(1200px) scale(${scene.card.transform.scale}) rotateX(${scene.card.tilt.rotateX}deg) rotateY(${scene.card.tilt.rotateY}deg) rotateZ(${scene.card.tilt.rotateZ}deg)`,
-                transformOrigin: "center center",
-                background: hasChrome ? "#f7f5f3" : "transparent",
-              }}
-            >
-              {hasChrome && (
-                <div
-                  className="flex items-center gap-2 px-3 py-2 border-b"
-                  style={{
-                    background: "linear-gradient(180deg, #f7f5f3 0%, #ece9e6 100%)",
-                    borderColor: "rgba(0,0,0,0.08)",
-                  }}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#F96057] inline-block" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#F8BE3B] inline-block" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#3AC553] inline-block" />
-                  </div>
-                  <div className="flex-1 text-center text-[11px] font-medium truncate text-[#57524d]">
-                    {scene.card.frame.id === "browser"
-                      ? scene.card.frame.url || "distridash.com"
-                      : scene.card.frame.title || "Screenshot Preview"}
-                  </div>
-                </div>
-              )}
-
-              {asset && (
-                <img
-                  src={asset.objectUrl}
-                  alt={asset.name}
-                  draggable={false}
-                  style={{
-                    display: "block",
-                    maxWidth: "680px",
-                    maxHeight: "52vh",
-                    width: "auto",
-                    height: "auto",
-                    filter: filterCss,
-                  }}
-                />
-              )}
-            </div>
+            <canvas
+              ref={canvasRef}
+              data-testid="studio-stage-canvas"
+              style={{ display: "block", borderRadius: "inherit" }}
+            />
           </div>
+        </div>
+      )}
+
+      {/* Output Resolution Pill (Bottom-Left of Stage) */}
+      {hasContent && layout && (
+        <div
+          className="absolute left-4 bottom-4 px-2.5 py-1 rounded-lg mono text-[11px] pointer-events-none"
+          style={{
+            background: "color-mix(in srgb, var(--sc-surface) 88%, transparent)",
+            color: "var(--sc-ink-2)",
+            boxShadow: "var(--sc-shadow-raised)",
+          }}
+        >
+          {layout.canvas.width} × {layout.canvas.height} px
         </div>
       )}
 
@@ -153,7 +187,7 @@ export function StageShell() {
           <button
             type="button"
             className="icon-btn sm"
-            onClick={() => stepZoom(-0.15, effectiveZoom)}
+            onClick={() => stepZoom(-0.12, effectiveZoom)}
             aria-label="Zoom out"
           >
             <Minus size={14} />
@@ -162,14 +196,14 @@ export function StageShell() {
             type="button"
             className="mono px-2 h-7 rounded-lg hover:bg-black/5"
             onClick={resetView}
-            title="Reset to Fit"
+            title="Reset zoom & pan to Fit"
           >
-            {zoom === "fit" ? "Fit" : `${Math.round(effectiveZoom * 100)}%`}
+            {zoom === "fit" ? `Fit (${Math.round(effectiveZoom * 100)}%)` : `${Math.round(effectiveZoom * 100)}%`}
           </button>
           <button
             type="button"
             className="icon-btn sm"
-            onClick={() => stepZoom(0.15, effectiveZoom)}
+            onClick={() => stepZoom(0.12, effectiveZoom)}
             aria-label="Zoom in"
           >
             <Plus size={14} />

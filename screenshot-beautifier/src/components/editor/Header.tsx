@@ -1,7 +1,5 @@
 /**
- * Studio Top Header Bar
- * Synthesizes ShotCandy's animated ModeSwitch & Size Pill (MIT) with
- * Screenshot-Studio's clean action controls (Apache 2.0) and DistriDash nav integration.
+ * Studio Top Header Bar w/ Real High-DPI PNG/WebP/JPEG Export & Clipboard Copy
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -17,19 +15,27 @@ import {
   LayoutGrid,
   MessageSquareQuote,
   Monitor,
+  Moon,
   Redo2,
   Shuffle,
   Smartphone,
   Sparkles,
   Sun,
-  Moon,
   SunMoon,
   Trash2,
   Undo2,
 } from "lucide-react";
+import {
+  type ExportFormat,
+  copySceneToClipboard,
+  exportSceneBlob,
+  triggerBlobDownload,
+} from "../../engine/export/export";
+import { ALL_BACKGROUNDS } from "../../engine/presets/backgrounds";
 import { formatSizeLabel, SIZE_PRESETS } from "../../engine/scene/defaults";
 import type { StudioMode, ThemePreference } from "../../engine/scene/types";
 import { isEmbedMode } from "../../lib/embed";
+import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 
 const MODES: readonly { id: StudioMode; label: string; icon: typeof ImageIcon }[] = [
@@ -100,6 +106,7 @@ export function Header() {
   const theme = useStudioStore((s) => s.theme);
   const setTheme = useStudioStore((s) => s.setTheme);
   const setSceneField = useStudioStore((s) => s.setSceneField);
+  const preloadBackgroundAsset = useStudioStore((s) => s.preloadBackgroundAsset);
   const resetSceneToEmpty = useStudioStore((s) => s.resetSceneToEmpty);
   const pushToast = useStudioStore((s) => s.pushToast);
 
@@ -107,25 +114,73 @@ export function Header() {
   const canRedo = useStore(useStudioStore.temporal, (t) => t.futureStates.length > 0);
 
   const [sizeOpen, setSizeOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportScale, setExportScale] = useState<1 | 2 | 3>(2);
+  const [busyExport, setBusyExport] = useState(false);
+  const [copied, setCopied] = useState(false);
+
   const sizeRef = useRef<HTMLDivElement>(null);
+  const exportRef = useRef<HTMLDivElement>(null);
 
   const hasContent = scene.content.kind !== "image" || Boolean(scene.content.assetId);
 
   useEffect(() => {
-    if (!sizeOpen) return;
+    if (!sizeOpen && !exportOpen) return;
     const onDocDown = (e: MouseEvent) => {
-      if (sizeRef.current && !sizeRef.current.contains(e.target as Node)) {
-        setSizeOpen(false);
-      }
+      if (sizeRef.current && !sizeRef.current.contains(e.target as Node)) setSizeOpen(false);
+      if (exportRef.current && !exportRef.current.contains(e.target as Node)) setExportOpen(false);
     };
     window.addEventListener("mousedown", onDocDown);
     return () => window.removeEventListener("mousedown", onDocDown);
-  }, [sizeOpen]);
+  }, [sizeOpen, exportOpen]);
 
   const cycleTheme = () => {
     const order: ThemePreference[] = ["system", "light", "dark"];
-    const next = order[(order.indexOf(theme) + 1) % order.length]!;
-    setTheme(next);
+    setTheme(order[(order.indexOf(theme) + 1) % order.length]!);
+  };
+
+  const handleQuickShuffle = () => {
+    const idx = Math.floor(Math.random() * ALL_BACKGROUNDS.length);
+    const chosen = ALL_BACKGROUNDS[idx]!;
+    if (chosen.fill.kind === "image") {
+      void preloadBackgroundAsset(chosen.fill.assetId);
+    }
+    setSceneField(["background", "fill"], chosen.fill);
+    pushToast(`Applied "${chosen.label}" backdrop`, "info");
+  };
+
+  const handleCopy = async () => {
+    if (!hasContent || busyExport) return;
+    setBusyExport(true);
+    try {
+      const { width, height } = await copySceneToClipboard(scene, getEngineAssetResolver(), 2);
+      setCopied(true);
+      pushToast(`Copied ${width} × ${height} PNG to clipboard`, "success");
+      setTimeout(() => setCopied(false), 1800);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Could not copy image.", "danger");
+    } finally {
+      setBusyExport(false);
+    }
+  };
+
+  const handleDownload = async (format: ExportFormat) => {
+    if (!hasContent || busyExport) return;
+    setBusyExport(true);
+    setExportOpen(false);
+    try {
+      const { blob, width, height } = await exportSceneBlob(scene, getEngineAssetResolver(), {
+        format,
+        scale: exportScale,
+      });
+      const safeName = (scene.meta.name || "screenshot").replace(/[^a-z0-9-_]+/gi, "-");
+      triggerBlobDownload(blob, `${safeName}-${exportScale}x.${format}`);
+      pushToast(`Exported ${width} × ${height} ${format.toUpperCase()}`, "success");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Export failed.", "danger");
+    } finally {
+      setBusyExport(false);
+    }
   };
 
   const ThemeIcon = theme === "light" ? Sun : theme === "dark" ? Moon : SunMoon;
@@ -176,11 +231,7 @@ export function Header() {
         </button>
 
         {sizeOpen && (
-          <div
-            className="sc-popover absolute right-0 mt-2 w-60 p-1.5"
-            role="menu"
-            aria-label="Canvas aspect presets"
-          >
+          <div className="sc-popover absolute right-0 mt-2 w-60 p-1.5" role="menu">
             {SIZE_PRESETS.map((preset) => {
               const selected =
                 (preset.size.kind === "auto" && scene.canvas.size.kind === "auto") ||
@@ -241,14 +292,14 @@ export function Header() {
         </button>
       </div>
 
-      {/* Quick Style Shuffle / Auto-Beautify trigger */}
+      {/* Quick Backdrop Shuffle */}
       <button
         type="button"
         className="icon-btn hidden md:inline-grid"
         disabled={!hasContent}
-        onClick={() => pushToast("Full palette Auto-Beautify activates in Step 4", "info")}
-        title="Shuffle style (S)"
-        aria-label="Shuffle style"
+        onClick={handleQuickShuffle}
+        title="Shuffle backdrop (S)"
+        aria-label="Shuffle backdrop"
       >
         <Shuffle size={15} />
       </button>
@@ -258,13 +309,12 @@ export function Header() {
         type="button"
         className="icon-btn"
         onClick={cycleTheme}
-        title={`Theme: ${theme} (click to switch Light / Cocoa Dark / System)`}
+        title={`Theme: ${theme}`}
         aria-label={`Theme mode: ${theme}`}
       >
         <ThemeIcon size={16} />
       </button>
 
-      {/* Clear workspace when loaded */}
       {hasContent && (
         <button
           type="button"
@@ -278,26 +328,72 @@ export function Header() {
       )}
 
       {/* Copy & Export Split Actions */}
-      <div className="split">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={!hasContent}
-          onClick={() => pushToast("High-DPI Canvas 2D export unlocks in Step 2!", "info")}
-          title="Copy or Export high-res PNG"
-        >
-          <Copy size={14} />
-          <span className="hidden sm:inline">Copy</span>
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={!hasContent}
-          onClick={() => pushToast("Export menu (PNG / WebP / SVG / Video) activates in Step 2–7", "info")}
-          aria-label="Export options"
-        >
-          <Download size={14} />
-        </button>
+      <div className="relative" ref={exportRef}>
+        <div className="split">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!hasContent || busyExport}
+            onClick={() => void handleCopy()}
+            title="Copy crisp 2x PNG to clipboard"
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+            <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!hasContent || busyExport}
+            aria-expanded={exportOpen}
+            onClick={() => setExportOpen((v) => !v)}
+            aria-label="Download exported image"
+          >
+            <Download size={14} />
+          </button>
+        </div>
+
+        {exportOpen && (
+          <div className="sc-popover absolute right-0 mt-2 w-56 p-2.5 space-y-2.5" role="menu">
+            <div>
+              <div className="text-[11px] font-bold mb-1" style={{ color: "var(--sc-ink-3)" }}>
+                Resolution Scale
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {([1, 2, 3] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setExportScale(s)}
+                    className="py-1 rounded-lg text-xs font-semibold"
+                    style={{
+                      background: exportScale === s ? "var(--sc-ink)" : "var(--sc-well)",
+                      color: exportScale === s ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                    }}
+                  >
+                    {s}×
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1 pt-1 border-t" style={{ borderColor: "var(--sc-line)" }}>
+              {(["png", "webp", "jpeg"] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => void handleDownload(fmt)}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold hover:bg-black/5"
+                  style={{ color: "var(--sc-ink)" }}
+                >
+                  <span>Download {fmt.toUpperCase()}</span>
+                  <span className="mono text-[10px]" style={{ color: "var(--sc-ink-3)" }}>
+                    {exportScale}×
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </header>
   );

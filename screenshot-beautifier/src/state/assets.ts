@@ -3,8 +3,10 @@
  * Inspired by ShotCandy's content-addressed library + Screenshot-Studio draft storage.
  */
 import { del, get, set } from "idb-keyval";
+import type { AssetResolver, AssetSource } from "../engine/assets/types";
 import { validateImageBytes } from "../engine/input/input";
 import { hashBytes } from "../engine/math/random";
+import { resolveBuiltinBackgroundUrl } from "../engine/presets/backgrounds";
 
 export interface StoredAssetRecord {
   id: string;
@@ -19,12 +21,15 @@ export interface StoredAssetRecord {
 export interface LoadedAsset extends StoredAssetRecord {
   objectUrl: string;
   bitmap: ImageBitmap | null;
+  imgElement: HTMLImageElement | null;
 }
 
 const ASSET_KEY_PREFIX = "distri-studio:asset:";
 const MAX_DIMENSION = 16000;
 
 const registry = new Map<string, LoadedAsset>();
+const builtinRegistry = new Map<string, AssetSource>();
+const pendingBuiltins = new Map<string, Promise<boolean>>();
 
 function revokeAssetUrl(entry: LoadedAsset | undefined): void {
   if (entry?.objectUrl.startsWith("blob:")) {
@@ -47,7 +52,7 @@ export function clearMemoryAssets(): void {
 
 async function decodeDimensions(
   blob: Blob,
-): Promise<{ width: number; height: number; bitmap: ImageBitmap | null }> {
+): Promise<{ width: number; height: number; bitmap: ImageBitmap | null; imgElement: HTMLImageElement | null }> {
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(blob, {
@@ -58,7 +63,7 @@ async function decodeDimensions(
         bitmap.close();
         throw new Error(`Image is too large (${width}×${height}).`);
       }
-      return { width: bitmap.width, height: bitmap.height, bitmap };
+      return { width: bitmap.width, height: bitmap.height, bitmap, imgElement: null };
     } catch (err) {
       if (err instanceof Error && err.message.includes("too large")) {
         throw err;
@@ -72,8 +77,7 @@ async function decodeDimensions(
     img.onload = () => {
       const width = img.naturalWidth || 1280;
       const height = img.naturalHeight || 800;
-      URL.revokeObjectURL(url);
-      resolve({ width, height, bitmap: null });
+      resolve({ width, height, bitmap: null, imgElement: img });
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
@@ -101,7 +105,7 @@ export async function ingestBlobAsset(
   }
 
   const blob = input.type === mime ? input : new Blob([bytes], { type: mime });
-  const { width, height, bitmap } = await decodeDimensions(blob);
+  const { width, height, bitmap, imgElement } = await decodeDimensions(blob);
   const objectUrl = URL.createObjectURL(blob);
   const record: LoadedAsset = {
     id,
@@ -113,6 +117,7 @@ export async function ingestBlobAsset(
     createdAt: Date.now(),
     objectUrl,
     bitmap,
+    imgElement,
   };
 
   registry.set(id, record);
@@ -145,13 +150,14 @@ export async function hydrateStoredAsset(id: string): Promise<LoadedAsset | unde
   try {
     const rec = await get<StoredAssetRecord>(`${ASSET_KEY_PREFIX}${id}`);
     if (!rec?.blob) return undefined;
-    const { width, height, bitmap } = await decodeDimensions(rec.blob);
+    const { width, height, bitmap, imgElement } = await decodeDimensions(rec.blob);
     const loaded: LoadedAsset = {
       ...rec,
       width,
       height,
       objectUrl: URL.createObjectURL(rec.blob),
       bitmap,
+      imgElement,
     };
     registry.set(id, loaded);
     return loaded;
@@ -169,6 +175,59 @@ export async function removeStoredAsset(id: string): Promise<void> {
   } catch {
     // Ignore IDB delete error
   }
+}
+
+export async function ensureBuiltinBackgroundAsset(assetId: string): Promise<boolean> {
+  if (builtinRegistry.has(assetId)) return true;
+  const inflight = pendingBuiltins.get(assetId);
+  if (inflight) return inflight;
+
+  const url = resolveBuiltinBackgroundUrl(assetId);
+  if (!url) return false;
+
+  const job = (async () => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return false;
+      const blob = await res.blob();
+      const { width, height, bitmap, imgElement } = await decodeDimensions(blob);
+      const img = bitmap ?? imgElement;
+      if (!img) return false;
+      builtinRegistry.set(assetId, {
+        id: assetId,
+        width,
+        height,
+        images: [{ image: img, width, height }],
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      pendingBuiltins.delete(assetId);
+    }
+  })();
+
+  pendingBuiltins.set(assetId, job);
+  return job;
+}
+
+export function getEngineAssetResolver(): AssetResolver {
+  return {
+    get(id: string): AssetSource | undefined {
+      const built = builtinRegistry.get(id);
+      if (built) return built;
+      const user = registry.get(id);
+      if (!user) return undefined;
+      const img = user.bitmap ?? user.imgElement;
+      if (!img) return undefined;
+      return {
+        id: user.id,
+        width: user.width,
+        height: user.height,
+        images: [{ image: img, width: user.width, height: user.height }],
+      };
+    },
+  };
 }
 
 export async function loadSampleImageAsset(

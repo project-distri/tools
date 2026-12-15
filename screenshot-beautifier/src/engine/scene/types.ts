@@ -53,6 +53,7 @@ export interface CanvasSpec {
   anchor?: CanvasAnchor;
   bleed?: number;
   fit?: CanvasFit;
+  upscale?: "auto" | "off";
   borderRadius?: number;
   watermark?: WatermarkSpec;
 }
@@ -91,11 +92,13 @@ export interface GrainSpec {
 export interface TextureSpec {
   kind: "paper" | "canvas" | "halftone";
   strength: number;
+  seed?: number;
 }
 
 export interface VignetteSpec {
   strength: number;
   color: string;
+  spotlight?: number;
 }
 
 export interface BackgroundPatternSpec {
@@ -124,6 +127,7 @@ export interface FrameRef {
   url?: string;
   monoLights?: boolean;
   sizeTag?: boolean;
+  orientation?: "portrait" | "landscape";
   browserVariant?: "safari" | "chrome" | "arc";
 }
 
@@ -158,9 +162,10 @@ export type ShadowPresetId =
   | "ambient";
 
 export interface ShadowSpec {
-  preset: ShadowPresetId;
+  preset: ShadowPresetId | "custom";
   strength: number;
   color: string;
+  layers?: ShadowLayer[];
 }
 
 export interface Tilt3D {
@@ -219,14 +224,15 @@ export interface CardStyle {
 export interface CropRect {
   x: number;
   y: number;
-  w: number;
-  h: number;
+  width: number;
+  height: number;
 }
 
 export interface ImageContent {
   kind: "image";
   assetId: string | null;
   crop?: CropRect;
+  tall?: "auto" | "full" | "top";
   cap?: number | "off";
   fade?: number;
 }
