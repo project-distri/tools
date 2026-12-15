@@ -1,7 +1,27 @@
 /**
- * Interactive Screenshot Cropper Modal
- * Drag corners or move the crop rectangle over the full source image, pick aspect locks
- * (`Free`, `16:9`, `4:3`, `1:1`, `9:16`), and apply normalized `[0..1]` `CropRect`.
+ * @file Interactive Screenshot Cropper Modal (`CropModal.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Provides a non-destructive modal crop editor that lets users define a normalized
+ *   `[0..1]` rectangular crop window (`CropRect`) over the active raster screenshot
+ *   before it enters card framing, squircle clipping, and 3D perspective rendering.
+ *
+ * Architectural Pipeline Position:
+ *   Triggered from `LeftRailContent` ("Crop" action in Screenshot Source). Reads the
+ *   loaded image metadata/object URL from `getLoadedAsset` and writes the resulting
+ *   `CropRect` back into `scene.content.crop` via `useStudioStore.updateScene`.
+ *
+ * Coordinate Systems & Invariants:
+ *   - All `CropRect` coordinates (`x`, `y`, `width`, `height`) are normalized `[0..1]`
+ *     fractions of the original raster dimensions so crop state remains resolution-independent.
+ *   - Aspect-ratio locks account for source image anisotropy (`imgAspect = w / h`), mapping
+ *     desired output aspect ratio `R` into normalized space via `nh = (nw * imgAspect) / R`.
+ *   - Minimum selection dimensions are clamped (`0.08` per axis) to avoid corner inversion.
+ *   - Crops covering >99.2% of the image collapse to `undefined` (`Reset to Full Image`) so
+ *     the scene payload stays clean.
+ *
+ * Primary Exports:
+ *   - `CropModal`: Modal dialog component for dragging and resizing the crop region.
  */
 import { Crop, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -9,7 +29,10 @@ import type { CropRect } from "../../engine/scene/types";
 import { getLoadedAsset } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 
+/** Identity normalized crop spanning 100% of the source screenshot. */
 const FULL_CROP: CropRect = { x: 0, y: 0, width: 1, height: 1 };
+
+/** Aspect-ratio presets offered in the crop modal header toolbar. */
 const ASPECT_OPTIONS: { id: string; label: string; ratio: number | null }[] = [
   { id: "free", label: "Free", ratio: null },
   { id: "16:9", label: "16:9", ratio: 16 / 9 },
@@ -18,8 +41,20 @@ const ASPECT_OPTIONS: { id: string; label: string; ratio: number | null }[] = [
   { id: "9:16", label: "9:16", ratio: 9 / 16 },
 ];
 
+/** Active pointer drag mode: translate entire window or resize from one of four corners. */
 type DragMode = "move" | "nw" | "ne" | "sw" | "se";
 
+/**
+ * Interactive screenshot crop modal dialog.
+ *
+ * Displays the active screenshot dimmed behind a draggable/resizable crop frame,
+ * supports aspect-ratio locking, Escape-key dismissal, and commits normalized crop
+ * bounds into the studio scene store.
+ *
+ * @param props.open - Whether the crop modal is currently visible.
+ * @param props.onClose - Callback invoked on cancel, backdrop click, Escape, or commit.
+ * @returns The modal portal JSX, or `null` when closed or when no raster asset is loaded.
+ */
 export function CropModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const scene = useStudioStore((s) => s.scene);
   const updateScene = useStudioStore((s) => s.updateScene);
@@ -38,12 +73,14 @@ export function CropModal({ open, onClose }: { open: boolean; onClose: () => voi
     orig: CropRect;
   } | null>(null);
 
+  // Sync local draft crop state each time the modal opens
   useEffect(() => {
     if (open) {
       setCrop(scene.content.kind === "image" && scene.content.crop ? scene.content.crop : FULL_CROP);
     }
   }, [open, scene.content]);
 
+  // Dismiss cleanly on Escape key while modal is active
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -57,6 +94,10 @@ export function CropModal({ open, onClose }: { open: boolean; onClose: () => voi
 
   const lockRatio = ASPECT_OPTIONS.find((a) => a.id === aspectId)?.ratio ?? null;
 
+  /**
+   * Re-computes crop height/width around the current center to satisfy a locked
+   * pixel aspect ratio while staying strictly inside `[0..1]`.
+   */
   const applyAspect = (ratio: number | null) => {
     if (!ratio) return;
     const imgAspect = asset.width / Math.max(1, asset.height);
@@ -72,6 +113,10 @@ export function CropModal({ open, onClose }: { open: boolean; onClose: () => voi
     setCrop({ x: nx, y: ny, width: nw, height: nh });
   };
 
+  /**
+   * Handles pointer drag updates for either translating the crop box or resizing
+   * from any corner handle, enforcing minimum bounds and optional aspect locks.
+   */
   const handlePointerMove = (e: React.PointerEvent) => {
     const d = dragRef.current;
     const box = containerRef.current;
@@ -96,6 +141,7 @@ export function CropModal({ open, onClose }: { open: boolean; onClose: () => voi
     let x1 = o.x + o.width;
     let y1 = o.y + o.height;
 
+    // Clamp opposing edges so corner drags cannot invert the rectangle below minSize
     if (d.mode === "nw" || d.mode === "sw") x0 = Math.min(x1 - minSize, Math.max(0, o.x + dx));
     if (d.mode === "ne" || d.mode === "se") x1 = Math.max(x0 + minSize, Math.min(1, o.x + o.width + dx));
     if (d.mode === "nw" || d.mode === "ne") y0 = Math.min(y1 - minSize, Math.max(0, o.y + dy));
@@ -117,6 +163,10 @@ export function CropModal({ open, onClose }: { open: boolean; onClose: () => voi
     });
   };
 
+  /**
+   * Commits the draft crop into `scene.content`, clearing `content.crop` altogether
+   * when the selection effectively covers the entire image.
+   */
   const commitCrop = () => {
     const isFull =
       crop.x < 0.004 && crop.y < 0.004 && crop.width > 0.992 && crop.height > 0.992;

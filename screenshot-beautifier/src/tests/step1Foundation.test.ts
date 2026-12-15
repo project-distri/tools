@@ -1,3 +1,17 @@
+/**
+ * @file Step 1 Foundation Verification Suite (`step1Foundation.test.ts`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Validates the core non-DOM foundations of the studio engine:
+ *   1. Deterministic PRNG (`mulberry32`), FNV-1a string/byte hashing, and order-independent
+ *      object serialization (`stableStringify`) without WebCrypto dependencies.
+ *   2. Magic-byte image and video container sniffing (`PNG`, `JPEG`, `WebP`, `GIF`, `MP4`,
+ *      `MOV`, `WebM`) and explicit rejection of unsupported/HEIC inputs (`ImportError`).
+ *   3. Immutable scene construction, annotation CRUD, nested path patching, and style-patch
+ *      isolation (preserving content, canvas size, and annotations across preset switches).
+ *   4. Zustand + Zundo store history semantics (slider coalescing into single undo snapshots
+ *      and transient mutations bypassing the temporal stack).
+ */
 import { beforeEach, describe, expect, it } from "vitest";
 import { ImportError, sniffImageKind, sniffVideoKind, validateImageBytes } from "../engine/input/input";
 import { hashBytes, hashString, mulberry32, stableStringify } from "../engine/math/random";
@@ -19,6 +33,7 @@ import {
 } from "../engine/scene/patch";
 import { useStudioStore } from "../state/store";
 
+/** Deterministic PRNG, FNV-1a hashing, and stable JSON serialization checks. */
 describe("Step 1 Foundation — Deterministic Math & Hasher", () => {
   it("produces deterministic PRNG sequences and FNV-1a string hashes", () => {
     const a = mulberry32(42);
@@ -45,6 +60,7 @@ describe("Step 1 Foundation — Deterministic Math & Hasher", () => {
   });
 });
 
+/** Binary header sniffing for raster images and video recordings. */
 describe("Step 1 Foundation — Magic-Byte File Sniffer & Validator", () => {
   it("detects PNG, JPEG, WebP, GIF, and rejects HEIC cleanly", () => {
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -73,6 +89,7 @@ describe("Step 1 Foundation — Magic-Byte File Sniffer & Validator", () => {
   });
 });
 
+/** Immutable scene mutations, style-patch extraction/application, and asset ID tracking. */
 describe("Step 1 Foundation — Immutable Scene, Patches & Presets", () => {
   it("applies style patches without wiping content, canvas size, or annotations", () => {
     let scene = createScene({
@@ -93,14 +110,14 @@ describe("Step 1 Foundation — Immutable Scene, Patches & Presets", () => {
           fill: { kind: "solid", color: "#1a1411" },
         },
       },
-      "cocoa-dramatic",
+      "espresso-dramatic",
     );
 
     expect(styled.canvas.padding).toBe(128);
     expect(styled.card.radius).toBe(24);
     expect(styled.card.shadow.preset).toBe("dramatic");
     expect(styled.background.fill).toEqual({ kind: "solid", color: "#1a1411" });
-    expect(styled.meta.stylePresetId).toBe("cocoa-dramatic");
+    expect(styled.meta.stylePresetId).toBe("espresso-dramatic");
     // Unchanged content & annotations & canvas size
     expect(styled.content).toEqual({ kind: "image", assetId: "img_deadbeef" });
     expect(styled.annotations).toHaveLength(1);
@@ -129,6 +146,7 @@ describe("Step 1 Foundation — Immutable Scene, Patches & Presets", () => {
   });
 });
 
+/** Temporal undo/redo coalescing and transient update guarantees on `useStudioStore`. */
 describe("Step 1 Foundation — Unified Store & Coalesced Undo/Redo", () => {
   beforeEach(() => {
     useStudioStore.getState().resetSceneToEmpty();

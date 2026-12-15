@@ -1,7 +1,24 @@
 /**
  * Unified Zustand + Zundo Studio Store
- * Fuses ShotCandy's coalesced history & immutable Scene lens with
- * Screenshot-Studio's left-panel tabs, theme persistence, and multi-mode workflow.
+ *
+ * Architectural Role:
+ * Single source of truth for DistriDash Screenshot Beautifier UI state, immutable `Scene` graph,
+ * multi-mode workflow transitions (`screenshot`, `browser`, `device`, `multi`, `post`, `code`,
+ * `appstore`, `batch`, `motion`), undo/redo temporal history, brand kits, and IndexedDB drafts.
+ *
+ * Data Flow & History Invariants:
+ * - Zundo `temporal` tracks a partialized `StudioHistorySlice` (`scene`, `mode`, `selection`) with a
+ *   120-entry limit and reference-equality filtering (`a.scene === b.scene && a.mode === b.mode`).
+ * - Continuous pointer/slider gestures pass `{ coalesce, coalesceMs }` so intermediate updates
+ *   pause temporal recording after the initial entry and collapse cleanly into one undo step.
+ * - Transient scrubbing passes `{ transient: true }` to bypass both undo history and draft persistence.
+ * - Non-transient `Scene` changes debounce IndexedDB writes (`DRAFT_STORAGE_KEY`) by 350ms.
+ * - In `batch` mode, `updateScene` mirrors edits back into `batch` using `batchScope` (`"all"` vs `"item"`).
+ *
+ * Primary Exports:
+ * - `useStudioStore`: React hook & imperative Zustand store with `.temporal` undo/redo API.
+ * - `applyDocumentTheme`: Synchronizes `data-theme` on `<html>` and persists preference in `localStorage`.
+ * - `ToastItem`, `UpdateOpts`, `StudioState`: Public state and action interfaces.
  */
 import { create } from "zustand";
 import { temporal } from "zundo";
@@ -72,107 +89,198 @@ import {
 import { looksLikeVideo } from "../engine/input/input";
 import { STILL_MOTION_ID } from "../engine/video/clip";
 
+/**
+ * Ephemeral notification item rendered in the bottom-center toast bar.
+ */
 export interface ToastItem {
+  /** Unique identifier used for automatic dismissal after 2.8s. */
   id: string;
+  /** User-facing status text. */
   message: string;
+  /** Visual severity hint. */
   tone?: "info" | "success" | "danger";
 }
 
+/**
+ * Options controlling undo/redo coalescing and IndexedDB persistence on scene mutations.
+ */
 export interface UpdateOpts {
+  /** Coalescing key; consecutive updates with the same key inside `coalesceMs` merge into one undo step. */
   coalesce?: string;
+  /** Sliding coalescing window duration in milliseconds (defaults to 600ms in `updateScene`). */
   coalesceMs?: number;
+  /** When `true`, skips undo history recording and draft persistence (e.g. live playback scrubbing). */
   transient?: boolean;
 }
 
+/**
+ * Subset of `StudioState` tracked by Zundo undo/redo history.
+ */
 interface StudioHistorySlice {
   scene: Scene;
   mode: StudioMode;
   selection: string | null;
 }
 
+/**
+ * Complete Zustand store state and action contract for the screenshot beautifier workbench.
+ */
 export interface StudioState extends StudioHistorySlice {
+  /** Currently active left inspector sidebar tab. */
   leftTab: LeftRailTab;
+  /** Currently armed annotation/redaction canvas tool. */
   activeTool: ToolId;
+  /** Annotation ID currently open in the inline text `<textarea>` editor, or `null`. */
   editingTextId: string | null;
+  /** Stage viewport zoom scale (`"fit"` auto-fits inside the dotted stage container). */
   zoom: number | "fit";
+  /** Horizontal stage viewport pan offset in screen pixels. */
   panX: number;
+  /** Vertical stage viewport pan offset in screen pixels. */
   panY: number;
+  /** True while an external file drag is hovering over the application window. */
   dragActive: boolean;
+  /** True while image or video blobs are being decoded and ingested. */
   importing: boolean;
+  /** Mobile inspector drawer visibility below `768px`. */
   mobileSheetOpen: boolean;
+  /** Candy Jar live style gallery modal visibility (`G`). */
   galleryOpen: boolean;
+  /** Monotonic counter mixed into deterministic Smart Shuffle PRNG seeds. */
   shuffleCount: number;
+  /** Active color theme preference (`"system"`, `"light"`, or `"dark"`). */
   theme: ThemePreference;
+  /** Incremented whenever async assets finish loading so subscribers re-render cleanly. */
   assetsVersion: number;
+  /** Active toast queue (capped at the latest 3 items). */
   toasts: ToastItem[];
+  /** Currently selected built-in sample ID, or `null` for user uploads. */
   activeSampleId: string | null;
+  /** Preserved screenshot `ImageContent` when temporarily switching to `post`, `code`, or `appstore`. */
   savedImageContent: ImageContent | null;
+  /** Multi-slide App Store / Play Store panorama builder state. */
   appStore: AppStoreSet;
+  /** Multi-screen batch processing queue state. */
   batch: Batch;
+  /** Whether style changes in `batch` mode apply to all screens or only the active screen. */
   batchScope: EditScope;
+  /** Playback toggle for Motion timeline / video preview. */
   motionPlaying: boolean;
+  /** User-saved reusable style patches persisted in `localStorage`. */
   brandKits: BrandKit[];
+  /** Command Palette (`Cmd/Ctrl+K`) modal visibility. */
   commandOpen: boolean;
+  /** Keyboard Shortcuts (`?`) modal visibility. */
   shortcutsOpen: boolean;
 
+  /** Switch workspace mode, adapting `scene.content`, layout, and default frames cleanly. */
   setMode: (mode: StudioMode) => void;
+  /** Immutably transform `appStore` panorama state. */
   updateAppStore: (recipe: (prev: AppStoreSet) => AppStoreSet) => void;
+  /** Immutably transform `batch` queue state and sync `scene` if currently in `batch` mode. */
   updateBatch: (recipe: (prev: Batch) => Batch) => void;
+  /** Switch batch style editing scope between `"all"` and `"item"`. */
   setBatchScope: (scope: EditScope) => void;
+  /** Select an active item inside the batch queue and load its resolved scene view. */
   selectBatchItem: (id: string) => void;
+  /** Toggle motion timeline/video playback. */
   setMotionPlaying: (playing: boolean) => void;
+  /** Update the scene's motion `AnimationSpec` with optional slider coalescing. */
   updateAnimation: (spec: AnimationSpec, coalesceKey?: string) => void;
+  /** Show or hide the Command Palette modal. */
   setCommandOpen: (open: boolean) => void;
+  /** Show or hide the Keyboard Shortcuts reference modal. */
   setShortcutsOpen: (open: boolean) => void;
+  /** Save a named `StylePatch` into the persistent Brand Kit vault. */
   saveBrandKit: (name: string, patch: StylePatch) => void;
+  /** Remove a saved Brand Kit by ID. */
   deleteBrandKit: (id: string) => void;
+  /** Hydrate a parsed `.studio.json` project bundle into store state and reset viewport pan/zoom. */
   loadProjectIntoStore: (project: LoadedProject) => void;
+  /** Partially update `PostContent` fields when in Social/Testimonial Post mode. */
   updatePostContent: (patch: Partial<PostContent>, coalesceKey?: string) => void;
+  /** Partially update `CodeContent` fields when in Code Studio mode. */
   updateCodeContent: (patch: Partial<CodeContent>, coalesceKey?: string) => void;
+  /** Switch multi-screen group layout (`"single"` returns to `screenshot` mode). */
   setGroupLayout: (id: LayoutId) => void;
+  /** Adjust visible screen count in multi-screen group mode. */
   setGroupCount: (count: number) => void;
+  /** Update a continuous multi-screen layout parameter (`spacing`, `tilt`, `spread`, etc.). */
   setGroupParam: (key: LayoutParamKey, value: number) => void;
+  /** Ingest an image file and assign it to a specific multi-screen group slot index. */
   fillGroupSlot: (index: number, file: File | Blob) => Promise<void>;
+  /** Swap the contents of two multi-screen group slots. */
   swapGroupSlots: (a: number, b: number) => void;
+  /** Clear an assigned image from a multi-screen group slot. */
   clearGroupSlot: (index: number) => void;
+  /** Switch the active left control rail tab. */
   setLeftTab: (tab: LeftRailTab) => void;
+  /** Select or deselect an annotation ID on the stage. */
   setSelection: (id: string | null) => void;
+  /** Arm an annotation tool and exit any active inline text editing session. */
   setActiveTool: (tool: ToolId) => void;
+  /** Enter or exit inline text editing for a `TextAnnotation` ID. */
   setEditingTextId: (id: string | null) => void;
+  /** Create and select a new annotation (auto-incrementing step badge numbers when omitted). */
   addAnnotation: (
     kind: Annotation["kind"],
     overrides?: Partial<Annotation>,
     opts?: UpdateOpts,
   ) => string;
+  /** Patch an existing annotation's properties with optional gesture coalescing. */
   updateAnnotation: (id: string, patch: Partial<Annotation>, coalesceKey?: string) => void;
+  /** Delete an annotation and clear selection/editing pointers if they referenced it. */
   deleteAnnotation: (id: string) => void;
+  /** Clone an annotation with a small offset (and incremented step number for `step` badges). */
   duplicateAnnotation: (id: string) => void;
+  /** Move an annotation to the front or back of the z-order stack. */
   reorderAnnotation: (id: string, dir: "front" | "back") => void;
+  /** Set viewport zoom scale (`number` or `"fit"`). */
   setZoom: (zoom: number | "fit") => void;
+  /** Increment/decrement zoom around the current effective scale, clamped to `[0.2, 3.5]`. */
   stepZoom: (delta: number, currentEffectiveScale?: number) => void;
+  /** Update stage pan offsets in pixels. */
   setPan: (x: number, y: number) => void;
+  /** Reset stage zoom to `"fit"` and clear pan offsets. */
   resetView: () => void;
+  /** Toggle global file drop overlay visibility. */
   setDragActive: (active: boolean) => void;
+  /** Toggle mobile control sheet drawer visibility. */
   setMobileSheetOpen: (open: boolean) => void;
+  /** Toggle Candy Jar live style gallery modal visibility. */
   setGalleryOpen: (open: boolean) => void;
+  /** Apply and persist theme preference (`"system"`, `"light"`, or `"dark"`). */
   setTheme: (theme: ThemePreference) => void;
+  /** Randomize composition style/background/frame using extracted image palette and curated looks. */
   shuffleComposition: () => void;
 
+  /** Core immutable `Scene` updater routing history coalescing, batch sync, and draft persistence. */
   updateScene: (recipe: (prev: Scene) => Scene, opts?: UpdateOpts) => void;
+  /** Convenience path-based setter wrapping `setIn` and `updateScene`. */
   setSceneField: (path: readonly (string | number)[], value: unknown, opts?: UpdateOpts) => void;
+  /** Apply a `StylePatch` preset onto the active `Scene`. */
   applyStyle: (patch: StylePatch, presetId?: string) => void;
+  /** Clear draft storage, reset undo history, and restore a blank initial scene. */
   resetSceneToEmpty: () => void;
 
+  /** Ingest dropped/pasted/picked image or video files into the appropriate workspace mode. */
   importFiles: (files: File[] | Blob[], sourceName?: string) => Promise<void>;
+  /** Fetch and apply one of the bundled sample screenshots along with a matching default frame. */
   loadSample: (
     sampleId: "sample-dashboard-light" | "sample-mobile-habits" | "sample-terminal-code",
   ) => Promise<void>;
+  /** Preload a built-in background wallpaper image and bump `assetsVersion` on success. */
   preloadBackgroundAsset: (assetId: string) => Promise<void>;
+  /** Preload hardware frame body/mask PNGs and bump `assetsVersion` on success. */
   preloadHardwareAssets: (frameId: string) => Promise<void>;
+  /** Preload an optical/shadow overlay PNG and bump `assetsVersion` on success. */
   preloadOverlayAsset: (overlayId: string) => Promise<void>;
+  /** Restore the previous local draft and its referenced IndexedDB/builtin assets on startup. */
   hydrateDraft: () => Promise<void>;
 
+  /** Enqueue a toast notification (retaining up to 3 active items, auto-dismissed after 2.8s). */
   pushToast: (message: string, tone?: ToastItem["tone"]) => void;
+  /** Dismiss a toast notification immediately by ID. */
   dismissToast: (id: string) => void;
 }
 
@@ -180,6 +288,7 @@ const DRAFT_STORAGE_KEY = "distri-studio:draft:v4";
 const THEME_STORAGE_KEY = "distri-studio-theme";
 const BRAND_KITS_STORAGE_KEY = "distri-studio:brand-kits:v1";
 
+/** Load user-saved Brand Kits from `localStorage`, defaulting to `[]` if unavailable or malformed. */
 function loadInitialBrandKits(): BrandKit[] {
   if (typeof window === "undefined") return [];
   try {
@@ -191,6 +300,7 @@ function loadInitialBrandKits(): BrandKit[] {
   }
 }
 
+/** Persist the Brand Kit array to `localStorage`, ignoring quota errors in private contexts. */
 function persistBrandKits(kits: readonly BrandKit[]): void {
   if (typeof window === "undefined") return;
   try {
@@ -204,6 +314,7 @@ let activeCoalesceKey: string | null = null;
 let activeCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** Debounce draft persistence to IndexedDB by 350ms to avoid blocking continuous drags. */
 function schedulePersistDraft(scene: Scene, mode: StudioMode): void {
   if (typeof indexedDB === "undefined") return;
   if (persistTimer) clearTimeout(persistTimer);
@@ -212,6 +323,7 @@ function schedulePersistDraft(scene: Scene, mode: StudioMode): void {
   }, 350);
 }
 
+/** Resolve initial theme preference from `?theme=` URL query override or `localStorage`. */
 function getInitialTheme(): ThemePreference {
   if (typeof window === "undefined") return "system";
   try {
@@ -225,6 +337,12 @@ function getInitialTheme(): ThemePreference {
   return "system";
 }
 
+/**
+ * Apply the selected `ThemePreference` onto `document.documentElement` (`data-theme`)
+ * and persist explicit overrides (`"light"` or `"dark"`) in `localStorage`.
+ *
+ * @param theme Desired theme mode (`"system"`, `"light"`, or `"dark"`).
+ */
 export function applyDocumentTheme(theme: ThemePreference): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
@@ -245,6 +363,9 @@ export function applyDocumentTheme(theme: ThemePreference): void {
   }
 }
 
+/**
+ * Global Zustand store wrapped with Zundo `temporal` undo/redo middleware (120-step history).
+ */
 export const useStudioStore = create<StudioState>()(
   temporal(
     (setState, getState) => ({
@@ -280,6 +401,7 @@ export const useStudioStore = create<StudioState>()(
         const prevMode = getState().mode;
         if (mode === prevMode) return;
 
+        // Preserve any active screenshot ImageContent before switching into non-image modes.
         let savedImageContent = getState().savedImageContent;
         if (prev.content.kind === "image") {
           savedImageContent = prev.content;
@@ -316,6 +438,7 @@ export const useStudioStore = create<StudioState>()(
           };
           nextLeftTab = "design";
         } else if (mode === "appstore") {
+          // Seed Slide 1 from the current screenshot if it is still empty.
           const seededAssetId =
             prev.content.kind === "image"
               ? prev.content.assetId
@@ -340,6 +463,7 @@ export const useStudioStore = create<StudioState>()(
             prev.content.kind === "image"
               ? prev.content
               : savedImageContent ?? { kind: "image", assetId: null };
+          // Auto-seed the batch queue with the active screenshot on first entry.
           if (nextBatch.items.length === 0 && imageContent.assetId) {
             nextBatch = createBatch(prev, [
               {
@@ -673,6 +797,7 @@ export const useStudioStore = create<StudioState>()(
 
       shuffleComposition: () => {
         const s = getState();
+        // Mix wall-clock time with Knuth multiplicative hash of shuffleCount for non-repeating seeds.
         const seed = Date.now() ^ (s.shuffleCount * 2654435761);
         const c = s.scene.content;
         const asset = c.kind === "image" && c.assetId ? getLoadedAsset(c.assetId) : undefined;
@@ -687,6 +812,7 @@ export const useStudioStore = create<StudioState>()(
           presets: STYLE_PRESETS,
           currentStyleId: s.scene.meta.stylePresetId,
         });
+        // Preload any newly chosen wallpaper or photographic hardware frame and notify listeners.
         if (result.scene.background.fill.kind === "image") {
           void ensureBuiltinBackgroundAsset(result.scene.background.fill.assetId).then((ok) => {
             if (ok) setState((prev) => ({ assetsVersion: prev.assetsVersion + 1 }));
@@ -715,6 +841,7 @@ export const useStudioStore = create<StudioState>()(
         if (next === prev) return;
 
         const mode = getState().mode;
+        // Keep the active batch queue synchronized when editing in batch mode.
         const batchPatch =
           mode === "batch" && getState().batch.items.length > 0
             ? {
@@ -729,6 +856,7 @@ export const useStudioStore = create<StudioState>()(
 
         const temp = useStudioStore.temporal.getState();
 
+        // Transient updates (e.g. animation scrubbers) skip Zundo history and IndexedDB writes.
         if (opts?.transient) {
           temp.pause();
           setState({ scene: next, ...(batchPatch ?? {}) });
@@ -807,6 +935,7 @@ export const useStudioStore = create<StudioState>()(
           if (list.length === 1) {
             const single = list[0]!;
             const singleName = single instanceof File ? single.name : sourceName;
+            // Single screen recordings transition directly into Motion mode with trim bounds pre-configured.
             if (looksLikeVideo({ type: single.type, name: singleName })) {
               const displayName =
                 (singleName ?? "Screen Recording").replace(/\.[^.]+$/, "") || "Screen Recording";
@@ -872,6 +1001,7 @@ export const useStudioStore = create<StudioState>()(
             }));
           } else {
             getState().updateScene((prev) => {
+              // Multiple images (or an already active multi-screen layout) populate group slots automatically.
               if (loadedList.length > 1 || activeLayout(prev)) {
                 let next = prev;
                 if (!activeLayout(next)) {
@@ -1000,6 +1130,7 @@ export const useStudioStore = create<StudioState>()(
           if (draft.scene.background.overlay?.id) {
             await ensureOverlayAsset(draft.scene.background.overlay.id);
           }
+          // Clear pre-hydration undo snapshots so initial load isn't undoable to an empty canvas.
           useStudioStore.temporal.getState().clear();
           setState((s) => ({
             scene: draft.scene!,
@@ -1025,6 +1156,7 @@ export const useStudioStore = create<StudioState>()(
     }),
     {
       limit: 120,
+      // Only track Scene, active StudioMode, and annotation selection in Zundo history.
       partialize: (state): StudioHistorySlice => ({
         scene: state.scene,
         mode: state.mode,

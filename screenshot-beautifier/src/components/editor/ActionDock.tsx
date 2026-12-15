@@ -1,7 +1,18 @@
 /**
- * Floating Bottom Annotation Tool Dock
- * Adapted from ShotCandy `Dock.tsx` (MIT) + enriched with Step Badges & Zoom Loupe.
- * Stays compact at the bottom center of the studio stage for fast markups & redactions.
+ * Floating Bottom Annotation & Redaction Tool Dock
+ *
+ * Architectural Role:
+ * Compact glassmorphic floating toolbar centered along the bottom edge of the stage workbench
+ * (`StageShell`). Switches the store's `activeTool` (`select`, `text`, `arrow`, `rect`,
+ * `redact`, `step`, `loupe`) and exposes contextual Duplicate/Delete buttons whenever an
+ * annotation is selected.
+ *
+ * Keyboard Alignment:
+ * Each tool button displays its single-key shortcut (`V`, `T`, `A`, `H`, `R`, `N`, `Z`),
+ * handled globally in `src/App.tsx`.
+ *
+ * Primary Exports:
+ * - `ActionDock`
  */
 import { Fragment } from "react";
 import {
@@ -18,6 +29,7 @@ import {
 import type { ToolId } from "../../engine/scene/types";
 import { useStudioStore } from "../../state/store";
 
+/** Ordered annotation tools displayed in the floating bottom dock along with keyboard hints. */
 const DOCK_TOOLS: readonly { id: ToolId; label: string; keyHint: string; icon: React.ReactNode }[] = [
   { id: "select", label: "Select", keyHint: "V", icon: <MousePointer2 size={15} /> },
   { id: "text", label: "Text", keyHint: "T", icon: <Type size={15} /> },
@@ -28,6 +40,11 @@ const DOCK_TOOLS: readonly { id: ToolId; label: string; keyHint: string; icon: R
   { id: "loupe", label: "Zoom", keyHint: "Z", icon: <SearchCheck size={15} /> },
 ];
 
+/**
+ * Floating bottom-center annotation tool dock rendered on the stage.
+ * Renders a visual separator after the `Select` tool and contextual Duplicate/Delete
+ * buttons when `selection` is non-null.
+ */
 export function ActionDock() {
   const activeTool = useStudioStore((s) => s.activeTool);
   const setActiveTool = useStudioStore((s) => s.setActiveTool);

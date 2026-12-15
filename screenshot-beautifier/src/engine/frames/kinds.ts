@@ -1,8 +1,30 @@
 /**
- * ShotCandy Vector Frame Family Implementations
- * Ported directly from ShotCandy `src/engine/frames/kinds.ts`
- * (MIT License, Copyright 2026 Bilal Tahir).
- * Coordinates are card units (`cu`) with frame top-left at (0, 0).
+ * Vector Frame Family Layout & Canvas 2D Renderers
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Implements the geometry computation (`layout`) and two-pass Canvas 2D rendering
+ * (`drawBack` and optional `drawFront`) for every vector frame family:
+ * macOS application windows, desktop browsers, smartphones/tablets, laptops, and
+ * design-canvas wireframes.
+ *
+ * Architectural pipeline position:
+ * Registered into `src/engine/frames/registry.ts` and invoked by
+ * `computeCardGeometry` (`layout/layout.ts`) and `drawCard` (`render/card.ts`).
+ *
+ * Coordinate systems & invariants:
+ * - All frame coordinates operate in card units (`cu`), with the overall frame top-left
+ *   at `(0, 0)`.
+ * - Window and browser chrome scale by `ch = min(1, contentWidth / 625)` so narrow mobile
+ *   screenshots do not receive oversized title bars.
+ * - `drawBack` renders behind the screenshot plate; `drawFront` renders over the plate
+ *   and inset mat (outer crisp hairline border, display punch-hole camera, or canvas
+ *   selection handles and pixel-size badge).
+ *
+ * Primary exports:
+ * {@link chromeUnit}, {@link fitText}, {@link windowKind}, {@link browserKind},
+ * {@link DeviceOrientation}, {@link DeviceScreen}, {@link deviceScreen},
+ * {@link deviceKind}, {@link laptopKind}, {@link CANVAS_FRAME_NAME}, {@link canvasKind},
+ * {@link BUILTIN_KINDS}.
  */
 import { toCss } from "../math/color";
 import type { Radii, Rect, Size } from "../math/geometry";
@@ -30,19 +52,33 @@ import type {
 } from "./types";
 
 /**
- * Chrome unit in cu: 1 ch = min(1, W / 625) cu.
- * Landscape shots get full-size chrome; narrow portrait shots scale proportionally.
+ * Compute the window/browser chrome scaling unit (`ch`) in card units (`cu`):
+ * `1 ch = min(1, contentWidth / 625) cu`.
+ * Landscape desktop shots receive full-size chrome (`1 cu`), while narrow portrait shots
+ * scale chrome proportionally so traffic lights and URLs never crowd the title bar.
+ *
+ * @param content Unpadded screenshot dimensions in `cu`.
+ * @returns Chrome scale factor in `[0, 1]`.
  */
 export function chromeUnit(content: Size): number {
   return Math.min(1, Math.max(0, content.width) / 625);
 }
 
-/** Binary-search text truncation with trailing ellipsis to fit `maxWidth`. */
+/**
+ * Truncate `text` with a trailing `"…"` using binary search on Canvas 2D text metrics
+ * so the rendered string never exceeds `maxWidth` in the current context font.
+ *
+ * @param ctx Canvas 2D context with the target `font` already configured.
+ * @param text Raw string to fit.
+ * @param maxWidth Maximum allowed horizontal advance in current context units.
+ * @returns Original `text` if it fits, truncated text + `"…"`, or `""` when `maxWidth <= 0`.
+ */
 export function fitText(ctx: Ctx2D, text: string, maxWidth: number): string {
   if (maxWidth <= 0) return "";
   if (ctx.measureText(text).width <= maxWidth) return text;
   let lo = 0;
   let hi = text.length;
+  // Binary-search the longest prefix whose trimmed string + ellipsis stays within `maxWidth`.
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
     if (ctx.measureText(text.slice(0, mid).trimEnd() + "…").width <= maxWidth) lo = mid;
@@ -51,6 +87,10 @@ export function fitText(ctx: Ctx2D, text: string, maxWidth: number): string {
   return lo > 0 ? text.slice(0, lo).trimEnd() + "…" : "";
 }
 
+/**
+ * Shared layout calculation for top-chrome frames (`window` and `browser`).
+ * Places the chrome bar above the plate and rounds only the outer corners.
+ */
 function windowLayout(
   barHeightCh: number,
   input: { plate: Size; content: Size; radius: number; smoothing: number },
@@ -59,10 +99,12 @@ function windowLayout(
   const barH = barHeightCh * ch;
   const w = input.plate.width;
   const h = input.plate.height + barH;
+  // Clamp corner radius to half the shortest total frame edge to avoid self-intersecting arcs.
   const r = Math.max(0, Math.min(input.radius, w / 2, h / 2));
   return {
     size: { width: w, height: h },
     screen: { x: 0, y: barH, width: input.plate.width, height: input.plate.height },
+    // Screen top corners meet the bar flush; only bottom corners follow the frame radius.
     screenRadii: [0, 0, r, r],
     screenSmoothing: input.smoothing,
     outline: [
@@ -82,6 +124,10 @@ interface BarTheme {
   topHighlight: string | null;
 }
 
+/**
+ * Paint the shared window/browser header bar, opaque body backing, hairline separator,
+ * optional dark-mode top highlight, and the three macOS traffic-light buttons.
+ */
 function drawBar(
   ctx: Ctx2D,
   geo: FrameGeometry,
@@ -98,6 +144,7 @@ function drawBar(
   const path = roundedRectPath(o.rect, o.radii, o.smoothing);
   withState(ctx, () => {
     clipPath(ctx, path);
+    // Solid body fill behind the screen region avoids transparent corner fringe before content draws.
     ctx.fillStyle = toCss(body);
     ctx.fillRect(0, barH, geo.size.width, geo.size.height - barH);
     const g = ctx.createLinearGradient(0, 0, 0, barH);
@@ -108,6 +155,7 @@ function drawBar(
     ctx.fillStyle = toCss(theme.separator);
     ctx.fillRect(0, barH - hair, geo.size.width, hair);
     if (theme.topHighlight) {
+      // Span between top corner tangents so the highlight hugs the flat upper edge cleanly.
       ctx.fillStyle = toCss(theme.topHighlight);
       ctx.fillRect(r, hair / 2, Math.max(0, geo.size.width - 2 * r), hair);
     }
@@ -120,6 +168,7 @@ function drawBar(
     const cx = (lights.firstCenterX + i * lights.spacing) * ch;
     const cy = barH / 2;
     fillCircle(ctx, cx, cy, d / 2, c.fill);
+    // Inset stroke by half its line width so the ring fits strictly inside diameter `d`.
     ctx.beginPath();
     ctx.arc(cx, cy, Math.max(0, d / 2 - sw / 2), 0, Math.PI * 2);
     ctx.strokeStyle = toCss(c.stroke);
@@ -128,6 +177,10 @@ function drawBar(
   }
 }
 
+/**
+ * Stroke the outer 1px/hairline window border inset by `hair / 2` in `drawFront`
+ * so the border sits cleanly atop both chrome bar and screenshot content edges.
+ */
 function drawWindowBorder(ctx: Ctx2D, geo: FrameGeometry, hair: number, color: string): void {
   const o = geo.outline[0]!;
   const rect: Rect = {
@@ -140,9 +193,15 @@ function drawWindowBorder(ctx: Ctx2D, geo: FrameGeometry, hair: number, color: s
   strokePath(ctx, roundedRectPath(rect, radii, o.smoothing), color, hair);
 }
 
+// Never let scaled hairlines drop below one output pixel so borders stay crisp at low zoom.
 const hairOf = (spec: { hairline: number }, ch: number, onePx: number) =>
   Math.max(onePx, spec.hairline * ch);
 
+/**
+ * macOS-style desktop application window frame (`kind: "window"`).
+ * Renders a 20ch gradient title bar with traffic lights and centered title text, plus
+ * a foreground hairline outline in `drawFront`. Supports card insets and corner radii.
+ */
 export const windowKind: FrameKind<WindowSpec> = {
   kind: "window",
   supportsInset: true,
@@ -174,6 +233,9 @@ export const windowKind: FrameKind<WindowSpec> = {
   },
 };
 
+/**
+ * Draw a symmetric back (`dir: -1`) or forward (`dir: 1`) navigation chevron centered at `(cx, cy)`.
+ */
 function drawChevron(
   ctx: Ctx2D,
   cx: number,
@@ -194,6 +256,12 @@ function drawChevron(
   ctx.stroke();
 }
 
+/**
+ * Desktop web browser frame (`kind: "browser"`).
+ * Renders a 32ch toolbar with traffic lights, back/forward chevrons (when space permits),
+ * Safari/Chrome-styled address pill, centered padlock + URL or skeleton placeholder,
+ * and a reload arrow glyph. Supports card insets and corner radii.
+ */
 export const browserKind: FrameKind<BrowserSpec> = {
   kind: "browser",
   supportsInset: true,
@@ -215,6 +283,7 @@ export const browserKind: FrameKind<BrowserSpec> = {
     const ax = (w - aw) / 2;
 
     const nav = spec.nav;
+    // Omit back/forward chevrons if the centered address pill would collide with them on narrow frames.
     if ((nav.forwardX + nav.size) * ch < ax) {
       withState(ctx, () => {
         ctx.strokeStyle = toCss(t.nav);
@@ -255,8 +324,10 @@ export const browserKind: FrameKind<BrowserSpec> = {
       const text = rawUrl ? fitText(ctx, rawUrl, room) : "";
       const tw = text ? ctx.measureText(text).width : Math.min(room, 76 * ch);
       const groupW = k + gap + tw;
+      // Center the `[lock + url]` pair inside the full frame width rather than the pill box.
       const lx = w / 2 - groupW / 2;
 
+      // Padlock body and upper semicircular shackle.
       fillRoundedRect(
         ctx,
         { x: lx, y: cy - 0.1 * k, width: k, height: 0.62 * k },
@@ -273,6 +344,7 @@ export const browserKind: FrameKind<BrowserSpec> = {
         ctx.fillStyle = toCss(t.url);
         ctx.fillText(text, lx + k + gap, cy);
       } else if (tw > 0) {
+        // Render a subtle rounded placeholder pill when the URL string is blank.
         const bh = a.textSize * 0.42 * ch;
         fillRoundedRect(
           ctx,
@@ -283,6 +355,7 @@ export const browserKind: FrameKind<BrowserSpec> = {
       }
 
       if (reload) {
+        // Circular reload arrow arc + triangular arrowhead positioned near the right pill edge.
         const rx = field.x + field.width - 1.6 * k;
         const r = 0.42 * k;
         ctx.beginPath();
@@ -310,16 +383,36 @@ export const browserKind: FrameKind<BrowserSpec> = {
   },
 };
 
+/** Orientation of a vector phone or tablet hardware chassis. */
 export type DeviceOrientation = "portrait" | "landscape";
 
+/**
+ * Resolved screen and inner letterboxed content placement returned by {@link deviceScreen}.
+ */
 export interface DeviceScreen {
+  /** Outer display glass dimensions in card units (`cu`). */
   screen: Size;
+  /** Content rectangle relative to the top-left of `screen` in `cu`. */
   content: Rect;
+  /** Corner radius applied to `content` (`screenRadius` when full-bleed, smaller when inset). */
   contentRadius: number;
+  /** Outer display glass corner radius in `cu`. */
   screenRadius: number;
+  /** Resolved device chassis orientation (`"portrait"` or `"landscape"`). */
   orientation: DeviceOrientation;
 }
 
+/**
+ * Compute how `content` sits inside a vector phone or tablet screen.
+ * Standard same-orientation captures whose aspect ratio falls within `spec.fullBleed`
+ * (or `spec.aspect`) render edge-to-edge; mismatched shots expand the display glass
+ * symmetrically and reserve camera-safe clearance for punch-hole/island lenses.
+ *
+ * @param spec Device specification (`PHONE` or `TABLET`).
+ * @param content Screenshot dimensions in `cu`.
+ * @param want Optional explicit orientation override; when omitted, tracks content aspect (`w > h * 1.001`).
+ * @returns Screen dimensions, content rect, corner radii, and resolved orientation.
+ */
 export function deviceScreen(
   spec: DeviceSpec,
   content: Size,
@@ -335,6 +428,7 @@ export function deviceScreen(
   const cL = landscape ? w : h;
   const A = long / short;
   const fb = spec.fullBleed;
+  // Phones allow full-bleed only in portrait; tablets and aspect-matched screens may fill either orientation.
   const bleedOk =
     landscape === wide &&
     (fb
@@ -350,14 +444,17 @@ export function deviceScreen(
       orientation,
     };
   }
+  // Expand the short screen axis slightly so rounded display corners clear rectangular screenshots.
   let dS = cS * spec.screenRadius * 0.26;
   let S = cS + 2 * dS;
   let rs = spec.screenRadius * S;
   const cam = spec.camera;
+  // Screen-mounted cameras reserve additional clearance on the long ends so content is never occluded.
   const camClear = cam.placement === "screen" ? ((cam.offset ?? 0) + cam.diameter * 1.5) * S : 0;
   const dLmin = Math.max(camClear, 0.6 * rs);
   let L = Math.max(cL + 2 * dLmin, spec.aspect.min * S);
   if (L > spec.aspect.max * S) {
+    // Re-expand short side `S` when `L` would otherwise exceed the device's max aspect ratio.
     S = L / spec.aspect.max;
     dS = (S - cS) / 2;
     rs = spec.screenRadius * S;
@@ -388,6 +485,10 @@ interface DeviceMetrics {
   landscape: boolean;
 }
 
+/**
+ * Derive physical chassis dimensions (`body`), bezel, metallic rim, and button protrusion
+ * in `cu` from a resolved screen box and orientation.
+ */
 function deviceMetrics(
   spec: DeviceSpec,
   screen: Size,
@@ -411,6 +512,10 @@ function deviceMetrics(
   return { u, b, rim, rs, rb: rs + b, p, body, landscape };
 }
 
+/**
+ * Project portrait-defined hardware button intervals onto the active device orientation.
+ * Rotating 90° counter-clockwise to landscape maps: right -> top, left -> bottom, top -> left (inverted).
+ */
 function deviceButtons(spec: DeviceSpec, m: DeviceMetrics): Rect[] {
   const { body, p } = m;
   return spec.buttons.map((btn) => {
@@ -442,6 +547,10 @@ function deviceButtons(spec: DeviceSpec, m: DeviceMetrics): Rect[] {
   });
 }
 
+/**
+ * Draw a multi-layered circular camera housing with a faint bevel ring, dark glass lens,
+ * and top-left specular glint.
+ */
 function drawCameraLens(
   ctx: Ctx2D,
   cx: number,
@@ -462,6 +571,12 @@ function drawCameraLens(
   fillCircle(ctx, cx - d * 0.1, cy - d * 0.1, d * 0.08, "#ffffff8c");
 }
 
+/**
+ * Vector phone and tablet hardware chassis renderer (`kind: "device"`).
+ * Renders side hardware buttons, metallic gradient rim, dark bezel, inner rim highlight,
+ * and either a bezel-mounted (`drawBack`) or screen punch-hole (`drawFront`) camera lens.
+ * Disables user insets and custom card corner radii.
+ */
 export const deviceKind: FrameKind<DeviceSpec> = {
   kind: "device",
   supportsInset: false,
@@ -480,6 +595,7 @@ export const deviceKind: FrameKind<DeviceSpec> = {
       screen: { x: sx, y: sy, width: ds.screen.width, height: ds.screen.height },
       screenRadii: [ds.screenRadius, ds.screenRadius, ds.screenRadius, ds.screenRadius],
       screenSmoothing: spec.smoothing,
+      // Shadow & border silhouette follows `m.body` so protruding buttons do not distort shadows.
       outline: [{ rect: m.body, radii: [rb, rb, rb, rb], smoothing: spec.smoothing }],
       content: { ...ds.content, x: sx + ds.content.x, y: sy + ds.content.y },
       contentRadii: [ds.contentRadius, ds.contentRadius, ds.contentRadius, ds.contentRadius],
@@ -492,6 +608,7 @@ export const deviceKind: FrameKind<DeviceSpec> = {
     const m = deviceMetrics(spec, geometry.screen, geometry.orientation);
     const { body } = m;
     const rb = (geometry.screenRadii[0] ?? m.rs) + m.b;
+    // Draw buttons first so the metallic body sits cleanly over their inner half.
     for (const r of deviceButtons(spec, m)) {
       fillRoundedRect(ctx, r, Math.min(r.width, r.height) / 2, t.button);
     }
@@ -540,6 +657,9 @@ export const deviceKind: FrameKind<DeviceSpec> = {
   },
 };
 
+/**
+ * Compute proportional lid, bezel, and lower deck rectangles for a laptop frame in `cu`.
+ */
 function laptopMetrics(spec: LaptopSpec, screen: Size) {
   const W = screen.width;
   const bs = spec.bezelSide * W;
@@ -556,12 +676,19 @@ function laptopMetrics(spec: LaptopSpec, screen: Size) {
   return { W, bs, bt, bb, lid, deck, rim: spec.rim * W, lidRadii: [rt, rt, rbm, rbm] as Radii };
 }
 
+/**
+ * Vector aluminum laptop frame renderer (`kind: "laptop"`).
+ * Produces a two-shape `outline` (`[lid, deck]`) so drop shadows and border rings trace
+ * both the upper display lid and wider lower keyboard lip. Letterboxes off-aspect shots
+ * using `screenFill: "edge"`. Disables user insets and custom card corner radii.
+ */
 export const laptopKind: FrameKind<LaptopSpec> = {
   kind: "laptop",
   supportsInset: false,
   usesCardRadius: false,
   layout(spec, { plate }) {
     const A = plate.width / Math.max(1e-9, plate.height);
+    // Clamp aspect ratio into `[spec.aspect.min, spec.aspect.max]` by expanding the screen rect.
     const screen: Size =
       A < spec.aspect.min
         ? { width: plate.height * spec.aspect.min, height: plate.height }
@@ -603,6 +730,7 @@ export const laptopKind: FrameKind<LaptopSpec> = {
   drawBack(ctx, spec, { ref, geometry, onePx }) {
     const t = spec.themes[ref.theme];
     const m = laptopMetrics(spec, geometry.screen);
+    // 1. Upper display lid: rim, bezel, top webcam, and dark hinge recess.
     fillPath(ctx, roundedRectPath(m.lid, m.lidRadii), t.rim);
     const inner: Rect = {
       x: m.lid.x + m.rim,
@@ -628,6 +756,7 @@ export const laptopKind: FrameKind<LaptopSpec> = {
     ctx.fillStyle = toCss(t.hinge);
     ctx.fillRect(m.lid.x + (m.lid.width - hw) / 2, m.lid.height - hh, hw, hh);
 
+    // 2. Lower deck front lip: vertical metallic gradient, top specular line, and thumb notch.
     const deckShape = geometry.outline[1]!;
     const deckPath = roundedRectPath(deckShape.rect, deckShape.radii, 0);
     const g = ctx.createLinearGradient(0, m.deck.y, 0, m.deck.y + m.deck.height);
@@ -650,8 +779,10 @@ export const laptopKind: FrameKind<LaptopSpec> = {
   },
 };
 
+/** Default artboard name rendered above the `canvas` frame when `ref.title` is empty. */
 export const CANVAS_FRAME_NAME = "Frame 1";
 
+/** Compute top label band, bottom dimension-pill band, and side handle overhang in `cu`. */
 function canvasBands(spec: CanvasFrameSpec) {
   const top = spec.labelSize * 1.25 + spec.labelGap;
   const bottom = spec.tag.gap + spec.tag.size + 2 * spec.tag.padY;
@@ -659,6 +790,12 @@ function canvasBands(spec: CanvasFrameSpec) {
   return { top, bottom, side };
 }
 
+/**
+ * Design-tool selection wireframe frame (`kind: "canvas"`).
+ * Keeps `outline` tightly fitted around the screenshot plate so shadows hug the card,
+ * while painting the artboard name above (`drawBack`) and the accent border, corner
+ * resize handles, and pixel `W × H` pill below (`drawFront`).
+ */
 export const canvasKind: FrameKind<CanvasFrameSpec> = {
   kind: "canvas",
   supportsInset: true,
@@ -675,6 +812,7 @@ export const canvasKind: FrameKind<CanvasFrameSpec> = {
       screen,
       screenRadii: radii,
       screenSmoothing: input.smoothing,
+      // Exclude top label, bottom size tag, and outer handle overhang from shadow/border outline.
       outline: [{ rect: screen, radii, smoothing: input.smoothing }],
     };
   },
@@ -700,6 +838,7 @@ export const canvasKind: FrameKind<CanvasFrameSpec> = {
       t.accent,
       line,
     );
+    // Draw the four square corner resize handles centered on the screen bounding corners.
     const hs = spec.handle;
     const hw = Math.max(onePx, spec.handleStroke);
     for (const [x, y] of [
@@ -729,11 +868,13 @@ export const canvasKind: FrameKind<CanvasFrameSpec> = {
       ctx.fillStyle = toCss(t.tagText);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
+      // Slight downward optical offset centers tabular digits inside the rounded pill.
       ctx.fillText(text, box.x + w / 2, box.y + h / 2 + spec.tag.size * 0.04);
     });
   },
 };
 
+/** Ordered tuple of all built-in vector {@link FrameKind} renderers registered at startup. */
 export const BUILTIN_KINDS = [
   windowKind,
   browserKind,

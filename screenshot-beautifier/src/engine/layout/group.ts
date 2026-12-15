@@ -1,8 +1,26 @@
 /**
- * Multi-Screen Group Layout Geometry Engine
- * Ported directly from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * Computes non-overlapping, overlapped, hero, cascade, fan, and 2D grid placements
- * inside the canonical Canvas unit space (`CONTENT_UNITS = 1000`).
+ * @fileoverview Multi-Screen Group Layout Geometry Engine for DistriDash Screenshot Beautifier.
+ *
+ * Architectural position:
+ *   Computes coordinated multi-screen arrangements (`side-by-side`, `overlap`, `hero`, `cascade`,
+ *   `fan`, and `grid`) when `activeLayout(scene)` is non-null. Consumes layout metadata from
+ *   `src/engine/scene/layouts.ts` and `slots.ts`, shares canonical card-unit sizing (`CONTENT_UNITS = 1000`),
+ *   `compose()`, and `withCaption()` with `src/engine/layout/layout.ts`, and outputs {@link GroupLayout}
+ *   consumed by `src/engine/render/render.ts` and interactive slot hit-testing.
+ *
+ * Coordinate systems & invariants:
+ * - Each screen slot computes its own card geometry in `CONTENT_UNITS = 1000` space, then
+ *   {@link balanceSizes} harmonizes disparate device sizes (e.g., phone next to desktop) within `[0.65, 1.38]`.
+ * - Placements live in an intermediate group-unit plane centered roughly around `(0, 0)` before
+ *   mapping into `1x` output canvas pixels via `groupToCanvas`.
+ * - Every returned {@link SlotLayout} extends {@link SceneLayout} so individual slot frames, borders,
+ *   shadows, content painting, and pointer inverse projection (`canvasToCard`) work identically to
+ *   single-screen scenes.
+ * - `order` sorts slot indices ascending by `depth` for painter's-order back-to-front rendering.
+ *
+ * Primary exports:
+ * - Types: {@link Placement}, {@link SlotLayout}, {@link GroupLayout}
+ * - Functions: {@link balanceSizes}, {@link fanPositions}, {@link shiftGroupLayout}, {@link computeGroupLayout}
  */
 import type { AssetResolver } from "../assets/types";
 import { type Point, type Size, boundsOfPoints, rectCorners } from "../math/geometry";
@@ -26,19 +44,31 @@ import {
   withCaption,
 } from "./layout";
 
+/** Intermediate placement of a single card inside group-unit space prior to canvas projection. */
 export interface Placement {
+  /** 0-based screen slot index. */
   index: number;
+  /** `true` when the slot has no assigned `assetId`. */
   empty: boolean;
+  /** Group-space center X in card units (`cu`). */
   x: number;
+  /** Group-space center Y in card units (`cu`). */
   y: number;
+  /** Composite scale multiplier (visual balance * layout role scale). */
   scale: number;
+  /** In-plane rotation angle in degrees. */
   rotate: number;
+  /** Local card geometry in `cu` starting at `(0, 0)`. */
   card: CardGeometry;
+  /** Natural/crop pixel dimensions of this slot's content. */
   contentPixels: Size;
+  /** Conversion ratio `referenceSide(contentPixels) / CONTENT_UNITS`. */
   unitPx: number;
+  /** Painter's-order depth key (lower renders behind higher). */
   depth: number;
 }
 
+/** Fully resolved single-slot layout projected into shared `1x` canvas pixel space. */
 export interface SlotLayout extends SceneLayout {
   index: number;
   empty: boolean;
@@ -46,11 +76,17 @@ export interface SlotLayout extends SceneLayout {
   unitPx: number;
 }
 
+/** Complete multi-screen canvas composition, slot transforms, painting order, and optional caption. */
 export interface GroupLayout {
+  /** Output canvas dimensions in `1x` pixels. */
   canvas: Size;
+  /** Base group scale factor (`kFit * transform.scale`) from group `cu` to `1x` canvas pixels. */
   k: number;
+  /** Per-slot {@link SlotLayout} descriptors indexed by slot `0..n-1`. */
   slots: SlotLayout[];
+  /** Slot indices sorted back-to-front by `depth` for rendering order. */
   order: number[];
+  /** Optional editorial caption layout above the grouped composition. */
   caption?: CaptionLayout;
 }
 
@@ -61,7 +97,14 @@ interface Box {
   empty: boolean;
 }
 
-/** Balance visual areas across screens of different sizes so phones & desktops look cohesive together. */
+/**
+ * Balance visual areas across screens of disparate aspect ratios/dimensions (e.g., mobile phone
+ * beside desktop dashboard) when max/min diagonal ratio reaches `>= 1.25`.
+ * Scales each card toward the mean area, clamped to `[0.65, 1.38]`.
+ *
+ * @param cards Computed per-slot card geometries in `cu`.
+ * @returns Per-slot multiplicative scale factors (`1` when sizes are already balanced or single-screen).
+ */
 export function balanceSizes(cards: readonly CardGeometry[]): number[] {
   const populated = cards.filter((c) => c.size.width > 0 && c.size.height > 0);
   if (populated.length <= 1) return cards.map(() => 1);
@@ -69,6 +112,7 @@ export function balanceSizes(cards: readonly CardGeometry[]): number[] {
   const diags = populated.map(diag);
   const minD = Math.min(...diags);
   const maxD = Math.max(...diags);
+  // Leave homogeneous sets untouched to avoid tiny floating-point scaling drift.
   if (maxD / Math.max(1e-6, minD) < 1.25) return cards.map(() => 1);
   const meanArea =
     populated.reduce((sum, c) => sum + c.size.width * c.size.height, 0) / populated.length;
@@ -79,6 +123,14 @@ export function balanceSizes(cards: readonly CardGeometry[]): number[] {
   });
 }
 
+/**
+ * Compute arc-fanned card centers, parabolic vertical drop, rotation angles, and back-to-front depth.
+ *
+ * @param boxes Area-balanced card bounding boxes.
+ * @param spreadFrac Horizontal step fraction relative to the widest card (`maxW`).
+ * @param maxAngleDeg Outer-card fan rotation magnitude in degrees.
+ * @returns Array of group-space transform descriptors matching `boxes`.
+ */
 export function fanPositions(
   boxes: readonly Box[],
   spreadFrac: number,
@@ -90,6 +142,7 @@ export function fanPositions(
   return boxes.map((b, i) => {
     const t = n <= 1 ? 0 : (i / (n - 1)) * 2 - 1;
     const x = t * step * (n - 1) * 0.5;
+    // Slight quadratic droop at outer cards mimics a fanned hand of playing cards.
     const y = t * t * b.h * 0.06;
     const rotate = t * maxAngleDeg;
     const depth = i;
@@ -97,6 +150,7 @@ export function fanPositions(
   });
 }
 
+// Compute local group-space placements for each multi-screen topology id.
 function arrangePlacements(
   id: string,
   params: Record<string, number>,
@@ -203,6 +257,7 @@ function arrangePlacements(
   const gap = ((params.gap ?? 6) / 100) * CONTENT_UNITS;
   const cols = boxes.length >= 5 ? 3 : 2;
   const rows = Math.ceil(boxes.length / cols);
+  // Size each column/row track to its widest/tallest balanced slot so grids stay flush.
   const colWidths = Array.from({ length: cols }, (_, col) =>
     Math.max(...boxes.filter((_, idx) => idx % cols === col).map((b) => b.w), 1),
   );
@@ -227,6 +282,7 @@ function arrangePlacements(
   });
 }
 
+// Transform local centered card corners into group-unit space to compute the overall group bounding box.
 function rotatedCardCorners(pl: Placement): Point[] {
   const M = multiply(
     translation(pl.x, pl.y),
@@ -240,6 +296,7 @@ function rotatedCardCorners(pl: Placement): Point[] {
   }).map((p) => applyMat3(M, p));
 }
 
+// Core uncaptioned group layout pass executed directly or inside `withCaption()` region refinement.
 function computeGroupBase(scene: Scene, assets: AssetResolver): GroupLayout {
   const def = activeLayout(scene)!;
   const screens = shownScreens(scene);
@@ -282,6 +339,7 @@ function computeGroupBase(scene: Scene, assets: AssetResolver): GroupLayout {
     ...scene,
     canvas: { ...scene.canvas, size: scene.canvas.size },
   };
+  // Group compositions disable automatic edge-bleed cropping so flanking cards are never clipped.
   const comp = compose(refScene, bbox.width, bbox.height, shadowDrop(scene), {
     croppable: false,
   });
@@ -322,6 +380,7 @@ function computeGroupBase(scene: Scene, assets: AssetResolver): GroupLayout {
   void anchorVector;
 
   const slots: SlotLayout[] = placements.map((pl) => {
+    // Map card local `(0..w, 0..h)` to group coordinates: center at `(0,0)`, scale, rotate, then translate.
     const localToGroup = multiply(
       translation(pl.x, pl.y),
       multiply(
@@ -361,6 +420,14 @@ function computeGroupBase(scene: Scene, assets: AssetResolver): GroupLayout {
   return { canvas, k, slots, order };
 }
 
+/**
+ * Translate every slot inside a computed {@link GroupLayout} vertically by `dy` canvas pixels
+ * while updating `cardToCanvas`, `canvasToCard`, and `cardQuad` consistently.
+ *
+ * @param g Computed group layout.
+ * @param dy Vertical shift in `1x` canvas pixels.
+ * @returns Shifted {@link GroupLayout} (returns `g` unchanged when `dy === 0`).
+ */
 export function shiftGroupLayout(g: GroupLayout, dy: number): GroupLayout {
   if (dy === 0) return g;
   const shiftM = translation(0, dy);
@@ -378,6 +445,14 @@ export function shiftGroupLayout(g: GroupLayout, dy: number): GroupLayout {
   };
 }
 
+/**
+ * Compute the complete multi-screen {@link GroupLayout} for `scene`, reserving and optically balancing
+ * space for any enabled editorial caption via {@link withCaption}.
+ *
+ * @param scene Scene graph with an active multi-screen layout (`scene.layout.id !== "single"`).
+ * @param assets Synchronous asset resolver supplying slot image dimensions.
+ * @returns Resolved {@link GroupLayout} ready for rendering and hit-testing.
+ */
 export function computeGroupLayout(scene: Scene, assets: AssetResolver): GroupLayout {
   return withCaption(
     scene,

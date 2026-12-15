@@ -1,6 +1,25 @@
 /**
- * Left-Rail Post & 5-Star Testimonial Card Inspector
- * Renders inside LeftRail when Studio mode is `post`, preserving the unobstructed central canvas.
+ * @file Left-Rail Social Post & Testimonial Card Inspector (`PostInspector.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Provides the dedicated left-rail form and theme controls when `scene.content.kind === "post"`,
+ *   allowing users to craft crisp 5-star testimonials or social posts with `@mention`,
+ *   `#hashtag`, and URL syntax highlighting without cluttering the central canvas stage.
+ *
+ * Architectural Pipeline Position:
+ *   Reads post surface themes, accents, and 1-click mood presets from `engine/post/themes`,
+ *   ingests custom avatar images into the client asset store via `ingestBlobAsset`, and
+ *   updates `scene.content` through `useStudioStore.updatePostContent` / `applyStyle`.
+ *
+ * Invariants:
+ *   - Returns `null` if `scene.content.kind !== "post"`.
+ *   - Increments `assetsVersion` after `ingestBlobAsset` so `StageShell` and layout
+ *     resolvers re-read the newly decoded avatar image immediately.
+ *   - Footer inputs toggle between a `0..5` Star Rating (`variant === "testimonial"`) and
+ *     Replies/Reposts/Likes counters (`variant === "social"`).
+ *
+ * Primary Exports:
+ *   - `PostInspector`: Left-rail post & testimonial editor panel.
  */
 import { BadgeCheck, ImagePlus, MessageSquareQuote, Star, Trash2 } from "lucide-react";
 import { useRef } from "react";
@@ -10,6 +29,11 @@ import { ingestBlobAsset } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { CandySlider } from "../ui/Controls";
 
+/**
+ * Left-rail inspector panel for editing social post and 5-star testimonial card content.
+ *
+ * @returns Inspector controls when `scene.content.kind === "post"`, otherwise `null`.
+ */
 export function PostInspector() {
   const scene = useStudioStore((s) => s.scene);
   const applyStyle = useStudioStore((s) => s.applyStyle);
@@ -21,6 +45,7 @@ export function PostInspector() {
 
   const setPost = (patch: Partial<PostContent>) => updatePostContent(patch);
 
+  /** Decodes a user-selected avatar file locally and notifies Stage to refresh assets. */
   const handleAvatarUpload = async (file: File) => {
     const loaded = await ingestBlobAsset(file, file.name);
     setPost({ avatarAssetId: loaded.id });

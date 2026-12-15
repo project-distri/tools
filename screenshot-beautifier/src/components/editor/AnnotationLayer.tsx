@@ -1,7 +1,23 @@
 /**
  * Interactive Stage Annotation & Privacy Redaction SVG Overlay
- * Adapted from ShotCandy `AnnotationLayer.tsx` (MIT License) with Step Badges,
- * Zoom Loupes, double-click inline text editing, and live Magnetic Snap Guides.
+ *
+ * Architectural Role:
+ * Provides interactive hit-testing, creation dragging, selection outlines, resize/curve handles,
+ * live magnetic snap alignment guides, and inline `<textarea>` text editing overlaid directly
+ * on top of the Canvas 2D stage in DistriDash Screenshot Beautifier.
+ *
+ * Coordinate Spaces & Invariants:
+ * - Annotations live in normalized `0..1` UV coordinates relative to either `"content"`
+ *   (the screenshot card inside 3D perspective/homography) or `"canvas"` (the 2D output frame).
+ * - `stageGeometry.ts` maps between screen pixels and normalized anchor UVs (`toScreen`, `fromScreen`,
+ *   `quad`) so hit targets and handles track tilted 3D cards accurately without duplicating render math.
+ * - Pointer drags coalesce undo history via `drag:<id>:<handle>` or `create:<timestamp>` keys.
+ * - Holding `Shift` constrains movement to horizontal/vertical axes, arrows to 15° increments,
+ *   and boxes to squares; holding `Alt` bypasses magnetic snap alignment (`computeSnap`).
+ *
+ * Primary Exports:
+ * - `AnnotationLayer`: SVG interaction layer + creation veil + `TextEditorOverlay`.
+ * - `computeDragPatch`: Pure drag-delta solver used by pointer handlers (and unit tests).
  */
 import { type PointerEvent as RPE, type RefObject, useEffect, useRef, useState } from "react";
 import type { Point } from "../../engine/math/geometry";
@@ -33,6 +49,7 @@ import {
   toScreen,
 } from "./stageGeometry";
 
+/** Interactive handle identifier for drag-to-move, resize, endpoint, or Bezier curve control. */
 type Handle =
   | "move"
   | "p1"
@@ -48,19 +65,34 @@ type Handle =
   | "sw"
   | "w";
 
+/** Active pointer drag state retained in a ref between `pointerdown`, `pointermove`, and `pointerup`. */
 interface Drag {
+  /** Annotation ID being dragged or created. */
   id: string;
+  /** Which handle or region initiated the drag. */
   handle: Handle;
+  /** Initial pointer position in stage-local CSS pixels. */
   start: Point;
+  /** Snapshot of the annotation prior to starting the drag gesture. */
   orig: Annotation;
+  /** Captured pointer ID to filter multi-touch or stray pointer events. */
   pointerId: number;
+  /** True once pointer travel exceeds the 2px click-vs-drag deadzone. */
   moved: boolean;
+  /** True when the drag started from an active creation tool rather than selection handles. */
   creating?: boolean;
+  /** History coalescing key shared across the entire creation gesture. */
   createKey?: string;
 }
 
+/** Serialize polygon corner points into an SVG `<polygon points="..." />` attribute string. */
 const ptsStr = (p: Point[]) => p.map((q) => `${q.x},${q.y}`).join(" ");
 
+/**
+ * Interactive SVG annotation overlay rendered cleanly above the Canvas 2D stage.
+ * Handles tool-based creation (`text`, `arrow`, `rect`, `redact`, `step`, `loupe`),
+ * selection/resize handles, live magnetic snap guides, and double-click inline text editing.
+ */
 export function AnnotationLayer({
   geo,
   containerRef,
@@ -85,11 +117,13 @@ export function AnnotationLayer({
   const W = geo.layout.canvas.width * geo.zoom;
   const H = geo.layout.canvas.height * geo.zoom;
 
+  /** Convert viewport client coordinates into CSS pixel coordinates relative to `containerRef`. */
   const localPoint = (e: { clientX: number; clientY: number }): Point => {
     const r = containerRef.current?.getBoundingClientRect();
     return r ? { x: e.clientX - r.left, y: e.clientY - r.top } : { x: 0, y: 0 };
   };
 
+  /** Solve incremental patch + magnetic snap guides for the active drag and push to store. */
   const applyDragMove = (d: Drag, p: Point, shift: boolean, alt: boolean) => {
     const { patch, guides } = computeDragPatch(geo, d, p, shift, alt, annotations);
     setSnapGuides(guides);
@@ -102,6 +136,7 @@ export function AnnotationLayer({
     }
   };
 
+  /** Start moving or resizing an existing annotation when `activeTool === "select"`. */
   const beginHandleDrag = (e: RPE<Element>, a: Annotation, handle: Handle) => {
     if (e.button !== 0 || activeTool !== "select") return;
     e.stopPropagation();
@@ -123,6 +158,7 @@ export function AnnotationLayer({
     const d = drag.current;
     if (!d || d.pointerId !== e.pointerId) return;
     const p = localPoint(e);
+    // Require >=2px pointer travel before mutating state so simple clicks remain clean selections.
     if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) < 2) return;
     d.moved = true;
     applyDragMove(d, p, e.shiftKey, e.altKey);
@@ -138,6 +174,7 @@ export function AnnotationLayer({
     }
   };
 
+  /** Finalize drag-created arrows/boxes; expand tiny single-click drops (<10px) to sensible defaults. */
   const finishCreate = (d: Drag, p: Point) => {
     const current = useStudioStore.getState().scene.annotations.find((x) => x.id === d.id);
     if (!current) return;
@@ -168,6 +205,7 @@ export function AnnotationLayer({
     setSelection(current.id);
   };
 
+  /** Handle pointer-down on the creation veil: places single-click tools or initiates drag-to-draw. */
   const onCreateDown = (e: RPE<HTMLDivElement>) => {
     if (e.button !== 0 || activeTool === "select") return;
     e.preventDefault();
@@ -175,6 +213,7 @@ export function AnnotationLayer({
     const p = localPoint(e);
     const c = fromScreen(geo, "content", p.x, p.y);
     const inside = Boolean(c && c.x >= 0 && c.x <= 1 && c.y >= 0 && c.y <= 1);
+    // Place text/arrow/step annotations in "canvas" space automatically when clicked outside the card.
     let anchor: AnnotationAnchor = "content";
     if (!inside && (activeTool === "text" || activeTool === "arrow" || activeTool === "step")) {
       anchor = "canvas";
@@ -373,6 +412,7 @@ export function AnnotationLayer({
 
 type BeginFn = (e: RPE<Element>, a: Annotation, h: Handle) => void;
 
+/** Circular interactive SVG handle for arrow endpoints, curve midpoints, and corner scale grips. */
 function Dot({
   p,
   hs,
@@ -401,6 +441,7 @@ function Dot({
   );
 }
 
+/** SVG hit target and 3-handle control overlay (`p1` start, `p2` tip, `mid` quadratic Bezier bend) for `ArrowAnnotation`. */
 function ArrowShape({
   a,
   geo,
@@ -448,6 +489,7 @@ function ArrowShape({
   );
 }
 
+/** SVG hit quad, selection outline, and proportional resize grip for `TextAnnotation`. */
 function TextShape({
   a,
   geo,
@@ -487,6 +529,7 @@ function TextShape({
   );
 }
 
+/** SVG hit quad, selection outline, and radius scale grip for `StepAnnotation`. */
 function StepShape({
   a,
   geo,
@@ -519,6 +562,7 @@ function StepShape({
   );
 }
 
+/** SVG hit quad, selection outline, and magnification radius grip for `LoupeAnnotation`. */
 function LoupeShape({
   a,
   geo,
@@ -551,6 +595,10 @@ function LoupeShape({
   );
 }
 
+/**
+ * SVG hit quad, dashed/accent selection border, and 8-handle corner/edge resize grips
+ * shared by `RectAnnotation` highlights and `RedactAnnotation` privacy masks.
+ */
 function BoxShape({
   a,
   geo,
@@ -623,6 +671,10 @@ function BoxShape({
   );
 }
 
+/**
+ * Floating inline `<textarea>` editor positioned at the screen-space center of a `TextAnnotation`.
+ * Auto-selects initial text on mount and deletes empty text items upon blur.
+ */
 function TextEditorOverlay({
   geo,
   annotation,
@@ -681,6 +733,18 @@ function TextEditorOverlay({
   );
 }
 
+/**
+ * Pure geometric drag solver mapping screen-pixel pointer motion into a normalized `Annotation` patch
+ * and optional magnetic snap alignment guides (`SnapGuide[]`).
+ *
+ * @param geo Current stage layout + zoom geometry projection.
+ * @param d Active drag snapshot containing initial pointer position, handle, and original annotation.
+ * @param p Current pointer coordinates relative to the stage container.
+ * @param shift When `true`, locks move to dominant axis, snaps arrows to 15° steps, and forces square boxes.
+ * @param alt When `true`, bypasses magnetic center/rule-of-thirds/sibling snapping.
+ * @param allAnnotations Sibling annotations checked for magnetic center alignment.
+ * @returns An incremental `patch` to apply to the annotation plus active `guides` to render.
+ */
 export function computeDragPatch(
   geo: Geo,
   d: Drag,
@@ -700,6 +764,7 @@ export function computeDragPatch(
   let dv = cur.y - st.y;
 
   if (d.handle === "move") {
+    // Shift locks translational drags to whichever screen-space axis has larger travel.
     if (shift) {
       if (Math.abs(du * S.w) > Math.abs(dv * S.h)) dv = 0;
       else du = 0;
@@ -752,6 +817,7 @@ export function computeDragPatch(
       nx = cur.x;
       ny = cur.y;
     }
+    // Snap arrow angle to multiples of 15 degrees (PI / 12 rad) when Shift is held.
     if (shift) {
       const vx = (nx - fixed.x) * S.w;
       const vy = (ny - fixed.y) * S.h;
@@ -776,6 +842,7 @@ export function computeDragPatch(
             : loupeBox(geo, a);
       const cx = box.left + box.width / 2;
       const cy = box.top + box.height / 2;
+      // Scale size proportionally to radial distance from the annotation center.
       const r0 = Math.hypot(st.x * S.w - cx, st.y * S.h - cy) || 1;
       const r1 = Math.hypot(cur.x * S.w - cx, cur.y * S.h - cy);
       const ratio = r1 / r0;

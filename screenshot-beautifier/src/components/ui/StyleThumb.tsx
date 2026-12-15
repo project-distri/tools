@@ -1,7 +1,20 @@
 /**
  * Live Asynchronous Style Preview Tile
- * Renders any `StylePatch` onto the user's current screenshot (or neutral Ghost
- * skeleton before an upload) in the OffscreenCanvas worker via `ThumbService`.
+ *
+ * Architectural Role:
+ * Renders any `StylePatch` preview tile dynamically onto the user's current screenshot
+ * (or the neutral Ghost skeleton prior to upload) inside the `OffscreenCanvas` Web Worker
+ * coordinated by `src/state/thumbs.ts`.
+ *
+ * Caching & Performance Invariants:
+ * - Each tile builds a deterministic cache key from `styleKey`, FNV-1a hashed `patch`,
+ *   active asset ID (`contentId` or `GHOST_ID`), target aspect ratio, and DPR-aware scale.
+ * - Uses `thumbScale` so thumbnails match crisp device pixel density (capped at `2x`).
+ * - Memoized via `React.memo` and guarded with an `alive` cancellation flag so stale async
+ *   worker completions never overwrite a freshly mounted canvas.
+ *
+ * Primary Exports:
+ * - `StyleThumbProps`, `StyleThumb`
  */
 import { memo, useEffect, useRef, useState } from "react";
 import { applyStylePatch } from "../../engine/scene/patch";
@@ -14,20 +27,35 @@ import { useStudioStore } from "../../state/store";
 import { ensureGhostAsset, getThumbService, syncAssetToThumbWorker } from "../../state/thumbs";
 import { computeLayout } from "../../engine/layout/layout";
 
+/**
+ * Compute a compact base-36 FNV-1a hash used to fingerprint serialized `StylePatch` payloads.
+ */
 function hashString(s: string): string {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return (h >>> 0).toString(36);
 }
 
+/**
+ * Props accepted by the `StyleThumb` preview component.
+ */
 export interface StyleThumbProps {
+  /** Stable identifier for the preset style (included in the LRU bitmap cache key). */
   styleKey: string;
+  /** Scene style patch applied on top of a neutral template scene for preview rendering. */
   patch: StylePatch;
+  /** Output thumbnail aspect ratio `[width, height]`, defaulting to `[4, 3]`. */
   aspect?: [number, number];
+  /** Target logical long-edge size in CSS pixels, defaulting to `160`. */
   target?: number;
+  /** Scheduling priority passed to `ThumbService` (higher values render earlier). */
   priority?: number;
 }
 
+/**
+ * Asynchronous Canvas 2D thumbnail tile that displays a live `StylePatch` preview.
+ * Shows an animated skeleton placeholder until the worker returns a cached or rendered `ImageBitmap`.
+ */
 export const StyleThumb = memo(function StyleThumb({
   styleKey,
   patch,
@@ -53,6 +81,7 @@ export const StyleThumb = memo(function StyleThumb({
       const hasUserImg = Boolean(contentId && resolver.get(contentId));
       const activeId = hasUserImg ? contentId! : GHOST_ID;
 
+      // Synchronize either the user's active screenshot or the fallback Ghost skeleton to the worker.
       if (hasUserImg) {
         await syncAssetToThumbWorker(contentId);
       } else {
@@ -63,6 +92,7 @@ export const StyleThumb = memo(function StyleThumb({
       const src = resolver.get(activeId);
       const naturalSize = src ? { width: src.width, height: src.height } : { width: 1440, height: 900 };
 
+      // Build an isolated preview scene using the requested aspect ratio and style patch.
       let scene = createScene({ content: { kind: "image", assetId: activeId } });
       scene = applyStylePatch(scene, patch);
       scene = {

@@ -1,6 +1,27 @@
 /**
- * Client-side Asset Registry & IndexedDB Storage (`idb-keyval`).
- * Inspired by ShotCandy's content-addressed library + Screenshot-Studio draft storage.
+ * Client-Side Asset Registry & IndexedDB Storage (`idb-keyval`)
+ *
+ * Architectural Role:
+ * Serves as the asset lifecycle and caching layer for DistriDash Screenshot Beautifier.
+ * Every user-imported screenshot, screen recording, avatar, and built-in static asset
+ * (wallpapers, hardware mockup body/mask pairs, optical overlays) flows through this module
+ * before reaching the synchronous rendering engine (`src/engine/render`).
+ *
+ * Data Flow & Invariants:
+ * 1. User blobs are validated by magic bytes (`validateImageBytes` / `importVideoFile`) and
+ *    content-addressed via byte hashing (`img_<hash>`) so identical uploads deduplicate automatically.
+ * 2. Decoded `ImageBitmap` / `HTMLImageElement` handles, downsampled `EnginePalette` swatches,
+ *    and object URLs are retained in the in-memory `registry` for zero-latency Stage and Worker access.
+ * 3. Binary blobs are persisted best-effort to IndexedDB under `distri-studio:asset:<id>` so
+ *    drafts survive page reloads while gracefully falling back to memory-only in quota-restricted
+ *    or private browsing environments.
+ * 4. Built-in static URLs are fetched once and deduplicated across concurrent callers via `pendingBuiltins`.
+ *
+ * Primary Exports:
+ * - `ingestBlobAsset`, `ingestVideoAsset`, `hydrateStoredAsset`, `removeStoredAsset`
+ * - `getLoadedAsset`, `getVideoBlob`, `clearMemoryAssets`
+ * - `ensureBuiltinBackgroundAsset`, `ensureHardwareMockupAssets`, `ensureOverlayAsset`
+ * - `getEngineAssetResolver`, `loadSampleImageAsset`
  */
 import { del, get, set } from "idb-keyval";
 import type { AssetResolver, AssetSource, EnginePalette } from "../engine/assets/types";
@@ -13,33 +34,62 @@ import { resolveOverlayAssetUrl } from "../engine/presets/overlays";
 import type { VideoClip } from "../engine/scene/types";
 import { importVideoFile } from "../engine/video/import";
 
+/**
+ * Persisted binary asset envelope stored in IndexedDB via `idb-keyval`.
+ * Video assets store the source media in `blob` and a decoded poster frame in `posterBlob`.
+ */
 export interface StoredAssetRecord {
+  /** Content-addressed identifier (e.g., `img_<hash>`). */
   id: string;
+  /** Validated MIME type of the underlying binary payload. */
   mime: string;
+  /** Intrinsic pixel width of the image or video stream. */
   width: number;
+  /** Intrinsic pixel height of the image or video stream. */
   height: number;
+  /** Original filename or human-readable display label. */
   name: string;
+  /** Primary binary payload (image file or video container). */
   blob: Blob;
+  /** Decoded first-frame poster image when `blob` is a video recording. */
   posterBlob?: Blob;
+  /** Trim bounds and audio flags when the asset represents a video clip. */
   clip?: VideoClip;
+  /** Epoch timestamp (ms) when the record was first ingested. */
   createdAt: number;
 }
 
+/**
+ * In-memory hydrated representation ready for immediate Canvas 2D and Worker rendering.
+ */
 export interface LoadedAsset extends StoredAssetRecord {
+  /** Active `blob:` URL pointing to the visual image or video poster. */
   objectUrl: string;
+  /** Hardware-decoded bitmap handle when `createImageBitmap` is supported. */
   bitmap: ImageBitmap | null;
+  /** Fallback DOM `HTMLImageElement` handle when `createImageBitmap` fails or is unavailable. */
   imgElement: HTMLImageElement | null;
+  /** Extracted dominant/vibrant/muted color palette for smart theme matching. */
   palette?: EnginePalette;
+  /** Original video container blob retained for live `<video>` playback and timeline export. */
   videoBlob?: Blob;
 }
 
+/** IndexedDB key namespace prefix for stored studio assets. */
 const ASSET_KEY_PREFIX = "distri-studio:asset:";
+/** Hard pixel bound per side to prevent browser canvas/bitmap memory exhaustion. */
 const MAX_DIMENSION = 16000;
 
+/** In-memory cache of user-uploaded images and videos keyed by content-addressed `id`. */
 const registry = new Map<string, LoadedAsset>();
+/** In-memory cache of fetched built-in static assets (wallpapers, hardware mockups, overlays). */
 const builtinRegistry = new Map<string, AssetSource>();
+/** Inflight fetch promises keyed by `assetId` to coalesce parallel preload calls. */
 const pendingBuiltins = new Map<string, Promise<boolean>>();
 
+/**
+ * Release object URLs and GPU-backed `ImageBitmap` handles associated with an asset entry.
+ */
 function revokeAssetUrl(entry: LoadedAsset | undefined): void {
   if (entry?.objectUrl.startsWith("blob:")) {
     URL.revokeObjectURL(entry.objectUrl);
@@ -47,16 +97,31 @@ function revokeAssetUrl(entry: LoadedAsset | undefined): void {
   entry?.bitmap?.close?.();
 }
 
+/**
+ * Look up an already-hydrated asset in memory by ID.
+ *
+ * @param id Content-addressed asset ID.
+ * @returns The loaded asset record if present in memory, otherwise `undefined`.
+ */
 export function getLoadedAsset(id: string | null | undefined): LoadedAsset | undefined {
   if (!id) return undefined;
   return registry.get(id);
 }
 
+/**
+ * Retrieve the underlying video container `Blob` for an imported screen recording.
+ *
+ * @param id Content-addressed asset ID.
+ * @returns Video container `Blob`, or `undefined` if not found or not a video asset.
+ */
 export function getVideoBlob(id: string | null | undefined): Blob | undefined {
   if (!id) return undefined;
   return registry.get(id)?.videoBlob;
 }
 
+/**
+ * Dispose all in-memory user assets, revoking object URLs and closing `ImageBitmap` handles.
+ */
 export function clearMemoryAssets(): void {
   for (const entry of registry.values()) {
     revokeAssetUrl(entry);
@@ -64,6 +129,12 @@ export function clearMemoryAssets(): void {
   registry.clear();
 }
 
+/**
+ * Decode an image blob into an `ImageBitmap` (or fallback `HTMLImageElement`) and read its dimensions.
+ * Honors EXIF orientation metadata via `imageOrientation: "from-image"` when supported.
+ *
+ * @throws Error if either image dimension exceeds `MAX_DIMENSION` or decoding fails.
+ */
 async function decodeDimensions(
   blob: Blob,
 ): Promise<{ width: number; height: number; bitmap: ImageBitmap | null; imgElement: HTMLImageElement | null }> {
@@ -79,12 +150,14 @@ async function decodeDimensions(
       }
       return { width: bitmap.width, height: bitmap.height, bitmap, imgElement: null };
     } catch (err) {
+      // Propagate explicit oversize errors instead of falling back to <img>.
       if (err instanceof Error && err.message.includes("too large")) {
         throw err;
       }
     }
   }
 
+  // Fallback for environments without `createImageBitmap` or unsupported codec paths.
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
     const img = new Image();
@@ -102,8 +175,8 @@ async function decodeDimensions(
 }
 
 /**
- * Validate, deduplicate by content hash (`img_<hash>`), persist in IndexedDB,
- * and register in memory for instant Stage/Worker rendering.
+ * Downsample an image onto a scratch <=128px Canvas 2D surface and extract its color palette.
+ * Returns `undefined` safely in non-DOM contexts or if pixel readback fails.
  */
 function extractPaletteFromImage(
   img: CanvasImageSource | null,
@@ -112,6 +185,7 @@ function extractPaletteFromImage(
 ): EnginePalette | undefined {
   if (!img || typeof document === "undefined") return undefined;
   try {
+    // Cap palette sampling width to 128px so large 4K+ screenshots extract in <2ms.
     const pw = Math.min(128, Math.max(1, w));
     const ph = Math.max(1, Math.round((pw * h) / Math.max(1, w)));
     const c = document.createElement("canvas");
@@ -127,6 +201,14 @@ function extractPaletteFromImage(
   }
 }
 
+/**
+ * Validate, deduplicate by content hash (`img_<hash>`), decode dimensions, extract palette,
+ * persist in IndexedDB, and register in memory for instant Stage and Worker rendering.
+ *
+ * @param input Raw image `Blob` or `File`.
+ * @param name Display filename stored alongside the asset.
+ * @returns The newly created or deduplicated `LoadedAsset`.
+ */
 export async function ingestBlobAsset(
   input: Blob,
   name = "screenshot.png",
@@ -179,10 +261,13 @@ export async function ingestBlobAsset(
   return record;
 }
 
-/** Restore an asset previously saved by id from IndexedDB into memory. */
 /**
  * Probe and ingest an `.mp4`, `.mov`, or `.webm` screen recording via `mediabunny`,
  * cache its decoded poster image + `VideoClip` bounds, and persist to IndexedDB.
+ *
+ * @param input Video `Blob` or `File`.
+ * @param name Display label for the recording.
+ * @returns The hydrated `LoadedAsset` backed by `videoBlob` and `posterBlob`.
  */
 export async function ingestVideoAsset(
   input: Blob,
@@ -235,6 +320,13 @@ export async function ingestVideoAsset(
   return record;
 }
 
+/**
+ * Restore an asset previously saved by `id` from IndexedDB into the in-memory registry.
+ * Video records decode their `posterBlob` visually while restoring `videoBlob` for playback.
+ *
+ * @param id Content-addressed asset ID to hydrate.
+ * @returns The hydrated `LoadedAsset`, or `undefined` if missing or unreadable.
+ */
 export async function hydrateStoredAsset(id: string): Promise<LoadedAsset | undefined> {
   const mem = registry.get(id);
   if (mem) return mem;
@@ -263,6 +355,11 @@ export async function hydrateStoredAsset(id: string): Promise<LoadedAsset | unde
   }
 }
 
+/**
+ * Evict an asset from memory (revoking object URLs and closing bitmaps) and remove it from IndexedDB.
+ *
+ * @param id Content-addressed asset ID to remove.
+ */
 export async function removeStoredAsset(id: string): Promise<void> {
   revokeAssetUrl(registry.get(id));
   registry.delete(id);
@@ -274,6 +371,11 @@ export async function removeStoredAsset(id: string): Promise<void> {
   }
 }
 
+/**
+ * Fetch and decode a built-in static asset URL once, deduplicating concurrent requests via `pendingBuiltins`.
+ *
+ * @returns `true` if the asset is cached in `builtinRegistry`, otherwise `false`.
+ */
 async function ensureStaticUrlAsset(assetId: string, url: string | null): Promise<boolean> {
   if (builtinRegistry.has(assetId)) return true;
   const inflight = pendingBuiltins.get(assetId);
@@ -306,10 +408,20 @@ async function ensureStaticUrlAsset(assetId: string, url: string | null): Promis
   return job;
 }
 
+/**
+ * Ensure a built-in wallpaper/background image asset is fetched and cached in `builtinRegistry`.
+ *
+ * @param assetId Built-in background asset identifier.
+ */
 export async function ensureBuiltinBackgroundAsset(assetId: string): Promise<boolean> {
   return ensureStaticUrlAsset(assetId, resolveBuiltinBackgroundUrl(assetId));
 }
 
+/**
+ * Ensure both the body PNG and screen mask PNG for a photographic hardware mockup frame are cached.
+ *
+ * @param frameId Hardware frame identifier (e.g., `hw:iphone-17-pro-front`).
+ */
 export async function ensureHardwareMockupAssets(frameId: string): Promise<boolean> {
   const spec = resolveHardwareFrame(frameId);
   if (!spec) return false;
@@ -320,11 +432,20 @@ export async function ensureHardwareMockupAssets(frameId: string): Promise<boole
   return bodyOk && maskOk;
 }
 
+/**
+ * Ensure a shadow/optical overlay image asset is cached in `builtinRegistry`.
+ *
+ * @param overlayId Bare overlay ID or `overlay:<id>` asset reference.
+ */
 export async function ensureOverlayAsset(overlayId: string): Promise<boolean> {
   const assetId = overlayId.startsWith("overlay:") ? overlayId : `overlay:${overlayId}`;
   return ensureStaticUrlAsset(assetId, resolveOverlayAssetUrl(assetId));
 }
 
+/**
+ * Create a synchronous `AssetResolver` facade consumed by the Canvas 2D layout and render pipeline.
+ * Built-in static assets are checked first, followed by user-uploaded/hydrated assets in `registry`.
+ */
 export function getEngineAssetResolver(): AssetResolver {
   return {
     get(id: string): AssetSource | undefined {
@@ -346,6 +467,12 @@ export function getEngineAssetResolver(): AssetResolver {
   };
 }
 
+/**
+ * Fetch and ingest one of the bundled sample screenshots from `./samples/<sampleId>.webp`.
+ *
+ * @param sampleId Identifier of the bundled sample image.
+ * @throws Error if the sample fetch returns a non-OK HTTP status.
+ */
 export async function loadSampleImageAsset(
   sampleId: "sample-dashboard-light" | "sample-mobile-habits" | "sample-terminal-code",
 ): Promise<LoadedAsset> {

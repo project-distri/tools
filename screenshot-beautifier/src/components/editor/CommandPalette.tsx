@@ -1,5 +1,21 @@
 /**
  * Command Palette (`⌘K` / `Ctrl+K`), Brand Kit Vault & Keyboard Shortcuts Reference (`?`)
+ *
+ * Architectural Role:
+ * Provides quick keyboard-driven workspace navigation, reusable Brand Kit style persistence,
+ * self-contained `.studio.json` project bundle save/load (embedding user assets from the active
+ * scene, multi-screen slots, batch queue, and App Store slides), one-click 2x PNG export, and
+ * the interactive Keyboard Shortcuts modal.
+ *
+ * Asset Bundling Invariants:
+ * - `handleSaveProject` collects unique asset IDs across all modes, skips `builtin:` assets
+ *   (which are static app bundles), hydrates any unloaded IndexedDB records, and packages a
+ *   portable `.studio.json` file via `createProjectFile` + `projectToBlob`.
+ * - A hidden `<input type="file">` remains mounted even when both modals are closed so file
+ *   imports triggered right after dismissing the modal still complete cleanly.
+ *
+ * Primary Exports:
+ * - `CommandPaletteModal`
  */
 import {
   BookmarkPlus,
@@ -22,6 +38,7 @@ import { extractStylePatch } from "../../engine/scene/patch";
 import { getEngineAssetResolver, getLoadedAsset, hydrateStoredAsset, ingestBlobAsset } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 
+/** Action entry displayed inside the searchable Command Palette list. */
 interface CommandItem {
   id: string;
   group: string;
@@ -30,6 +47,7 @@ interface CommandItem {
   run: () => void | Promise<void>;
 }
 
+/** Static keyboard shortcut reference rows displayed inside the `?` Shortcuts modal. */
 const SHORTCUTS: readonly { keys: string; desc: string }[] = [
   { keys: "⌘ / Ctrl + K", desc: "Open Command Palette" },
   { keys: "?", desc: "Toggle Keyboard Shortcuts" },
@@ -41,6 +59,10 @@ const SHORTCUTS: readonly { keys: string; desc: string }[] = [
   { keys: "Delete", desc: "Delete selected annotation" },
 ];
 
+/**
+ * Dual-purpose modal controller rendering the Command Palette (`Cmd/Ctrl+K`), saved Brand Kits bar,
+ * `.studio.json` project bundle save/load triggers, and the Keyboard Shortcuts (`?`) modal.
+ */
 export function CommandPaletteModal() {
   const open = useStudioStore((s) => s.commandOpen);
   const shortcutsOpen = useStudioStore((s) => s.shortcutsOpen);
@@ -62,6 +84,7 @@ export function CommandPaletteModal() {
   const inputRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Reset search input and focus shortly after opening so keydown events settle cleanly.
   useEffect(() => {
     if (open) {
       setQuery("");
@@ -69,6 +92,10 @@ export function CommandPaletteModal() {
     }
   }, [open]);
 
+  /**
+   * Collect all user-imported asset IDs across the scene, group slots, batch queue, and App Store
+   * slides, hydrate any offline blobs from IndexedDB, and download a portable `.studio.json` bundle.
+   */
   const handleSaveProject = async () => {
     setCommandOpen(false);
     const st = useStudioStore.getState();
@@ -81,6 +108,7 @@ export function CommandPaletteModal() {
 
     const inputs = [];
     for (const id of assetIds) {
+      // Built-in wallpaper/frame assets resolve from bundled static URLs and need not be embedded.
       if (id.startsWith("builtin:")) continue;
       let loaded = getLoadedAsset(id);
       if (!loaded) loaded = (await hydrateStoredAsset(id)) ?? undefined;
@@ -106,6 +134,7 @@ export function CommandPaletteModal() {
     pushToast("Saved self-contained .studio.json project", "success");
   };
 
+  /** Parse a `.studio.json` project bundle, re-ingest embedded assets, and hydrate store state. */
   const handleImportProject = async (file: File) => {
     setCommandOpen(false);
     try {

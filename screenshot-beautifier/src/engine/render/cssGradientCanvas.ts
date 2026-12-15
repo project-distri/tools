@@ -1,13 +1,31 @@
 /**
- * Deterministic CSS Gradient & Multi-Layer Mesh Painter for Canvas 2D
- * Parses multi-layer CSS gradients (linear, radial, conic, repeating-linear,
- * repeating-radial, repeating-conic) from Screenshot-Studio's 150+ gradients &
- * Magic Dark Glows so Stage and 4K Exports render pixel-identically offline.
+ * @fileoverview Deterministic CSS Gradient & Multi-Layer Stack Painter for Canvas 2D
+ *
+ * Parses arbitrary CSS `background-image` strings—supporting `linear-gradient`,
+ * `repeating-linear-gradient`, `radial-gradient`, `repeating-radial-gradient`,
+ * `conic-gradient`, `repeating-conic-gradient`, solid colors, and comma-separated
+ * multi-layer gradient stacks—and paints them directly onto a 2D canvas.
+ *
+ * Architectural role:
+ * Called by `src/engine/render/background.ts` when `BackgroundFill.kind === "css"` so
+ * multi-layer preset gradients and ambient glow stacks render pixel-identically
+ * on the interactive Stage, inside `OffscreenCanvas` thumbnail workers, and during
+ * 4K raster/video exports without depending on DOM CSS engine evaluation.
+ *
+ * Primary export:
+ * - {@link drawCssGradientStack}
  */
 import { degToRad } from "../math/geometry";
 import { toCss, tryParseColor } from "../math/color";
 import type { Ctx2D } from "./env";
 
+/**
+ * Splits a CSS list on top-level commas while ignoring commas nested inside
+ * color functions (`rgb(...)`, `rgba(...)`) or nested gradient argument parentheses.
+ *
+ * @param input - Raw CSS background stack or gradient argument list.
+ * @returns Trimmed top-level segments.
+ */
 function splitTopLevelCommas(input: string): string[] {
   const parts: string[] = [];
   let depth = 0;
@@ -26,12 +44,20 @@ function splitTopLevelCommas(input: string): string[] {
   return parts;
 }
 
+/** Parsed CSS gradient color stop with optional explicit position (`0..1` fraction or `px`). */
 interface ParsedStop {
   color: string;
   pos?: number; // 0..1 or px
   isPx?: boolean;
 }
 
+/**
+ * Parses gradient stop tokens (e.g. `"#ff4f7b 20%"`, `"rgba(0,0,0,0.4) 12px"`, `"white"`)
+ * and interpolates missing stop offsets evenly between defined neighbors per CSS Images Level 3.
+ *
+ * @param tokens - Raw stop argument strings following any direction/shape preamble.
+ * @returns Resolved stops with numeric `pos` populated on every entry.
+ */
 function parseColorStops(tokens: string[]): ParsedStop[] {
   const rawStops = tokens.map((tok): ParsedStop => {
     const t = tok.trim();
@@ -46,7 +72,7 @@ function parseColorStops(tokens: string[]): ParsedStop[] {
     return { color: tryParseColor(t) ? t : "#000000" };
   });
 
-  // Fill implicit start/end and interpolate unspecified stops
+  // Fill implicit start/end and linearly interpolate any omitted intermediate stop positions.
   if (rawStops.length > 0) {
     if (rawStops[0]!.pos === undefined) rawStops[0]!.pos = 0;
     if (rawStops[rawStops.length - 1]!.pos === undefined) {
@@ -67,10 +93,15 @@ function parseColorStops(tokens: string[]): ParsedStop[] {
   return rawStops;
 }
 
+/**
+ * Computes CSS-spec gradient line endpoints `(x0, y0) -> (x1, y1)` and total length
+ * for an `angleDeg` clockwise from 12 o'clock across a `w x h` rectangle.
+ */
 function linearEndpoints(angleDeg: number, w: number, h: number) {
   const a = degToRad(angleDeg);
   const dx = Math.sin(a);
   const dy = -Math.cos(a);
+  // Projection of rectangle corners onto the gradient axis gives exact corner-to-corner span.
   const len = Math.abs(w * dx) + Math.abs(h * dy);
   const cx = w / 2;
   const cy = h / 2;
@@ -83,6 +114,7 @@ function linearEndpoints(angleDeg: number, w: number, h: number) {
   };
 }
 
+/** Extracts `"at X% Y%"` center coordinates from a radial or conic preamble, defaulting to center `(0.5w, 0.5h)`. */
 function parsePositionCoords(spec: string, w: number, h: number): { cx: number; cy: number } {
   const atMatch = spec.match(/\bat\s+([\d.]+)%\s+([\d.]+)%/i);
   if (atMatch) {
@@ -94,6 +126,9 @@ function parsePositionCoords(spec: string, w: number, h: number): { cx: number; 
   return { cx: w * 0.5, cy: h * 0.5 };
 }
 
+/**
+ * Parses and paints a single CSS gradient function or flat fallback color layer across `w x h`.
+ */
 function drawGradientLayer(ctx: Ctx2D, layer: string, w: number, h: number): void {
   const m = layer.trim().match(/^([a-z-]+)\((.*)\)$/i);
   if (!m) {
@@ -131,6 +166,7 @@ function drawGradientLayer(ctx: Ctx2D, layer: string, w: number, h: number): voi
 
     if (fn === "repeating-linear-gradient" && stops.some((s) => s.isPx)) {
       const periodPx = Math.max(2, stops[stops.length - 1]!.pos ?? 10);
+      // Cap explicit stop repetition to 200 periods to keep CanvasGradient stop tables bounded.
       const reps = Math.min(200, Math.ceil(line.len / periodPx));
       for (let rep = 0; rep < reps; rep++) {
         for (const st of stops) {
@@ -190,6 +226,7 @@ function drawGradientLayer(ctx: Ctx2D, layer: string, w: number, h: number): voi
     const { cx, cy } = hasMeta ? parsePositionCoords(first, w, h) : { cx: w / 2, cy: h / 2 };
     const stops = parseColorStops(args.slice(hasMeta ? 1 : 0));
 
+    // CSS `from 0deg` starts at 12 o'clock; Canvas `createConicGradient` 0 rad starts at 3 o'clock (-90deg offset).
     const grad = ctx.createConicGradient(degToRad(fromDeg - 90), cx, cy);
     for (const st of stops) {
       grad.addColorStop(Math.min(1, Math.max(0, st.pos ?? 0)), toCss(st.color));
@@ -199,7 +236,15 @@ function drawGradientLayer(ctx: Ctx2D, layer: string, w: number, h: number): voi
   }
 }
 
-/** Paint an arbitrary CSS multi-layer gradient stack cleanly bottom-to-top onto Canvas 2D. */
+/**
+ * Paints an arbitrary CSS multi-layer `background-image` gradient stack cleanly bottom-to-top
+ * onto Canvas 2D across `[0, w) x [0, h)`.
+ *
+ * @param ctx - Destination 2D rendering context.
+ * @param cssBackground - Comma-separated CSS gradient layers (first layer renders topmost).
+ * @param w - Target width in physical pixels.
+ * @param h - Target height in physical pixels.
+ */
 export function drawCssGradientStack(
   ctx: Ctx2D,
   cssBackground: string,

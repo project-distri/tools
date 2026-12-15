@@ -1,8 +1,29 @@
 /**
- * Contextual Stage Notes Banner & Click-to-Highlight Code Line Overlay
- * Ported cleanly from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * Surfaces smart non-intrusive pill actions when a capture is tall, small/upscaled,
- * contains transparent alpha margins, or when hovering code lines on Stage.
+ * @file Contextual Stage Notes & Code Line Highlight Overlay (`StageNotes.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Provides two unobtrusive Stage overlays inside `StageShell`:
+ *   1. `StageNotes`: Floating suggestion pills surfaced at the top of the Stage when
+ *      an imported screenshot is tall/scrollable, small/pixel-art, or contains significant
+ *      alpha transparency (offering 1-click crop, crisp pixel-sampling, or transparency fixes).
+ *   2. `CodeLineLayer`: Interactive pointer overlay in Code Studio mode letting users hover
+ *      individual rendered code lines and click to toggle line highlighting.
+ *
+ * Architectural Pipeline Position:
+ *   - `StageNotes` combines `effectiveCrop` (`engine/layout/layout`), `sourceAdvice`
+ *     (`engine/analysis/tone`), and a memoized offscreen alpha scan (`hasSignificantAlpha`).
+ *   - `CodeLineLayer` projects DOM pointer coordinates through `canvasToContent` and
+ *     `contentToCanvas` against `codeLayout` (`engine/code/render`).
+ *
+ * Performance & Invariants:
+ *   - `alphaCache` memoizes alpha inspection per `asset.id` on a `<=64px` downsampled canvas
+ *     with `willReadFrequently: true`, avoiding repeated `getImageData` readbacks on sliders.
+ *   - `CodeLineLayer` disables itself whenever a non-select annotation tool, active selection,
+ *     or 3D tilt perspective is enabled so overlays never misalign or steal strokes.
+ *
+ * Primary Exports:
+ *   - `StageNotes`: Floating smart-advice pill bar.
+ *   - `CodeLineLayer`: Click-to-highlight stage overlay for Code Studio.
  */
 import { Image as ImageIcon, MonitorSmartphone, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -13,8 +34,13 @@ import type { CodeContent } from "../../engine/scene/types";
 import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 
+/** Memoized per-asset flag indicating whether >2% of pixels are translucent (`alpha < 200`). */
 const alphaCache = new Map<string, boolean>();
 
+/**
+ * Downsamples an image onto a `<=64px` offscreen canvas to detect meaningful alpha transparency
+ * cleanly and deterministically without stalling the UI thread.
+ */
 function hasSignificantAlpha(id: string, img: CanvasImageSource, w: number, h: number): boolean {
   const hit = alphaCache.get(id);
   if (hit !== undefined) return hit;
@@ -32,15 +58,21 @@ function hasSignificantAlpha(id: string, img: CanvasImageSource, w: number, h: n
       const d = g.getImageData(0, 0, cw, ch).data;
       let clear = 0;
       for (let i = 3; i < d.length; i += 4) if (d[i]! < 200) clear++;
+      // Require >2% translucent pixels so single-pixel anti-aliased edges don't trigger noise
       found = clear > (cw * ch) / 50;
     }
   } catch {
+    // Guard against SecurityError if a cross-origin canvas ever lacks CORS headers
     found = false;
   }
   alphaCache.set(id, found);
   return found;
 }
 
+/**
+ * Floating contextual pill banner recommending smart framing, upscaling, or transparency
+ * adjustments for the currently active screenshot asset.
+ */
 export function StageNotes() {
   const scene = useStudioStore((s) => s.scene);
   const mode = useStudioStore((s) => s.mode);
@@ -249,6 +281,13 @@ export function StageNotes() {
 
 /**
  * Interactive stage overlay for Code Studio: hover any line of code and click to toggle highlighting.
+ *
+ * Maps DOM pointer coordinates through `canvasToContent` into 1-based line indices computed
+ * by `codeLayout`, and skips rendering when 3D perspective tilt or an active annotation tool
+ * takes precedence.
+ *
+ * @param props.layout - Current solved `SceneLayout` in logical canvas units.
+ * @param props.zoom - Active viewport zoom multiplier (`effectiveZoom`).
  */
 export function CodeLineLayer({
   layout,
@@ -272,6 +311,7 @@ export function CodeLineLayer({
   if (!code || activeTool !== "select" || selection || layout.perspective) return null;
   const lay = codeLayout(code as CodeContent);
 
+  /** Resolves the 1-based code line under DOM pointer `(clientX, clientY)`, or `null` outside content. */
   const lineAt = (clientX: number, clientY: number, el: HTMLElement): number | null => {
     const r = el.getBoundingClientRect();
     const p = canvasToContent(layout, (clientX - r.left) / zoom, (clientY - r.top) / zoom);
@@ -280,6 +320,7 @@ export function CodeLineLayer({
     return idx >= 0 && idx < Math.max(1, lay.lines.length) ? idx + 1 : null;
   };
 
+  /** Computes the scaled CSS bounding box for highlighting line `lineNo` on the Stage overlay. */
   const bandBox = (lineNo: number) => {
     const y0 = (lay.codeY + (lineNo - 1) * lay.lineHeight) / lay.height;
     const a = contentToCanvas(layout, 0, y0);

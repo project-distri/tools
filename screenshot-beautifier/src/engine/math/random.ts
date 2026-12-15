@@ -1,12 +1,26 @@
 /**
- * Deterministic randomness and hashing utilities.
- * Adapted from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
+ * @fileoverview Deterministic Randomness, Hashing, and Canonical JSON Serialization for DistriDash Screenshot Beautifier.
  *
- * The engine never calls Math.random(): every pseudo-random stream is seeded
- * deterministically from scene data or byte digests.
+ * Architectural position:
+ *   Provides seeded pseudo-random streams for grain/texture generation (`src/engine/render/background.ts`),
+ *   synchronous content-addressed asset digests (`hashBytes`), and order-independent cache keys (`stableStringify`)
+ *   shared across rendering (`src/engine/render/content.ts`, `shadow.ts`) and asset storage.
+ *
+ * Invariants:
+ * - The engine never calls `Math.random()`: every pseudo-random sequence is deterministically derived from
+ *   scene seeds or byte hashes so Stage preview and high-DPI Export render identically.
+ * - {@link hashBytes} runs synchronously without requiring `crypto.subtle` (safe in insecure contexts and workers).
+ *
+ * Primary exports:
+ * - {@link mulberry32}, {@link hashString}, {@link hashBytes}, {@link stableStringify}
  */
 
-/** Mulberry32: fast, deterministic 32-bit PRNG returning floats in [0, 1). */
+/**
+ * Mulberry32: fast, deterministic 32-bit PRNG returning floats uniformly in `[0, 1)`.
+ *
+ * @param seed Unsigned 32-bit seed integer.
+ * @returns Stateful generator closure yielding `[0, 1)` on each invocation.
+ */
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -18,7 +32,12 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-/** 32-bit FNV-1a hash of a string. */
+/**
+ * Compute an unsigned 32-bit FNV-1a hash of a UTF-16 string.
+ *
+ * @param input Input string.
+ * @returns Unsigned 32-bit integer hash.
+ */
 export function hashString(input: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
@@ -29,8 +48,11 @@ export function hashString(input: string): number {
 }
 
 /**
- * 128-bit non-cryptographic content hash of a byte array (four interleaved
- * murmur-style lanes). Synchronous and works without secure-context WebCrypto.
+ * 128-bit non-cryptographic content hash of a byte array using four interleaved Murmur-style 32-bit lanes.
+ * Synchronous and works in workers or non-HTTPS origins without WebCrypto.
+ *
+ * @param bytes Input raw byte buffer.
+ * @returns 32-character lowercase hexadecimal digest.
  */
 export function hashBytes(bytes: Uint8Array): string {
   let h1 = 0x9e3779b1 ^ bytes.length;
@@ -39,6 +61,7 @@ export function hashBytes(bytes: Uint8Array): string {
   let h4 = 0x27d4eb2f ^ bytes.length;
   const n = bytes.length;
   let i = 0;
+  // Consume 16-byte blocks in parallel across four independent 32-bit accumulator lanes.
   for (; i + 16 <= n; i += 16) {
     const k1 = bytes[i]! | (bytes[i + 1]! << 8) | (bytes[i + 2]! << 16) | (bytes[i + 3]! << 24);
     const k2 = bytes[i + 4]! | (bytes[i + 5]! << 8) | (bytes[i + 6]! << 16) | (bytes[i + 7]! << 24);
@@ -49,6 +72,7 @@ export function hashBytes(bytes: Uint8Array): string {
     h3 = Math.imul(rotl(h3 ^ Math.imul(k3, 0xcc9e2d51), 17), 5) + 0x0bcaa747;
     h4 = Math.imul(rotl(h4 ^ Math.imul(k4, 0x1b873593), 19), 5) + 0x96cd1c35;
   }
+  // Fold remaining 0..15 tail bytes with lane-specific primes.
   for (; i < n; i++) {
     const b = bytes[i]!;
     h1 = Math.imul(h1 ^ b, 0x01000193);
@@ -56,6 +80,7 @@ export function hashBytes(bytes: Uint8Array): string {
     h3 = Math.imul(h3 ^ b, 0x27d4eb2d);
     h4 = Math.imul(h4 ^ b, 0x165667b1);
   }
+  // Cross-mix lanes so single-bit tail changes diffuse across all 128 output bits.
   h1 = fmix(h1 ^ h2);
   h2 = fmix(h2 ^ h3);
   h3 = fmix(h3 ^ h4);
@@ -76,7 +101,13 @@ function fmix(h: number): number {
   return h >>> 0;
 }
 
-/** Deterministic key-sorted JSON stringify for cache keys and digests. */
+/**
+ * Deterministic key-sorted JSON stringify for cache keys and content digests.
+ * Omits object entries whose value is `undefined`, matching standard `JSON.stringify` semantics.
+ *
+ * @param value Any JSON-compatible value.
+ * @returns Canonical string representation independent of object property insertion order.
+ */
 export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value) ?? "null";

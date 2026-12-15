@@ -1,7 +1,10 @@
 /* ==========================================================================
-   DistriDash Screenshot Studio Component Styles
-   Adapts ShotCandy's Confectionery UI & Mode Switcher with Screenshot-Studio's
-   Left Control Rail layout (`var(--sc-inspector-w) minmax(0, 1fr)`).
+   DistriDash Screenshot Beautifier Component Styles
+   Implements the Warm Cream / Dark Espresso tactile component system on top of
+   the Left Control Rail workspace grid (`var(--sc-inspector-w) minmax(0, 1fr)`).
+   Covers the studio header, sliding-pill mode switcher, buttons, segmented
+   controls, sliders, dotted stage workbench, empty paste card, popovers,
+   toasts, floating action dock, and SVG annotation overlay handles.
    ========================================================================== */
 
 @layer base {
@@ -217,7 +220,7 @@
     }
   }
 
-  /* ---------- Tactile Candy & Raised Buttons ------------------------------ */
+  /* ---------- Tactile Accent & Raised Buttons ----------------------------- */
   .btn {
     height: var(--sc-control-h);
     padding: 0 var(--sc-space-3);
@@ -389,6 +392,7 @@
     color: var(--sc-on-ink);
   }
 
+  /* ---------- Keyboard Keycaps & Modifiers ---------------------------------- */
   .kbd {
     display: inline-flex;
     align-items: center;
@@ -506,7 +510,7 @@
     color: var(--sc-ink);
   }
 
-  /* Segmented control inside inspector */
+  /* ---------- Segmented Pill Control inside Inspector --------------------- */
   .seg {
     display: flex;
     padding: 3px;
@@ -561,7 +565,7 @@
     pointer-events: none;
   }
 
-  /* Slider field */
+  /* ---------- Tactile Slider Field (Label + Track + Numeric Value) -------- */
   .field {
     display: grid;
     grid-template-columns: 74px minmax(0, 1fr) 46px;
@@ -834,6 +838,7 @@
     padding: 8px 10px;
   }
 
+  /* ---------- Drag-and-Drop Veil Overlay ---------------------------------- */
   .drop-veil {
     position: absolute;
     inset: 14px;

@@ -1,7 +1,20 @@
 /**
  * Left-Rail App Store / Play Store Panorama Set Inspector
- * Lets founders build 3–10 Store slides sharing a panoramic gradient background,
- * synchronized device framing, top/bottom headlines, and opaque 24-bit PNG ZIP export.
+ *
+ * Architectural Role:
+ * Provides configuration, slide selection, copy editing, screenshot cropping/upload,
+ * and 24-bit opaque RGB PNG ZIP archive export for multi-slide App Store and Play Store
+ * panorama sets (`StudioMode === "appstore"`).
+ *
+ * Workflow & Invariants:
+ * - Supports between `SET_MIN_SLIDES` and `SET_MAX_SLIDES` slides (3–10) rendered side-by-side
+ *   in `AppStoreBoard` (`src/components/editor/Board.tsx`).
+ * - Synchronizes `styleId` presets across both the template `Scene` (`applyStyle`) and text color palette.
+ * - Flags headlines exceeding 3 wrapped lines (`headlineLineCount`) so marketing copy fits Store bounds.
+ * - `exportAppStoreZip` flattens transparency into 24-bit RGB PNGs to satisfy App Store Connect requirements.
+ *
+ * Primary Exports:
+ * - `AppStoreInspector`
  */
 import { Crop, Download, ImagePlus, Plus, Smartphone, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
@@ -19,6 +32,11 @@ import { getEngineAssetResolver, ingestBlobAsset } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { CandySlider } from "../ui/Controls";
 
+/**
+ * Left-rail inspector panel active when `mode === "appstore"`.
+ * Manages target Store dimensions, panorama flow, slide strip, headline/subhead text,
+ * per-slide screenshot ingestion/cropping, and ZIP export.
+ */
 export function AppStoreInspector() {
   const appStore = useStudioStore((s) => s.appStore);
   const scene = useStudioStore((s) => s.scene);
@@ -33,10 +51,12 @@ export function AppStoreInspector() {
 
   const activeSlide = appStore.slides[appStore.activeIndex] ?? appStore.slides[0]!;
   const assets = getEngineAssetResolver();
+  // Subscribe to `assetsVersion` so newly hydrated slide assets re-resolve synchronously.
   void assetsVersion;
   const activeAsset = activeSlide.assetId ? assets.get(activeSlide.assetId) : undefined;
   const lines = headlineLineCount(appStore, activeSlide);
 
+  /** Ingest an uploaded screenshot and bind it to slide index `idx`. */
   const handleUploadSlide = async (idx: number, file: File) => {
     const loaded = await ingestBlobAsset(file, file.name);
     updateAppStore((prev) => ({
@@ -48,6 +68,7 @@ export function AppStoreInspector() {
     pushToast(`Loaded screen for slide ${idx + 1}`, "success");
   };
 
+  /** Render all slides into 24-bit opaque RGB PNGs, package into a ZIP, and trigger browser download. */
   const handleExportZip = async () => {
     if (exportProgress) return;
     setExportProgress("Preparing slides…");
@@ -55,6 +76,7 @@ export function AppStoreInspector() {
       const zip = await exportAppStoreZip(appStore, scene, getEngineAssetResolver(), (d, total) => {
         setExportProgress(`Rendering ${Math.min(total, d + 1)} / ${total}…`);
       });
+      // `.slice()` copies into a standalone ArrayBuffer-backed Uint8Array accepted by `new Blob()`.
       const blob = new Blob([zip.slice()], { type: "application/zip" });
       triggerBlobDownload(blob, `appstore-${appStore.sizePresetId}-${appStore.slides.length}slides.zip`);
       pushToast(`Exported ${appStore.slides.length} App Store 24-bit RGB PNGs`, "success");

@@ -1,8 +1,24 @@
 /**
- * Curated Gradient, Mesh Gradient & Magic Dark Glow Collections
- * Directly adapted from Screenshot-Studio (Apache License 2.0, Copyright 2025 Kartik Labhshetwar).
+ * Curated CSS Gradient, Multi-Point Mesh & Dark Magic Glow Collections
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Provides pre-authored CSS gradient background strings (`linear-gradient`,
+ * layered `radial-gradient`, `conic-gradient`, and `repeating-linear-gradient`)
+ * across three curated visual families.
+ *
+ * Architectural pipeline position:
+ * Imported by `src/engine/presets/backgrounds.ts` to populate the `gradient`,
+ * `mesh`, and `magic` categories of {@link ALL_BACKGROUNDS}, and interpreted on
+ * Canvas 2D by the CSS gradient parser in `src/engine/render/background.ts`.
+ *
+ * Primary exports:
+ * {@link gradientColors}, {@link meshGradients}, {@link magicGradients}.
  */
 
+/**
+ * Curated 2- and 3-stop directional linear gradients ranging from high-contrast
+ * studio highlights to soft editorial pastels.
+ */
 export const gradientColors: Record<string, string> = {
   store_raycast: "linear-gradient(145deg, #090A0C, #F43F5E)",
   store_midnight: "linear-gradient(155deg, #111827, #312E81)",
@@ -38,6 +54,9 @@ export const gradientColors: Record<string, string> = {
   deep_slate: "linear-gradient(135deg, rgb(22, 34, 42), rgb(58, 96, 115))",
 };
 
+/**
+ * Multi-layered radial CSS mesh gradients layered over light or dark base sweeps.
+ */
 export const meshGradients: Record<string, string> = {
   mesh_aurora:
     "radial-gradient(at 40% 20%, rgb(255, 128, 191) 0%, transparent 55%), radial-gradient(at 80% 0%, rgb(128, 234, 255) 0%, transparent 55%), radial-gradient(at 0% 50%, rgb(191, 128, 255) 0%, transparent 55%), radial-gradient(at 80% 50%, rgb(255, 211, 128) 0%, transparent 55%), radial-gradient(at 0% 100%, rgb(128, 191, 255) 0%, transparent 55%), linear-gradient(135deg, #fff1f5 0%, #eff6ff 100%)",
@@ -65,6 +84,9 @@ export const meshGradients: Record<string, string> = {
     "radial-gradient(at 20% 30%, rgb(255, 191, 102) 0%, transparent 55%), radial-gradient(at 80% 30%, rgb(255, 121, 77) 0%, transparent 55%), radial-gradient(at 50% 80%, rgb(255, 223, 128) 0%, transparent 55%), linear-gradient(135deg, #fffbeb 0%, #ffedd5 100%)",
 };
 
+/**
+ * High-contrast dark-studio radial, conic, nebula, and luminous grid CSS backdrops.
+ */
 export const magicGradients: Record<string, string> = {
   magic_gold_center: "radial-gradient(circle, rgb(172, 116, 42) 0%, transparent 50%, black 100%)",
   magic_amber_center: "radial-gradient(circle, rgb(255, 184, 44) 0%, transparent 50%, black 100%)",

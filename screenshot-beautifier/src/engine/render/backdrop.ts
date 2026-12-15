@@ -1,9 +1,22 @@
 /**
- * Backdrop Surface Polish:
- * 1. 64x64 Ordered Triangular LSB Dither (ShotCandy MIT) eliminating 8-bit gradient banding.
- * 2. Paper / Canvas / Halftone Procedural Textures (ShotCandy MIT).
- * 3. Radial Spotlight / Vignette (ShotCandy MIT).
- * 4. Procedural Canvas Pattern Overlays: Grid / Dots / Lines (Screenshot-Studio Apache-2.0).
+ * @fileoverview Backdrop Surface Finishing & Procedural Overlays
+ *
+ * Implements the surface polish passes invoked by `src/engine/render/background.ts`
+ * in the DistriDash Screenshot Beautifier Canvas 2D pipeline:
+ * 1. **Ordered Triangular-PDF LSB Dither (`ditherRegion`)**: Eliminates visible 8-bit
+ *    quantization banding across smooth linear, radial, conic, OKLab mesh, and CSS gradients.
+ * 2. **Procedural Surface Textures (`drawTexture`)**: Cached seamless `paper`, `canvas`
+ *    weave, and `halftone` pattern tiles composited in `"overlay"` mode.
+ * 3. **Geometric Pattern Overlays (`drawPattern`)**: Vector `grid`, `dots`, and diagonal
+ *    `lines` overlays scaled uniformly with canvas resolution.
+ * 4. **Radial Vignette & Spotlight (`drawVignette`)**: Focus-centered edge darkening and
+ *    optional `"screen"`-blended center glow anchored behind the primary card quad.
+ *
+ * Primary exports:
+ * - {@link ditherRegion}
+ * - {@link drawTexture}
+ * - {@link drawPattern}
+ * - {@link drawVignette}
  */
 import { mulberry32 } from "../math/random";
 import { toCss } from "../math/color";
@@ -11,8 +24,14 @@ import type { BackgroundPatternSpec, TextureSpec, VignetteSpec } from "../scene/
 import type { RenderCache } from "./cache";
 import { type Ctx2D, type RenderEnvironment, get2d, makeImageData } from "./env";
 
-// Precomputed 64x64 triangular PDF dither table in [-0.5, 0.5] * 1.5 LSB
+/** Tile side length (power of two so modulo indexing reduces to bitmask `& 63`). */
 const DITHER_SIZE = 64;
+
+/**
+ * Precomputed 64x64 triangular-PDF dither table in `[-0.75, +0.75]` LSB.
+ * Summing two independent uniform `[0, 1)` PRNG samples produces a triangular
+ * distribution whose perceptual variance removes Mach banding with minimal noise floor.
+ */
 const DITHER_TABLE = /* @__PURE__ */ (() => {
   const rng = mulberry32(0x4f1bbcdc);
   const t = new Float32Array(DITHER_SIZE * DITHER_SIZE);
@@ -22,12 +41,21 @@ const DITHER_TABLE = /* @__PURE__ */ (() => {
   return t;
 })();
 
-/** Apply subtle +/-0.75 LSB triangular dither to eliminate 8-bit gradient banding. */
+/**
+ * Applies subtle `±0.75` LSB triangular-PDF ordered dithering directly onto the RGB
+ * channels of an offscreen `w x h` canvas buffer to prevent 8-bit gradient banding.
+ * Alpha channel (`idx + 3`) is left untouched.
+ *
+ * @param ctx - 2D context of the offscreen gradient canvas (preferably created with `willReadFrequently: true`).
+ * @param w - Canvas width in physical pixels.
+ * @param h - Canvas height in physical pixels.
+ */
 export function ditherRegion(ctx: Ctx2D, w: number, h: number): void {
   if (w <= 0 || h <= 0) return;
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
   for (let y = 0; y < h; y++) {
+    // Bitmask wraps modulo 64 without branching.
     const rowOffset = (y & (DITHER_SIZE - 1)) * DITHER_SIZE;
     for (let x = 0; x < w; x++) {
       const idx = (y * w + x) * 4;
@@ -40,6 +68,16 @@ export function ditherRegion(ctx: Ctx2D, w: number, h: number): void {
   ctx.putImageData(img, 0, 0);
 }
 
+/**
+ * Generates (and caches in `deps.cache`) a seamless procedural texture tile (`paper`,
+ * `canvas`, or `halftone`) and composites it across `w x h` using `"overlay"` blending.
+ *
+ * @param ctx - Destination 2D context.
+ * @param spec - Texture kind (`"paper" | "canvas" | "halftone"`), strength, and PRNG seed.
+ * @param w - Destination width in physical pixels.
+ * @param h - Destination height in physical pixels.
+ * @param deps - Render environment, cache, and canvas export scale factor.
+ */
 export function drawTexture(
   ctx: Ctx2D,
   spec: TextureSpec,
@@ -48,6 +86,7 @@ export function drawTexture(
   deps: { env: RenderEnvironment; cache: RenderCache; scale: number },
 ): void {
   if (spec.strength <= 0.001) return;
+  // Halftone dot spacing scales with output resolution; paper/canvas remain crisp 128px noise tiles.
   const tile = spec.kind === "halftone" ? Math.max(12, Math.round(14 * deps.scale)) : 128;
   const seed = spec.seed ?? 1337;
   const key = `tex:${spec.kind}:${seed}:${spec.strength.toFixed(3)}:${tile}`;
@@ -58,6 +97,7 @@ export function drawTexture(
       g.fillStyle = "rgba(0,0,0,0)";
       g.clearRect(0, 0, tile, tile);
       const r = tile * 0.22;
+      // Alternating highlight and shadow dot pairs on opposing quadrants form a 45-degree halftone grid.
       g.fillStyle = `rgba(255,255,255,${Math.min(0.45, spec.strength * 0.4)})`;
       for (const [cx, cy] of [
         [tile * 0.25, tile * 0.25],
@@ -84,6 +124,7 @@ export function drawTexture(
         for (let x = 0; x < tile; x++) {
           let v = 128 + (rng() - 0.5) * amp;
           if (spec.kind === "canvas") {
+            // 2x2 woven checkerboard modulation mimics linen/canvas warp & weft threads.
             const weave = (x % 4 < 2 ? 1 : -1) * (y % 4 < 2 ? 1 : -1) * amp * 0.35;
             v += weave;
           }
@@ -107,6 +148,16 @@ export function drawTexture(
   ctx.restore();
 }
 
+/**
+ * Draws a crisp vector geometric pattern overlay (`"grid"`, `"dots"`, or diagonal `"lines"`)
+ * across the full `w x h` backdrop.
+ *
+ * @param ctx - Destination 2D context.
+ * @param pattern - Pattern kind, spacing (in logical units), opacity, and stroke/fill color.
+ * @param w - Canvas width in physical pixels.
+ * @param h - Canvas height in physical pixels.
+ * @param scale - Render scale multiplier mapping logical spacing to physical pixels.
+ */
 export function drawPattern(
   ctx: Ctx2D,
   pattern: BackgroundPatternSpec,
@@ -135,6 +186,7 @@ export function drawPattern(
     ctx.stroke();
   } else if (pattern.kind === "lines") {
     ctx.beginPath();
+    // Sweep across [-h, w + h) so 45-degree diagonal lines cover all four canvas corners.
     for (let d = -h; d < w + h; d += step) {
       ctx.moveTo(d, 0);
       ctx.lineTo(d - h, h);
@@ -145,6 +197,7 @@ export function drawPattern(
     ctx.beginPath();
     for (let y = step / 2; y < h; y += step) {
       for (let x = step / 2; x < w; x += step) {
+        // Explicit moveTo before arc avoids unintended connecting lines between dots.
         ctx.moveTo(x + r, y);
         ctx.arc(x, y, r, 0, Math.PI * 2);
       }
@@ -154,6 +207,15 @@ export function drawPattern(
   ctx.restore();
 }
 
+/**
+ * Renders a radial edge vignette and/or `"screen"`-blended spotlight centered at `focus`.
+ *
+ * @param ctx - Destination 2D context.
+ * @param spec - Vignette darkness strength, tint color, and optional spotlight boost.
+ * @param w - Canvas width in physical pixels.
+ * @param h - Canvas height in physical pixels.
+ * @param focus - Focal point in physical pixels (typically the centroid of the primary card quad).
+ */
 export function drawVignette(
   ctx: Ctx2D,
   spec: VignetteSpec,

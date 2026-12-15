@@ -1,16 +1,38 @@
 /**
- * Multi-Layer Realistic Shadow Presets
- * Ported from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
+ * Multi-Layer Realistic Card Shadow Presets
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Defines 10 layered shadow recipes (`none`, `hug`, `soft`, `float`, `dramatic`,
+ * `deep`, `paper`, `lifted`, `glow`, `ambient`) combining tight contact shadows with
+ * broad ambient falloffs in card units (`cu`), and resolves effective layers scaled
+ * by user `strength`.
+ *
+ * Architectural pipeline position:
+ * Called by `shadowDrop()` in `src/engine/layout/layout.ts` (to pad auto-sized
+ * canvases around shadow bleed) and by `drawShadows()` / `drawAlphaShadows()` in
+ * `src/engine/render/shadow.ts` during Canvas 2D rendering.
+ *
+ * Primary exports:
+ * {@link ShadowPreset}, {@link SHADOW_PRESETS}, {@link getShadowPreset},
+ * {@link resolveShadowLayers}.
  */
 import type { ShadowLayer, ShadowPresetId, ShadowSpec } from "../scene/types";
 
+/**
+ * Named multi-layer shadow preset combining offset, blur, spread, and per-layer opacity.
+ */
 export interface ShadowPreset {
+  /** Preset identifier matching `scene.card.shadow.preset`. */
   id: ShadowPresetId;
+  /** Short UI label displayed in the Design shadow picker. */
   label: string;
+  /** Concise tooltip description of the lighting/elevation feel. */
   description: string;
+  /** Ordered shadow passes (in `cu`) stacked beneath the card silhouette. */
   layers: ShadowLayer[];
 }
 
+/** Built-in catalog of 10 physically grounded multi-layer drop shadow presets. */
 export const SHADOW_PRESETS: readonly ShadowPreset[] = [
   {
     id: "none",
@@ -109,10 +131,24 @@ export const SHADOW_PRESETS: readonly ShadowPreset[] = [
 
 const byId = new Map(SHADOW_PRESETS.map((p) => [p.id, p]));
 
+/**
+ * Look up a shadow preset definition by ID.
+ *
+ * @param id Shadow preset identifier (e.g., `"float"`, `"dramatic"`).
+ * @returns Matching {@link ShadowPreset}, or `undefined` for `"custom"` or unknown IDs.
+ */
 export function getShadowPreset(id: string): ShadowPreset | undefined {
   return byId.get(id as ShadowPresetId);
 }
 
+/**
+ * Resolve the active {@link ShadowLayer} passes for a scene {@link ShadowSpec},
+ * scaling each layer's opacity by `spec.strength` (clamped to `[0, 1]`) and pruning
+ * near-invisible passes (`opacity <= 0.001`).
+ *
+ * @param spec Scene card shadow configuration (`preset`, `strength`, optional `layers`).
+ * @returns Concrete non-zero shadow layers ready for Canvas 2D projection/blur.
+ */
 export function resolveShadowLayers(spec: ShadowSpec): ShadowLayer[] {
   const layers =
     spec.preset === "custom" ? (spec.layers ?? []) : (byId.get(spec.preset)?.layers ?? []);

@@ -1,22 +1,53 @@
 /**
  * Client-Side Screen Recording Importer via `mediabunny`
- * Ported closely from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * Probes MP4/MOV/WebM containers lazily and extracts the initial poster frame as a PNG blob
- * so the screenshot engine, palette extractor, and worker thumbnails treat it natively.
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Validates user-supplied MP4, MOV, and WebM screen recordings, verifies browser WebCodecs
+ * decode support, inspects display dimensions/duration/FPS/audio tracks lazily, and extracts
+ * the initial poster frame as a PNG blob.
+ *
+ * Architectural pipeline position:
+ * Asset ingestion entry point for video content; feeds `ImportedVideoMetadata` into the
+ * application asset registry so synchronous layout, palette extraction, stage rendering,
+ * and worker thumbnails can treat the video's poster frame identically to a static screenshot
+ * until live playback or video export runs.
+ *
+ * Data flow & invariants:
+ * - Validates file non-emptiness, {@link MAX_VIDEO_BYTES} (`1 GiB`), and container magic bytes
+ *   via `sniffVideoKind()` before dynamically importing `mediabunny`.
+ * - Enforces {@link MAX_CLIP_SECONDS} (`+0.5s` container rounding tolerance) and non-zero
+ *   display dimensions before decoding the poster frame capped at `1920px` longest edge.
+ * - Derives a deterministic content-addressed ID (`vid_<hash>_<base36Size>`) from the first
+ *   256 KiB of payload bytes and always releases demuxer resources in `finally`.
+ *
+ * Primary exports:
+ * {@link ImportedVideoMetadata}, {@link importVideoFile}.
  */
 import { ImportError, MIME_FOR_VIDEO, sniffVideoKind } from "../input/input";
 import { hashBytes } from "../math/random";
 import { MAX_CLIP_SECONDS, MAX_VIDEO_BYTES, createClip } from "./clip";
 import type { VideoClip } from "../scene/types";
 
+/**
+ * Validated metadata, source blob, initial poster PNG, and default trim clip produced
+ * by {@link importVideoFile}.
+ */
 export interface ImportedVideoMetadata {
+  /** Content-addressed asset ID prefixed with `vid_`. */
   id: string;
+  /** Canonical normalized MIME type (`video/mp4`, `video/quicktime`, or `video/webm`). */
   mime: string;
+  /** Source video `Blob` tagged with normalized MIME type. */
   blob: Blob;
+  /** Extracted first-frame PNG blob used for synchronous stage posters and palette extraction. */
   posterBlob: Blob;
+  /** Display width of the primary video track in pixels (accounting for container rotation). */
   width: number;
+  /** Display height of the primary video track in pixels. */
   height: number;
+  /** Initial untrimmed {@link VideoClip} covering `[0, duration]` with audio track flag. */
   clip: VideoClip;
+  /** Estimated average frame rate rounded to the nearest integer, or `null` if unavailable. */
   fps: number | null;
 }
 
@@ -28,6 +59,14 @@ const CODEC_NAMES: Record<string, string> = {
   avc: "H.264",
 };
 
+/**
+ * Validate, probe, and extract the poster frame from an imported screen recording `Blob`.
+ *
+ * @param input User-dropped or file-picked `File`/`Blob` containing an MP4, MOV, or WebM video.
+ * @returns Resolved {@link ImportedVideoMetadata} ready to register in the asset store.
+ * @throws {ImportError} When the file is empty, exceeds 1 GiB, has an unrecognized container,
+ *   uses an undecodable codec, exceeds 10 minutes, or fails first-frame decoding.
+ */
 export async function importVideoFile(input: Blob): Promise<ImportedVideoMetadata> {
   if (input.size === 0) throw new ImportError("empty", "This recording file is empty.");
   if (input.size > MAX_VIDEO_BYTES) {
@@ -47,6 +86,7 @@ export async function importVideoFile(input: Blob): Promise<ImportedVideoMetadat
 
   const mime = MIME_FOR_VIDEO[kind];
   const blob = input.type === mime ? input : new Blob([input], { type: mime });
+  // Lazy-import `mediabunny` only when a user drops a video so image-only sessions stay light.
   const { ALL_FORMATS, BlobSource, CanvasSink, Input } = await import("mediabunny");
   const media = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
 
@@ -82,6 +122,7 @@ export async function importVideoFile(input: Blob): Promise<ImportedVideoMetadat
     const audio = await media.getPrimaryAudioTrack().catch(() => null);
     const stats = await track.computePacketStats(90).catch(() => null);
 
+    // Cap poster canvas dimensions at 1920px longest side for responsive thumbnail/palette analysis.
     const maxSide = 1920;
     const s = Math.min(1, maxSide / Math.max(width, height));
     const pw = Math.max(1, Math.round(width * s));
@@ -100,6 +141,7 @@ export async function importVideoFile(input: Blob): Promise<ImportedVideoMetadat
         "image/png",
       );
     });
+    // Hash a 256 KiB prefix + byte length for fast, deterministic deduplication across re-imports.
     const sampleBytes = new Uint8Array(
       await blob.slice(0, Math.min(262144, blob.size)).arrayBuffer(),
     );

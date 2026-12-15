@@ -1,20 +1,46 @@
 /**
  * Interactive 2D Tilt Joystick & Miniature 3x3 Snap / Tilt Stage Preview
- * Adapted from Screenshot Studio `tilt-joystick.tsx` & `RightSettingsPanel.tsx`
- * (Apache 2.0 License), styled cleanly in ShotCandy's tactile stone-well UI.
+ *
+ * Architectural Role:
+ * Direct-manipulation spatial controls used in the Frame & 3D left-rail tab of
+ * DistriDash Screenshot Beautifier. Translates 2D pointer drags and keyboard nudges
+ * into `Tilt3D` (`rotateX`, `rotateY`) and `Transform2D` (`offsetX`, `offsetY`) values
+ * consumed by the scene projective homography pipeline.
+ *
+ * Coordinate Conventions:
+ * - `rotateX` (pitch): Positive values tilt the top edge away (drag upward = `-dy` -> `+rotateX`).
+ * - `rotateY` (yaw): Positive values turn toward the right (drag rightward = `+dx` -> `+rotateY`).
+ * - `offsetX` / `offsetY`: Normalized card shifts clamped to `[-0.4, 0.4]`, snapping to a 3x3 grid
+ *   at `{-0.18, 0, 0.18}` when within `0.04` normalized units.
+ *
+ * Primary Exports:
+ * - `TiltJoystickProps`, `TiltJoystick`, `TransformPreviewProps`, `TransformPreview`
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 
+/**
+ * Props accepted by the circular `TiltJoystick` control.
+ */
 export interface TiltJoystickProps {
+  /** Current 3D pitch angle in degrees. */
   rotateX: number;
+  /** Current 3D yaw angle in degrees. */
   rotateY: number;
+  /** Callback fired on drag or arrow-key changes with rounded `(rotateX, rotateY)` degrees. */
   onChange: (rotateX: number, rotateY: number) => void;
+  /** Callback fired on double-click, `0`/`Escape`, or clicking the reset button. */
   onReset: () => void;
+  /** Maximum angular deflection in degrees along either axis (default `35`). */
   maxAngle?: number;
+  /** Circular pad diameter in CSS pixels (default `112`). */
   size?: number;
 }
 
+/**
+ * Circular tactile 2D joystick pad controlling 3D pitch (`rotateX`) and yaw (`rotateY`).
+ * Clamps pointer travel to a circular travel radius (`size / 2 - 12`) and draws a live vector line.
+ */
 export function TiltJoystick({
   rotateX,
   rotateY,
@@ -28,6 +54,7 @@ export function TiltJoystick({
 
   const radius = size / 2 - 12;
   const knobX = Math.max(-radius, Math.min(radius, (rotateY / maxAngle) * radius));
+  // Invert vertical axis so positive pitch (`rotateX > 0`) maps upward on the pad.
   const knobY = Math.max(-radius, Math.min(radius, (-rotateX / maxAngle) * radius));
 
   const updateFromClient = useCallback(
@@ -39,6 +66,7 @@ export function TiltJoystick({
       const cy = rect.top + rect.height / 2;
       let dx = clientX - cx;
       let dy = clientY - cy;
+      // Project points outside the circular boundary back onto the pad perimeter.
       const dist = Math.hypot(dx, dy);
       if (dist > radius) {
         dx = (dx / dist) * radius;
@@ -182,6 +210,7 @@ export function TiltJoystick({
   );
 }
 
+/** Magnetic 3x3 normalized offset grid targets rendered in `Snap 3×3` mode. */
 const SNAP_POINTS: readonly { x: number; y: number }[] = [
   { x: -0.18, y: -0.18 },
   { x: 0, y: -0.18 },
@@ -194,21 +223,34 @@ const SNAP_POINTS: readonly { x: number; y: number }[] = [
   { x: 0.18, y: 0.18 },
 ];
 
+/**
+ * Props accepted by the interactive `TransformPreview` miniature 3D card stage box.
+ */
 export interface TransformPreviewProps {
+  /** Pitch angle in degrees. */
   rotateX: number;
+  /** Yaw angle in degrees. */
   rotateY: number;
+  /** Roll angle in degrees. */
   rotateZ: number;
+  /** Perspective strength factor mapped onto CSS `perspective` for the miniature card. */
   perspective: number;
+  /** Normalized horizontal card offset (`-0.4`..`0.4`). */
   offsetX: number;
+  /** Normalized vertical card offset (`-0.4`..`0.4`). */
   offsetY: number;
+  /** Uniform 2D scale factor applied to the miniature card preview. */
   scale: number;
+  /** Callback invoked during `Drag Tilt` mode or double-click reset. */
   onChangeTilt: (rotateX: number, rotateY: number) => void;
+  /** Callback invoked during `Snap 3×3` mode or double-click recenter. */
   onChangeOffset: (offsetX: number, offsetY: number) => void;
 }
 
 /**
  * Interactive 2D/3D Miniature Stage Box:
- * Switch between **Snap Offset (3×3 Magnetic Grid)** and **Direct 3D Tilt** drag.
+ * Switch between **Snap 3×3 (Magnetic Offset Grid)** and **Drag Tilt (3D Pitch/Yaw)** drag.
+ * Double-clicking resets the active drag dimension back to origin `(0, 0)`.
  */
 export function TransformPreview({
   rotateX,
@@ -238,6 +280,7 @@ export function TransformPreview({
       if (dragMode === "offset") {
         let nx = Math.max(-0.4, Math.min(0.4, startRef.current.oX + dxNorm * 0.85));
         let ny = Math.max(-0.4, Math.min(0.4, startRef.current.oY + dyNorm * 0.85));
+        // Magnetic snap when dragging within 0.04 normalized units of a 3x3 grid point.
         let hit: string | null = null;
         for (const pt of SNAP_POINTS) {
           if (Math.abs(nx - pt.x) < 0.04 && Math.abs(ny - pt.y) < 0.04) {

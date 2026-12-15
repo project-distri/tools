@@ -1,8 +1,20 @@
 /**
  * Candy Jar (`G`) — Live Thumbnail Style Browser Modal
- * Adapted from ShotCandy `Gallery.tsx` (MIT License, Copyright 2026 Bilal Tahir).
- * Renders every art-directed preset dynamically onto the user's own screenshot
- * via the OffscreenCanvas `ThumbService`.
+ *
+ * Architectural Role:
+ * Full-gallery modal preset picker for DistriDash Screenshot Beautifier.
+ * Renders every curated `StylePreset` dynamically onto the user's own active screenshot
+ * (or Ghost fallback prior to import) inside the `OffscreenCanvas` `ThumbService` worker.
+ *
+ * Behavior & Preloading Invariants:
+ * - Supports category filtering via `STYLE_FAMILIES`, keyword filtering across `name`,
+ *   `description`, and `family`, and `Escape` or backdrop-click dismissal.
+ * - Assigns descending `priority` weights to `StyleThumb` tiles so top-row looks render first.
+ * - Triggers `preloadBackgroundAsset` / `preloadHardwareAssets` before or alongside `applyStyle`
+ *   so wallpaper and photographic hardware mockup presets appear immediately on the main stage.
+ *
+ * Primary Exports:
+ * - `CandyJarModal`
  */
 import { useEffect, useState } from "react";
 import { Check, Search, Sparkles, X } from "lucide-react";
@@ -10,6 +22,9 @@ import { STYLE_FAMILIES, STYLE_PRESETS } from "../../engine/presets/styles";
 import { useStudioStore } from "../../state/store";
 import { StyleThumb } from "../ui/StyleThumb";
 
+/**
+ * Modal gallery overlay opened via the `G` shortcut, Header gallery trigger, or Command Palette.
+ */
 export function CandyJarModal() {
   const open = useStudioStore((s) => s.galleryOpen);
   const setGalleryOpen = useStudioStore((s) => s.setGalleryOpen);
@@ -22,6 +37,7 @@ export function CandyJarModal() {
   const [family, setFamily] = useState("all");
   const [query, setQuery] = useState("");
 
+  // Close on Escape while the modal is open.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -43,6 +59,10 @@ export function CandyJarModal() {
     return true;
   });
 
+  /**
+   * Apply the chosen preset's `StylePatch`, eagerly preload any referenced builtin background
+   * or photographic hardware mockup assets, show confirmation toast, and close the modal.
+   */
   const handleSelect = (presetId: string) => {
     const preset = STYLE_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;

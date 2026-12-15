@@ -1,6 +1,24 @@
 /**
- * Interactive Stage Motion & Video Recording Timeline Scrubber Bar
- * Shown cleanly at the bottom of Stage when Motion Mode or a Screen Recording is active.
+ * @file Stage Motion & Video Recording Timeline Scrubber (`Timeline.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Floating pill playback bar positioned at the bottom of `StageShell` whenever `motion`
+ *   mode or an imported screen recording clip is active. Provides play/pause toggling,
+ *   pointer-captured frame scrubbing, `MM:SS` timestamp readout, and audio mute control.
+ *
+ * Architectural Pipeline Position:
+ *   Reads active clip metadata and total timeline length via `sceneClip`,
+ *   `timelineDuration`, and `formatClipTime` (`engine/video/clip`), and dispatches
+ *   `onSeek` / `onTogglePlay` events upward to `StageShell` and `muted` state updates
+ *   directly into `useStudioStore`.
+ *
+ * Invariants:
+ *   - `onPointerDown` stops propagation on the root container so scrubbing the timeline
+ *     never clears Stage annotation selection or starts Stage panning.
+ *   - Scrub positions quantize to a `30fps` grid (`Math.round(ratio * totalDur * 30) / 30`).
+ *
+ * Primary Exports:
+ *   - `StageTimeline`: Bottom-of-stage transport and scrubber widget.
  */
 import { Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { useRef } from "react";
@@ -11,6 +29,13 @@ import {
 } from "../../engine/video/clip";
 import { useStudioStore } from "../../state/store";
 
+/**
+ * Floating timeline playback and scrub bar rendered inside `StageShell`.
+ *
+ * @param props.currentTime - Current playhead offset in seconds.
+ * @param props.onSeek - Callback invoked with the quantized target timestamp (seconds).
+ * @param props.onTogglePlay - Callback invoked to toggle animation/video playback.
+ */
 export function StageTimeline({
   currentTime,
   onSeek,
@@ -30,6 +55,7 @@ export function StageTimeline({
   const totalDur = timelineDuration(scene);
   const pct = Math.max(0, Math.min(1, currentTime / Math.max(0.01, totalDur)));
 
+  /** Converts a pointer X coordinate along the scrubber track into a 30fps-quantized seek time. */
   const seekFromClientX = (clientX: number) => {
     const r = trackRef.current?.getBoundingClientRect();
     if (!r) return;

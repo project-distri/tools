@@ -1,7 +1,22 @@
 /**
  * Contrast-Guarded OKLCH Auto-Beautify Looks & Smart Shuffle Engine
- * Synthesizes Screenshot-Studio `auto-beautify/recipes.ts` (`guardContrast` with
- * MIN_EDGE_CONTRAST = 0.15, 6 ranked looks) with ShotCandy `shuffle.ts` (MIT).
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Combines two complementary styling workflows driven by perceptual OKLab/OKLCH metrics:
+ * 1. **Auto-Beautify Looks (`generateBeautifyLooks`)**: Produces 6 ranked one-click look
+ *    patches (`vivid`, `curated`, `duotone`, `pastel`, `midnight`, `complement`) tailored
+ *    to the screenshot's lightness, transparency, aspect ratio, and border tone, guarded
+ *    by {@link guardContrast} (`MIN_EDGE_CONTRAST = 0.15`) so borders never visually melt.
+ * 2. **Smart Shuffle (`shuffleScene`)**: Deterministically varies style preset, palette-matched
+ *    or curated backdrop, 3D pose, window frame, and luminance-paired shadow from a seed.
+ *
+ * Architectural pipeline position:
+ * Consumed by `store.ts` (Auto-Beautify actions & Shuffle button) and UI look strips.
+ *
+ * Primary exports:
+ * {@link BeautifyRecipe}, {@link MIN_EDGE_CONTRAST}, {@link BeautifyLook},
+ * {@link guardContrast}, {@link generateBeautifyLooks}, {@link paletteIsLively},
+ * {@link fillDominantColor}, {@link ShuffleOptions}, {@link shuffleScene}.
  */
 import type { EnginePalette } from "../assets/types";
 import { colorToOklch, isDark, oklchToHex } from "../math/color";
@@ -10,6 +25,7 @@ import type { BackgroundFill, Scene, StylePatch } from "../scene/types";
 import type { Palette } from "./extract";
 import { NEUTRAL_PALETTE, resolveAutoFill } from "./suggest";
 
+/** Named auto-beautify recipe identifiers ranked dynamically by screenshot brightness. */
 export type BeautifyRecipe =
   | "vivid"
   | "curated"
@@ -18,14 +34,22 @@ export type BeautifyRecipe =
   | "midnight"
   | "complement";
 
+/** Minimum allowed OKLab lightness delta `|bgL - edgeL|` before {@link guardContrast} shifts stops. */
 export const MIN_EDGE_CONTRAST = 0.15;
 const CONTRAST_TARGET = 0.18;
 const NEUTRAL_ACCENT = { L: 0.6, C: 0.14, h: 265 };
 
+/**
+ * Generated auto-beautify look card with a fast CSS swatch preview and non-destructive {@link StylePatch}.
+ */
 export interface BeautifyLook {
+  /** Recipe discriminator. */
   id: BeautifyRecipe;
+  /** Human-readable look name displayed in the UI strip. */
   name: string;
+  /** CSS `linear-gradient` or layered `radial-gradient` preview string for instant swatches. */
   previewCss: string;
+  /** Style-only patch adjusting canvas padding, background fill, card radius, and shadow. */
   patch: StylePatch;
 }
 
@@ -38,6 +62,7 @@ const RECIPE_NAMES: Record<BeautifyRecipe, string> = {
   complement: "Complement",
 };
 
+// Light shots rank vivid/curated/duotone before dark midnight; dark shots surface pastel earlier.
 const RANKING: Record<"light" | "dark", BeautifyRecipe[]> = {
   light: ["vivid", "curated", "duotone", "midnight", "pastel", "complement"],
   dark: ["vivid", "pastel", "curated", "duotone", "complement", "midnight"],
@@ -57,11 +82,16 @@ function averageL(stops: { L: number }[]): number {
 
 /**
  * Shift every gradient stop's OKLab lightness away from `referenceL` when the
- * backdrop would visually melt into the screenshot's border (`|bgL - refL| < 0.15`).
+ * backdrop would visually melt into the screenshot's border (`|bgL - referenceL| < 0.15`).
+ *
+ * @param spec Candidate gradient specification in OKLCH coordinates.
+ * @param referenceL Reference OKLab lightness `L` of the screenshot's border ring `[0..1]`.
+ * @returns Original `spec` if contrast suffices, otherwise a lightness-shifted gradient spec.
  */
 export function guardContrast(spec: LchGradientSpec, referenceL: number): LchGradientSpec {
   const bgL = averageL(spec.stops);
   if (Math.abs(bgL - referenceL) >= MIN_EDGE_CONTRAST) return spec;
+  // Push toward darker backdrop on light-edged shots and lighter backdrop on dark-edged shots.
   const target = referenceL >= 0.5 ? referenceL - CONTRAST_TARGET : referenceL + CONTRAST_TARGET;
   const shift = target - bgL;
   return {
@@ -144,6 +174,14 @@ function buildRecipeSpec(
   }
 }
 
+/**
+ * Generate 6 contrast-guarded OKLCH auto-beautify looks ranked specifically for the
+ * active screenshot's brightness, transparency, and aspect ratio.
+ *
+ * @param palette Extracted {@link Palette} or {@link EnginePalette} (defaults to {@link NEUTRAL_PALETTE}).
+ * @param shotAspect Natural `width / height` aspect ratio of the screenshot (default `1.6`).
+ * @returns Six ranked {@link BeautifyLook} presets ready for preview and one-click application.
+ */
 export function generateBeautifyLooks(
   palette: Palette | EnginePalette | null | undefined,
   shotAspect = 1.6,
@@ -156,6 +194,7 @@ export function generateBeautifyLooks(
   const referenceL = edgeL;
   const vibLch = colorToOklch(p.vibrant);
   const accent = p.achromatic ? NEUTRAL_ACCENT : vibLch;
+  // Transparent PNG cutouts drop rounded card corners (`radius: 0`) and receive generous padding.
   const cutout = (full.transparency ?? 0) > 0.2;
   const tall = shotAspect < 0.75;
   const radius = cutout ? 0 : tall ? 22 : 14;
@@ -221,6 +260,7 @@ export function generateBeautifyLooks(
   });
 }
 
+/** Deterministic Mulberry32 PRNG seeded with a 32-bit unsigned integer. */
 function rng(seed: number): () => number {
   let a = seed >>> 0 || 1;
   return () => {
@@ -232,6 +272,7 @@ function rng(seed: number): () => number {
   };
 }
 
+/** Sample one item from a weighted `(value, weight)` tuple list using PRNG `r`. */
 function pick<T>(r: () => number, items: readonly (readonly [T, number])[]): T {
   const total = items.reduce((s, [, w]) => s + w, 0);
   let x = r() * total;
@@ -241,12 +282,27 @@ function pick<T>(r: () => number, items: readonly (readonly [T, number])[]): T {
   return items[items.length - 1]![0];
 }
 
+/**
+ * Determine whether `p` contains a vivid enough accent (`C >= 0.1`, `L in [0.45, 0.9]`)
+ * to generate compelling palette-matched backgrounds during smart shuffle.
+ *
+ * @param p Extracted palette or `null`/`undefined`.
+ * @returns `true` if `p` is chromatic with a lively vibrant swatch.
+ */
 export function paletteIsLively(p: EnginePalette | null | undefined): boolean {
   if (!p || p.achromatic) return false;
   const v = colorToOklch(p.vibrant);
   return v.C >= 0.1 && v.L >= 0.45 && v.L <= 0.9;
 }
 
+/**
+ * Return a single representative CSS color string for `fill` (used to decide whether
+ * a shuffled backdrop is dark or light when pairing drop shadows).
+ *
+ * @param fill Scene background fill.
+ * @param palette Optional screenshot palette used to resolve `"auto"` fills.
+ * @returns Representative CSS color string, or `null` for `"css"` / `"image"` / `"none"` fills.
+ */
 export function fillDominantColor(
   fill: BackgroundFill,
   palette: EnginePalette | null | undefined = null,
@@ -267,15 +323,31 @@ export function fillDominantColor(
   }
 }
 
+/** Inputs supplied to {@link shuffleScene} for deterministic style exploration. */
 export interface ShuffleOptions {
+  /** Deterministic PRNG seed (incremented on each Shuffle click). */
   seed: number;
+  /** Natural screenshot pixel dimensions (`null` falls back to 16:10 landscape orientation). */
   size: { width: number; height: number } | null;
+  /** Extracted screenshot palette used when choosing palette-matched auto fills. */
   palette: EnginePalette | null | undefined;
+  /** Curated backdrop fills eligible for random background swaps. */
   curatedFills: readonly { label: string; fill: BackgroundFill }[];
+  /** Candidate {@link StylePreset}-shaped entries to sample from. */
   presets: readonly { id: string; name: string; suits?: string; patch: StylePatch }[];
+  /** Currently active style preset ID, excluded when alternative presets exist. */
   currentStyleId?: string | null;
 }
 
+/**
+ * Deterministically generate a fresh, orientation-appropriate studio composition from `scene`
+ * by picking a compatible style preset, optionally swapping the backdrop, applying a tasteful
+ * 3D pose or window frame (when not using a device frame), and pairing light/dark shadows.
+ *
+ * @param scene Current scene graph (content, canvas size, and annotations remain untouched).
+ * @param opts Seed, image dimensions, palette, curated fills, and style preset pool.
+ * @returns Next {@link Scene}, chosen `styleId`, and human-readable toast `summary`.
+ */
 export function shuffleScene(
   scene: Scene,
   opts: ShuffleOptions,
@@ -284,6 +356,7 @@ export function shuffleScene(
   const ratio = opts.size ? opts.size.height / Math.max(1, opts.size.width) : 0.625;
   const orientation = ratio >= 1.6 ? "portrait" : ratio >= 1.15 ? "tablet" : "landscape";
 
+  // Filter presets to those compatible with the active shot's aspect orientation.
   let pool = opts.presets.filter((p) => {
     if (p.id === opts.currentStyleId) return false;
     const s = p.suits ?? "any";
@@ -302,6 +375,7 @@ export function shuffleScene(
   const isDevice = ["phone", "tablet", "laptop"].includes(next.card.frame.id) || next.card.frame.id.startsWith("hw:");
   const hasWallpaper = next.background.fill.kind === "image";
 
+  // Preserve photographic/mesh wallpaper styles intact; otherwise vary gradient or palette-matched fills.
   if (!hasWallpaper && opts.curatedFills.length > 0) {
     const mode = pick(r, [
       ["keep", 4],
@@ -331,6 +405,7 @@ export function shuffleScene(
     next.card.tilt.rotateY !== 0 ||
     (next.canvas.bleed ?? 0) > 0;
 
+  // Add subtle 3D tilt or edge-peek framing only on flat, non-device cards.
   if (!alreadyTilted && !isDevice) {
     const pose = pick(r, [
       ["flat", 4],
@@ -363,6 +438,7 @@ export function shuffleScene(
     next = { ...next, card: { ...next.card, frame: { ...next.card.frame, id: fId, theme: "auto" } } };
   }
 
+  // Pair shadow intensity with the dominant luminance of the resolved backdrop.
   const dom = fillDominantColor(next.background.fill, opts.palette);
   const darkBg = dom ? isDark(dom) : false;
   const shPreset = darkBg

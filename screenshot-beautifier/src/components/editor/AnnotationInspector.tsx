@@ -1,6 +1,23 @@
 /**
- * Left-Rail Contextual Annotation, 5-Mode Privacy Redaction, OCR & Editorial Caption Controls
- * Adapted cleanly from ShotCandy `AnnotationInspector.tsx` (MIT) and Screenshot Studio `BlurWorkspace.tsx` (Apache 2.0).
+ * Left-Rail Contextual Annotation, 5-Mode Privacy Redaction, Local OCR & Editorial Caption Controls
+ *
+ * Architectural Role:
+ * Renders contextual property inspectors in the left control rail (`Design` tab) for the
+ * currently selected stage markup or armed annotation tool, plus the `CaptionTray` editorial
+ * headline/subhead controls.
+ *
+ * Supported Annotation Kinds & Behavior:
+ * - `text`: Text content, font family (`ANNOTATION_FONTS`), size (`cu` canvas units), color, and pill backdrop.
+ * - `arrow`: Head style (`triangle`, `open`, `dot`, `none`), Bezier curvature (`-100%..100%`), stroke width, color.
+ * - `rect`: Highlight style (`outline`, `highlight`, `spotlight`, `fill`), corner radius, stroke width, color.
+ * - `redact`: Irreversible 5-mode pixel redaction (`mosaic`, `blur`, `frosted`, `box`, `solid`) with
+ *   `rectangle`/`ellipse` masks and 1-click local browser OCR secret scanning (`scanScreenshotSecrets`).
+ *   Redactions bake directly into card pixels prior to 3D tilt/export so underlying pixels cannot leak.
+ * - `step`: Numbered callout badge (`1..99`), diameter (`cu`), and color.
+ * - `loupe`: Circular magnification lens (`1.4x..4.0x`), normalized radius (`6%..32%`), and border color.
+ *
+ * Primary Exports:
+ * - `AnnotationInspectorTray`, `CaptionTray`
  */
 import { useState } from "react";
 import {
@@ -22,8 +39,10 @@ import { getLoadedAsset } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { CandySlider, SectionTray, Segmented } from "../ui/Controls";
 
+/** Curated color swatches shared across text, arrow, highlight, solid redaction, step, and loupe inspectors. */
 const ANN_SWATCHES = ["#ff4f7b", "#ffb020", "#10b981", "#3b82f6", "#8b5cf6", "#18181b", "#ffffff"];
 
+/** Five irreversible pixel redaction algorithms evaluated on card pixels prior to 3D tilt. */
 const REDACT_MODES: readonly { id: RedactStyle; label: string }[] = [
   { id: "mosaic", label: "Mosaic" },
   { id: "blur", label: "Blur" },
@@ -32,6 +51,11 @@ const REDACT_MODES: readonly { id: RedactStyle; label: string }[] = [
   { id: "solid", label: "Solid" },
 ];
 
+/**
+ * Contextual left-rail tray for editing selected annotations, running local OCR secret scanning,
+ * and managing z-order/deletion across all markups on the active scene.
+ * Renders `null` when no annotation is selected, `activeTool === "select"`, and no annotations exist.
+ */
 export function AnnotationInspectorTray() {
   const scene = useStudioStore((s) => s.scene);
   const selection = useStudioStore((s) => s.selection);
@@ -48,6 +72,10 @@ export function AnnotationInspectorTray() {
 
   const selected = scene.annotations.find((a) => a.id === selection) ?? null;
 
+  /**
+   * Scan the active screenshot locally in a Web Worker for sensitive text (emails, IPs,
+   * phone numbers, API tokens) and append mosaic `RedactAnnotation` overlays aligned to `effectiveCrop`.
+   */
   const handleOcrScan = async () => {
     const c = scene.content;
     if (c.kind !== "image" || !c.assetId || scanningOcr) return;
@@ -61,6 +89,7 @@ export function AnnotationInspectorTray() {
     setScanningOcr(true);
     pushToast("Scanning screenshot text privately via local OCR...", "info");
     try {
+      // Map OCR bounding boxes against the currently visible crop rectangle so redactions align inside frames.
       const { crop } = effectiveCrop(c, { width: loaded.width, height: loaded.height }, scene.card.frame.id);
       const { annotations: found } = await scanScreenshotSecrets(
         img,
@@ -516,7 +545,10 @@ export function AnnotationInspectorTray() {
   );
 }
 
-/** Editorial Headline & Subhead Block Tray (positioned cleanly above the card inside Design tab) */
+/**
+ * Editorial Headline & Subhead Block Tray positioned inside the Design tab.
+ * Controls `scene.caption` (`enabled`, `headline`, `subhead`, `align`, `color`, `size`).
+ */
 export function CaptionTray() {
   const caption = useStudioStore((s) => s.scene.caption);
   const updateScene = useStudioStore((s) => s.updateScene);
@@ -612,6 +644,7 @@ export function CaptionTray() {
   );
 }
 
+/** Compact circular color swatch row shared across annotation property inspectors. */
 function ColorRow({ value, onPick }: { value: string; onPick: (hex: string) => void }) {
   return (
     <div className="flex items-center gap-1.5 pt-0.5">

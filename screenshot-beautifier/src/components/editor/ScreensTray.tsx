@@ -1,7 +1,24 @@
 /**
- * Left-Rail Multi-Screen Composition Tray
- * Hosts layout arrangements (Side by Side, Overlap, Hero+2, Cascade, Fan, Grid),
- * screen count picker, arrangement spacing/angle sliders, and per-slot image controls.
+ * @file Left-Rail Multi-Screen Composition Inspector (`ScreensTray.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Hosts the multi-screen group configuration UI inside `LeftRailContent` when a
+ *   multi-screen arrangement is active: layout selector cards (Side by Side, Overlap,
+ *   Hero + 2, Cascade, Fan Out, Showcase Grid), variable screen-count stepper, dynamic
+ *   layout parameters (spacing/overlap/angle), batch upload, and per-slot swap/clear actions.
+ *
+ * Architectural Pipeline Position:
+ *   Queries layout definitions and resolved parameters from `engine/scene/layouts`
+ *   (`activeLayout`, `resolveParams`) and slot slices from `engine/scene/slots`
+ *   (`screenCount`, `shownScreens`), delegating mutations to `useStudioStore`.
+ *
+ * Invariants:
+ *   - Subscribes to `assetsVersion` (`void assetsVersion`) so per-slot asset dimensions
+ *     refresh immediately after asynchronous `fillGroupSlot` / `importFiles` decoding.
+ *   - Renders variable screen-count controls only when `def.max > def.min`.
+ *
+ * Primary Exports:
+ *   - `ScreensTray`: Multi-screen composition inspector component.
  */
 import { ArrowLeftRight, ImagePlus, LayoutGrid, Trash2, Upload } from "lucide-react";
 import { useRef } from "react";
@@ -13,6 +30,9 @@ import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { CandySlider } from "../ui/Controls";
 
+/**
+ * Left-rail inspector panel for managing multi-screen layouts, parameters, and slots.
+ */
 export function ScreensTray() {
   const scene = useStudioStore((s) => s.scene);
   const assetsVersion = useStudioStore((s) => s.assetsVersion);
@@ -34,6 +54,7 @@ export function ScreensTray() {
   const screens = shownScreens(scene);
   const params = def ? resolveParams(def, scene.layout) : null;
   const assets = getEngineAssetResolver();
+  // Read assetsVersion so slot dimensions re-render once image assets finish decoding
   void assetsVersion;
 
   return (

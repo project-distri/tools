@@ -1,8 +1,31 @@
 /**
- * Left Control Rail (Primary Editing Controls on the Left Side)
- * Directly hosts Layout, Fit/Anchor/Bleed, Shadows, Stacks, Floor Reflections,
- * Frames, 3D Warp Sliders, 50+ Magic Mesh/Gradient/Wallpaper Presets,
- * Grain, Procedural Patterns (Grid/Dots/Lines), Textures & 8 Image Filters.
+ * @file Left Control Rail (`LeftRail.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Primary left-hand inspector sidebar hosting all styling, framing, 3D perspective,
+ *   backdrop, and post-processing controls alongside specialized sub-inspectors for
+ *   App Store sets, Batch queues, Motion timelines, Post cards, Code snippets, and
+ *   Multi-Screen groups.
+ *
+ * Architectural Pipeline Position:
+ *   Subscribes to `useStudioStore` (`mode`, `leftTab`, `scene`, `assetsVersion`) and
+ *   dispatches field-level patches (`setSceneField`, `updateScene`, `applyStyle`) with
+ *   coalescing keys (`pad`, `radius`, `scale`, `tilt-joy`, `grain`, etc.) so continuous
+ *   slider drags collapse cleanly into single temporal undo entries.
+ *
+ * Coordinate Units & Tab Routing:
+ *   - Sliders labeled `cu` operate in logical canvas units scaled proportionally by `layout.k`.
+ *   - Top segmented bar routes between four tabs:
+ *     1. `design`: Mode-specific studio inspector (or Screenshot Source + OKLCH Auto-Beautify),
+ *        Style Presets, Caption Tray, Spacing & Corners, Anchor & Bleed, Elevation Shadows, Depth Effects.
+ *     2. `frame3d`: Window/browser/vector/hardware frames, 3D Tilt Joystick & Preview, 3D Presets.
+ *     3. `background`: Shot-matched OKLCH swatches, 50+ curated backdrops, Custom Gradient/Mesh,
+ *        Grain/Pattern/Texture, Optical Shadow Overlays, and outer Canvas Corners.
+ *     4. `enhance`: 7 live Image Filters, Border & Inset Mat, and 4-corner Export Credit watermark.
+ *
+ * Primary Exports:
+ *   - `LeftRailContent`: Inner tab bar, scrollable inspector body, `CropModal`, and footer card.
+ *   - `LeftRail`: `<aside>` structural shell wrapping `LeftRailContent`.
  */
 import { useState } from "react";
 import {
@@ -45,6 +68,7 @@ import { MotionInspector } from "./MotionInspector";
 import { PostInspector } from "./PostInspector";
 import { ScreensTray } from "./ScreensTray";
 
+/** Top-level inspector tab definitions rendered in the segmented switcher. */
 const TAB_OPTIONS: { id: LeftRailTab; label: string; icon: React.ReactNode }[] = [
   { id: "design", label: "Design", icon: <Sparkles size={12} /> },
   { id: "frame3d", label: "Frame & 3D", icon: <Layers size={12} /> },
@@ -52,6 +76,7 @@ const TAB_OPTIONS: { id: LeftRailTab; label: string; icon: React.ReactNode }[] =
   { id: "enhance", label: "Adjust", icon: <SlidersHorizontal size={12} /> },
 ];
 
+/** 3×3 spatial anchor grid positions used for edge-bleed card alignment. */
 const ANCHOR_POINTS: readonly CanvasAnchor[] = [
   "top-left",
   "top",
@@ -64,6 +89,7 @@ const ANCHOR_POINTS: readonly CanvasAnchor[] = [
   "bottom-right",
 ];
 
+/** Built-in software window & design-canvas frame options. */
 const UI_FRAME_OPTIONS: { id: string; label: string }[] = [
   { id: "none", label: "None" },
   { id: "macos", label: "macOS" },
@@ -71,14 +97,17 @@ const UI_FRAME_OPTIONS: { id: string; label: string }[] = [
   { id: "canvas", label: "Canvas" },
 ];
 
+/** Procedural vector hardware bezel options. */
 const VECTOR_DEVICE_OPTIONS: { id: string; label: string }[] = [
   { id: "phone", label: "Phone" },
   { id: "tablet", label: "Tablet" },
   { id: "laptop", label: "Laptop" },
 ];
 
+/** Sub-tab category grouping inside the Frame & Mockups inspector section. */
 type FrameGroup = "ui" | "vector" | "hardware";
 
+/** Backdrop preset filter pills inside the Background (`BG`) inspector tab. */
 const BG_CATEGORIES: { id: BackgroundCategory; label: string }[] = [
   { id: "gradient", label: "Gradients" },
   { id: "mesh", label: "Mesh" },
@@ -87,6 +116,10 @@ const BG_CATEGORIES: { id: BackgroundCategory; label: string }[] = [
   { id: "solid", label: "Solids" },
 ];
 
+/**
+ * Primary left-rail inspector content housing the 4 inspector tabs, contextual
+ * mode panels, `CropModal` trigger, and permanent DistriDash attribution footer.
+ */
 export function LeftRailContent() {
   const mode = useStudioStore((s) => s.mode);
   const leftTab = useStudioStore((s) => s.leftTab);
@@ -105,6 +138,7 @@ export function LeftRailContent() {
 
   const [bgCat, setBgCat] = useState<BackgroundCategory>("gradient");
   const [cropOpen, setCropOpen] = useState(false);
+  // Initialize frame sub-tab to match whichever frame family is active in the scene
   const [frameGroup, setFrameGroup] = useState<FrameGroup>(() => {
     const id = scene.card.frame.id;
     if (isHardwareFrameId(id)) return "hardware";
@@ -112,6 +146,7 @@ export function LeftRailContent() {
     return "ui";
   });
 
+  // Resolve active image asset & OKLCH auto-beautify look candidates (subscribed to assetsVersion)
   const hasImage = scene.content.kind === "image" && Boolean(scene.content.assetId);
   const activeAsset =
     scene.content.kind === "image" && scene.content.assetId
@@ -127,6 +162,9 @@ export function LeftRailContent() {
 
   return (
     <>
+      {/* =====================================================================
+          INSPECTOR TAB SWITCHER (Design | Frame & 3D | BG | Adjust)
+         ===================================================================== */}
       <div className="left-rail-tabs">
         <Segmented
           options={TAB_OPTIONS}
@@ -138,10 +176,15 @@ export function LeftRailContent() {
 
       <div className="left-rail-scroll">
         <div key={leftTab} className="left-rail-pane">
+          {/* Contextual inspector shown whenever an annotation/redaction is selected */}
           <AnnotationInspectorTray />
 
+          {/* =================================================================
+              TAB 1: DESIGN (Mode Inspectors, Looks, Style Presets, Layout)
+             ================================================================= */}
           {leftTab === "design" && (
             <>
+              {/* Route specialized modes to dedicated sub-inspectors; otherwise show Screenshot Source & Auto-Beautify */}
               {mode === "appstore" ? (
                 <AppStoreInspector />
               ) : mode === "batch" ? (
@@ -297,8 +340,10 @@ export function LeftRailContent() {
                 </div>
               </SectionTray>
 
+              {/* Editorial Headline & Subhead Caption Controls */}
               <CaptionTray />
 
+              {/* Spacing, Corner Radius, Squircle Smoothing & Card Scale */}
               <SectionTray title="Spacing & Corners">
                 <div className="space-y-1">
                   <CandySlider
@@ -344,6 +389,7 @@ export function LeftRailContent() {
                 </div>
               </SectionTray>
 
+              {/* Fit Mode, 9-Point Edge Anchor & Bleed Controls */}
               <SectionTray title="Anchor & Edge Bleed" defaultOpen={false}>
                 <div className="space-y-3">
                   <div className="grid grid-cols-3 gap-1">
@@ -406,6 +452,7 @@ export function LeftRailContent() {
                 </div>
               </SectionTray>
 
+              {/* Multi-Layer Elevation Shadows */}
               <SectionTray title="Elevation Shadow">
                 <div className="grid grid-cols-3 gap-1.5 mb-2">
                   {SHADOW_PRESETS.slice(0, 9).map((sh) => {
@@ -441,6 +488,7 @@ export function LeftRailContent() {
                 )}
               </SectionTray>
 
+              {/* Ghost Stack & Floor Reflection Depth Effects */}
               <SectionTray title="Depth Effects" defaultOpen={false}>
                 <div className="space-y-2.5 text-xs">
                   <label className="flex items-center justify-between cursor-pointer">
@@ -511,8 +559,12 @@ export function LeftRailContent() {
             </>
           )}
 
+          {/* =================================================================
+              TAB 2: FRAME & 3D (Frames, Device Mockups & Perspective Stage)
+             ================================================================= */}
           {leftTab === "frame3d" && (
             <>
+              {/* Window Chrome, Vector Device & Photo Hardware Frame Picker */}
               <SectionTray
                 title="Frames & Device Mockups"
                 right={
@@ -831,6 +883,7 @@ export function LeftRailContent() {
                 )}
               </SectionTray>
 
+              {/* 3D Perspective Tilt Joystick, Live Preview & Rotation Sliders */}
               <SectionTray
                 title="Interactive 3D Stage"
                 right={
@@ -954,6 +1007,7 @@ export function LeftRailContent() {
                 </div>
               </SectionTray>
 
+              {/* Curated One-Click 3D Camera Angle Presets */}
               <SectionTray title="3D Transform Presets">
                 <TransformsGallery
                   currentTilt={scene.card.tilt}
@@ -976,8 +1030,12 @@ export function LeftRailContent() {
             </>
           )}
 
+          {/* =================================================================
+              TAB 3: BACKGROUND (Shot Swatches, Presets, Gradient, Grain, Overlays)
+             ================================================================= */}
           {leftTab === "background" && (
             <>
+              {/* Shot-Matched OKLCH Palette Swatches */}
               <SectionTray title="Matched to Your Shot">
                 <div className="grid grid-cols-6 gap-1.5">
                   {autoPaletteSwatches.map((sw, idx) => {
@@ -1007,6 +1065,7 @@ export function LeftRailContent() {
                 </div>
               </SectionTray>
 
+              {/* Categorized Studio Backdrops & Custom Wallpaper Upload */}
               <SectionTray title="Studio Backdrops">
                 <div className="flex flex-wrap gap-1 mb-3">
                   {BG_CATEGORIES.map((cat) => {
@@ -1112,10 +1171,12 @@ export function LeftRailContent() {
                 </div>
               </SectionTray>
 
+              {/* Custom Multi-Stop Linear/Radial/Conic & Mesh Gradient Builder */}
               <SectionTray title="Custom Gradient & Mesh" defaultOpen={false}>
                 <GradientEditor fill={scene.background.fill} palette={activePalette} />
               </SectionTray>
 
+              {/* Film Grain, Background Blur, Geometric Patterns & Surface Textures */}
               <SectionTray title="Grain, Texture & Pattern">
                 <div className="space-y-2">
                   <CandySlider
@@ -1237,6 +1298,7 @@ export function LeftRailContent() {
                 </div>
               </SectionTray>
 
+              {/* Optical Leaf / Window / Shadow WebP Overlays */}
               <SectionTray title="Optical Shadow Overlays" defaultOpen={false}>
                 <div className="grid grid-cols-4 gap-1.5 max-h-44 overflow-y-auto p-0.5 mb-2.5">
                   <button
@@ -1354,6 +1416,7 @@ export function LeftRailContent() {
                 )}
               </SectionTray>
 
+              {/* Outer Output Canvas Corner Rounding */}
               <SectionTray title="Canvas Corners" defaultOpen={false}>
                 <CandySlider
                   label="Outer R"
@@ -1370,8 +1433,12 @@ export function LeftRailContent() {
             </>
           )}
 
+          {/* =================================================================
+              TAB 4: ADJUST / ENHANCE (Image Filters, Border/Inset & Watermark)
+             ================================================================= */}
           {leftTab === "enhance" && (
             <>
+              {/* Non-Destructive Card Image Filters */}
               <SectionTray
                 title="Image Filters"
                 right={
@@ -1468,6 +1535,7 @@ export function LeftRailContent() {
                 </div>
               </SectionTray>
 
+              {/* Card Stroke Border & Edge-Matched Inset Mat */}
               <SectionTray title="Border & Inset">
                 <CandySlider
                   label="Border"
@@ -1520,6 +1588,7 @@ export function LeftRailContent() {
                 )}
               </SectionTray>
 
+              {/* Subtle Corner Attribution Watermark Configuration */}
               <SectionTray title="Export Credit">
                 <div className="space-y-2.5">
                   <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
@@ -1652,6 +1721,9 @@ export function LeftRailContent() {
   );
 }
 
+/**
+ * Structural `<aside>` container for the left inspector rail (`LeftRailContent`).
+ */
 export function LeftRail() {
   return (
     <aside className="left-rail" aria-label="Studio Controls">

@@ -1,3 +1,20 @@
+/**
+ * @file Step 6 Specialized Studios & Multi-Screen Groups Suite (`step6StudiosAndGroups.test.ts`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Validates the three specialized composition subsystems and workspace mode transitions:
+ *   1. Social Post & 5-Star Testimonial Engine: avatar initials, rich `@mention` / `#tag` / URL
+ *      run splitting, deterministic `postLayout`, and `ContentRenderer` registration.
+ *   2. Shiki Code Studio & Vector SVG Export: heuristic programming language auto-detection,
+ *      highlighted line-range parsing/formatting, async Shiki JS RegExp tokenization,
+ *      and standalone SVG serialization (`exportCodeSvg`).
+ *   3. Multi-Screen Group Engine: slot lifecycle (`setLayout`, `fillEmptySlots`, `swapSlots`,
+ *      `clearSlot`, `setScreenCount`), geometry across all 6 arrangements (`side-by-side`,
+ *      `overlap`, `hero`, `cascade`, `fan`, `grid`), `slotAt` hit-testing, and stage
+ *      placeholder vs export skip behavior.
+ *   4. Store mode switches (`post` / `code` / `multi` / `screenshot`) preserving the underlying
+ *      screenshot asset reference cleanly.
+ */
 import { beforeEach, describe, expect, it } from "vitest";
 import { MapAssetResolver } from "../engine/assets/types";
 import { detectLanguage, resolveLanguage } from "../engine/code/languages";
@@ -28,6 +45,7 @@ import { formatLineList, parseLineList } from "../lib/code/lines";
 import { highlightCode } from "../lib/code/highlight";
 import { useStudioStore } from "../state/store";
 
+/** Lightweight Canvas 2D mock recording draw/text calls in `ops` for headless tests. */
 function createHeadlessCanvas(w: number, h: number) {
   const noop = () => undefined;
   let fillStyle = "#000000";
@@ -89,6 +107,7 @@ function createHeadlessCanvas(w: number, h: number) {
   return { width: w, height: h, ops, ctx: ctx as unknown as CanvasRenderingContext2D };
 }
 
+/** Constructs a `RenderEnvironment` backed by `createHeadlessCanvas` and an `opsLog`. */
 function createMockEnv(): { env: RenderEnvironment; opsLog: string[] } {
   const opsLog: string[] = [];
   const env: RenderEnvironment = {
@@ -109,6 +128,7 @@ function createMockEnv(): { env: RenderEnvironment; opsLog: string[] } {
   return { env, opsLog };
 }
 
+/** Builds a synthetic multi-resolution asset record for layout and hit-test assertions. */
 function makeDummyAsset(id: string, width = 1280, height = 800) {
   const fakeImg = { width, height } as unknown as ImageLike;
   return {
@@ -124,6 +144,7 @@ function makeDummyAsset(id: string, width = 1280, height = 800) {
   };
 }
 
+/** Integration suite covering Post Studio, Code Studio, Multi-Screen Groups, and Mode transitions. */
 describe("Step 6 — Post & Testimonial Cards, Shiki Code Studio & Multi-Screen Groups", () => {
   beforeEach(() => {
     useStudioStore.getState().resetSceneToEmpty();

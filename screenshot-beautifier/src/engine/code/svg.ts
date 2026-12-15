@@ -1,7 +1,25 @@
 /**
- * Standalone Vector SVG Serializer for Code Studio
- * Produces infinitely sharp vector `<svg>` exports with backdrop gradient,
- * rounded window card, macOS title bar, line highlight accents, and colored `<tspan>` runs.
+ * Standalone Vector SVG Serializer for Code Mode
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Produces infinitely sharp, self-contained `<svg>` exports for Code-mode scenes with a
+ * backdrop fill/gradient, drop-shadowed rounded window card, optional macOS/minimal title
+ * bar, line-highlight accent strips, gutter line numbers, and syntax-colored `<tspan>` runs.
+ *
+ * Architectural pipeline position:
+ * Dedicated vector export path parallel to the raster `exportSceneBlob` pipeline, sharing
+ * layout measurements from {@link codeLayout} and palette lookups from `engine/code/themes.ts`.
+ *
+ * Coordinate systems & invariants:
+ * - Output `<svg>` dimensions equal `(lay.width + 2 * pad) x (lay.height + 2 * pad)` where
+ *   `pad` clamps `round(scene.canvas.padding * 0.85)` into `[24, 160]`.
+ * - Because SVG 1.1 lacks native mesh and conic gradient primitives, `mesh` fills degrade to
+ *   a two-stop diagonal `<linearGradient>` and `conic` fills map to `<radialGradient>`.
+ * - All interpolated strings, colors, and token segments are XML-escaped via `escapeXml` and
+ *   rendered with `xml:space="preserve"` so indentation whitespace is retained faithfully.
+ *
+ * Primary exports:
+ * {@link exportCodeSvg}.
  */
 import type { BackgroundFill, CodeContent, Scene } from "../scene/types";
 import { codeLayout } from "./render";
@@ -16,6 +34,7 @@ function escapeXml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
+// Convert scene backdrop fill variants into SVG `<defs>` gradient markup and a `fill` attribute.
 function backdropDefAndFill(fill: BackgroundFill): { defs: string; fillAttr: string } {
   if (fill.kind === "none") {
     return { defs: "", fillAttr: "none" };
@@ -24,6 +43,7 @@ function backdropDefAndFill(fill: BackgroundFill): { defs: string; fillAttr: str
     return { defs: "", fillAttr: escapeXml(fill.color) };
   }
   if (fill.kind === "linear") {
+    // Convert CSS-style clockwise degrees (0 = bottom-to-top) into SVG percentage endpoints.
     const rad = ((fill.angle - 90) * Math.PI) / 180;
     const x1 = (50 - Math.cos(rad) * 50).toFixed(2);
     const y1 = (50 - Math.sin(rad) * 50).toFixed(2);
@@ -41,6 +61,7 @@ function backdropDefAndFill(fill: BackgroundFill): { defs: string; fillAttr: str
     };
   }
   if (fill.kind === "mesh") {
+    // Approximate multi-point mesh fills as a diagonal gradient between the first two points.
     const first = fill.points[0]?.color ?? fill.base;
     const second = fill.points[1]?.color ?? first;
     return {
@@ -59,6 +80,13 @@ function backdropDefAndFill(fill: BackgroundFill): { defs: string; fillAttr: str
   return { defs: "", fillAttr: "#ffb38a" };
 }
 
+/**
+ * Serialize a Code-mode {@link Scene} into a standalone vector `<svg>` XML string.
+ *
+ * @param scene Scene whose `content.kind` must be `"code"`.
+ * @returns Complete UTF-8 `<svg>` markup ready for `.svg` download or clipboard copy.
+ * @throws {Error} When `scene.content.kind !== "code"`.
+ */
 export function exportCodeSvg(scene: Scene): string {
   if (scene.content.kind !== "code") {
     throw new Error("exportCodeSvg requires scene.content.kind === 'code'");
@@ -77,6 +105,7 @@ export function exportCodeSvg(scene: Scene): string {
   for (let i = 0; i < lay.lines.length; i++) {
     const lineNo = i + 1;
     const y = lay.codeY + i * lay.lineHeight;
+    // Slight downward optical bias (+0.04 * lineHeight) matches Canvas 2D middle baseline alignment.
     const textY = y + lay.lineHeight * 0.54;
 
     if (highlightSet.has(lineNo)) {
@@ -143,6 +172,7 @@ export function exportCodeSvg(scene: Scene): string {
     ...(barSvg ? [`      ${barSvg}`] : []),
     `      ${linesSvg.join("\n      ")}`,
     `    </g>`,
+    // Crisp 1px inner hairline stroke offset by 0.5px for half-pixel alignment on rounded edges.
     `    <rect x="0.5" y="0.5" width="${lay.width - 1}" height="${lay.height - 1}" rx="${radius}" ry="${radius}" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1" />`,
     `  </g>`,
     `</svg>`,

@@ -1,3 +1,17 @@
+/**
+ * @file Step 4 Palette Extraction, Style Presets & Worker Thumbnail Suite (`step4PaletteAndWorker.test.ts`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Verifies color-intelligence, curated asset packaging, and background worker plumbing:
+ *   1. Histogram bucketing, OKLab K-Means quantization, dominant/vibrant/edge extraction,
+ *      downsampling bounds, OKLab edge-contrast guarding (`MIN_EDGE_CONTRAST`), and
+ *      adaptive Auto-Beautify look ranking.
+ *   2. Matched OKLCH background suggestions and deterministic `kind: "auto"` fill resolution.
+ *   3. Verification that all 19 optical shadow WebP overlays exist under `public/overlay-shadow/`,
+ *      all `STYLE_PRESETS` merge cleanly with `applyStylePatch`, deterministic `shuffleScene`,
+ *      ghost placeholder SVG generation, `sceneAssetIds` dependency tracking, and headless
+ *      `ThumbService` fallback behavior when Web Workers are unavailable.
+ */
 import { describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +39,7 @@ import { applyStylePatch } from "../engine/scene/patch";
 import { GHOST_ID, buildGhostSvg } from "../lib/ghost";
 import { ThumbService, thumbScale } from "../lib/thumbs/service";
 
+/** Builds a deterministic `w × h` RGBA pixel buffer using a per-pixel painter callback. */
 function makeSyntheticImage(
   w: number,
   h: number,
@@ -44,6 +59,7 @@ function makeSyntheticImage(
   return out;
 }
 
+/** Minimal headless `RenderEnvironment` stub for exercising `renderScene` under Vitest. */
 function createMockEnv(): RenderEnvironment {
   return {
     createCanvas(width, height) {
@@ -88,6 +104,7 @@ function createMockEnv(): RenderEnvironment {
   };
 }
 
+/** OKLab K-Means quantization, edge-contrast guarding, and Auto-Beautify look generation. */
 describe("Step 4 Palette — OKLab K-Means Quantization & Auto-Beautify", () => {
   it("buckets pixels deterministically and extracts dominant, vibrant, and edge colors", () => {
     // 64x64 image with dark slate border + coral accent center badge
@@ -170,6 +187,7 @@ describe("Step 4 Palette — OKLab K-Means Quantization & Auto-Beautify", () => 
   });
 });
 
+/** Optical shadow asset packaging, style preset patches, smart shuffle, and ThumbService. */
 describe("Step 4 Overlays, Presets, Shuffle & Worker Pipeline", () => {
   it("bundles all 19 optical shadow WebP overlays on disk and resolves asset URLs cleanly", () => {
     expect(OVERLAY_SHADOW_PRESETS).toHaveLength(19);

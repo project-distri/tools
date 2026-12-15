@@ -1,14 +1,33 @@
 /**
- * ShotCandy Vector Frame Drawing Constants
- * Single source of truth adapted directly from ShotCandy `brand/frames/frames.json`
- * (MIT License, Copyright 2026 Bilal Tahir).
+ * Vector Frame Drawing Constants & Theme Tokens
  *
- * Units:
- * - Window frames use chrome units (`ch`): 1 ch = min(1, contentWidth / 625) cu.
- * - Device frames use fractions of content short side or width.
- * - Canvas wireframe uses card units (`cu`, reference side = 1000 cu).
+ * Role in DistriDash Screenshot Beautifier:
+ * Serves as the single source of truth for proportional geometry metrics, typography
+ * sizing, control placements, and light/dark color palettes across all built-in
+ * vector frame presets (`macos`, `browser`, `phone`, `tablet`, `laptop`, `canvas`).
+ *
+ * Architectural pipeline position:
+ * Consumed directly by `src/engine/frames/specs.ts` to construct strongly typed
+ * {@link FrameSpec} records registered into the runtime frame catalog.
+ *
+ * Coordinate units & invariants:
+ * - Window and browser chrome metrics are authored in chrome units (`ch`), where
+ *   `1 ch = min(1, contentWidth / 625) cu` so narrow portrait captures scale chrome down.
+ * - Phone, tablet, and laptop proportions are expressed as dimensionless fractions of
+ *   the device screen's short side or width.
+ * - Design canvas wireframe tokens are expressed directly in card units (`cu`,
+ *   reference screenshot side = `1000 cu`).
+ *
+ * Primary exports:
+ * {@link FRAMES_DATA}.
+ */
+
+/**
+ * Immutable catalog of geometric constants and light/dark theme palettes for
+ * all built-in vector frames.
  */
 export const FRAMES_DATA = {
+  /** macOS desktop application window title bar metrics and themes (in `ch`). */
   macos: {
     barHeight: 20,
     hairline: 0.7,
@@ -48,6 +67,7 @@ export const FRAMES_DATA = {
       },
     },
   },
+  /** Desktop browser toolbar, nav arrows, address bar pill, and theme palettes (in `ch`). */
   browser: {
     barHeight: 32,
     hairline: 0.7,
@@ -105,6 +125,7 @@ export const FRAMES_DATA = {
       },
     },
   },
+  /** Modern bezel-less vector smartphone proportions (fractions of short display axis). */
   phone: {
     bezel: 0.038,
     rim: 0.011,
@@ -135,6 +156,7 @@ export const FRAMES_DATA = {
       },
     },
   },
+  /** Vector tablet chassis proportions with bezel-mounted camera and top power button. */
   tablet: {
     bezel: 0.05,
     rim: 0.008,
@@ -165,6 +187,7 @@ export const FRAMES_DATA = {
       },
     },
   },
+  /** Vector aluminum laptop lid, hinge, and front-lip deck proportions (fractions of screen width). */
   laptop: {
     bezelSide: 0.018,
     bezelTop: 0.03,
@@ -205,6 +228,7 @@ export const FRAMES_DATA = {
       },
     },
   },
+  /** Design-tool artboard wireframe metrics and accent colors (in card units `cu`). */
   canvas: {
     labelSize: 17,
     labelGap: 9,

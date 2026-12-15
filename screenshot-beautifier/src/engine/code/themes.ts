@@ -1,9 +1,28 @@
 /**
  * Code Window Syntax Palettes & Semantic Token Categories
- * Ported from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * The 16 category slots match the `#0000NN` sentinel Shiki theme indices.
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Defines the 16 canonical semantic syntax categories and curated dark/light {@link CodeTheme}
+ * palettes used to colorize Code mode cards cleanly across Canvas 2D and vector SVG export.
+ *
+ * Architectural pipeline position:
+ * Consumed by `engine/code/render.ts`, `engine/code/svg.ts`, and `src/lib/code/highlight.ts`.
+ *
+ * Data flow & invariants:
+ * - {@link CODE_CATEGORIES} order (`0..15`) is ABI-coupled to the `#0000NN` sentinel hex palette
+ *   used inside Shiki tokenization so any Shiki theme switch can re-skin cached tokens
+ *   synchronously without re-tokenizing source text.
+ * - Unknown theme IDs fall back deterministically to `CODE_THEMES[0]` (`"midnight-candy"`),
+ *   and out-of-range category indices fall back to `"plain"`.
+ *
+ * Primary exports:
+ * {@link CODE_CATEGORIES}, {@link CodeCategory}, {@link CodeTheme}, {@link CODE_THEMES},
+ * {@link getCodeTheme}, {@link categoryColor}.
  */
 
+/**
+ * Ordered tuple of 16 semantic syntax token slots mapped 1:1 with Shiki sentinel indices `0..15`.
+ */
 export const CODE_CATEGORIES = [
   "plain",
   "comment",
@@ -23,22 +42,40 @@ export const CODE_CATEGORIES = [
   "deleted",
 ] as const;
 
+/** Union of valid semantic syntax token category keys. */
 export type CodeCategory = (typeof CODE_CATEGORIES)[number];
 
+/**
+ * Complete visual palette for a Code card window, chrome bar, line highlights, and syntax tokens.
+ */
 export interface CodeTheme {
+  /** Stable theme identifier stored in `CodeContent.theme`. */
   id: string;
+  /** Human-readable theme name shown in the Code inspector selector. */
   name: string;
+  /** Main code editor background color. */
   surface: string;
+  /** Window title bar background color. */
   bar: string;
+  /** 1px separator rule drawn below the window title bar. */
   barBorder: string;
+  /** Text color for the centered window filename/title. */
   title: string;
+  /** Default text color for line numbers in the left gutter. */
   gutter: string;
+  /** Translucent row fill drawn behind highlighted line numbers. */
   highlight: string;
+  /** Left 3px accent bar and active line-number color for highlighted lines. */
   highlightAccent: string;
+  /** Whether the theme represents a dark editor surface (informs UI chrome contrast). */
   dark: boolean;
+  /** Foreground CSS color table covering every {@link CodeCategory}. */
   colors: Record<CodeCategory, string>;
 }
 
+/**
+ * Built-in collection of dark and light syntax color themes for Code mode.
+ */
 export const CODE_THEMES: readonly CodeTheme[] = [
   {
     id: "midnight-candy",
@@ -252,10 +289,23 @@ export const CODE_THEMES: readonly CodeTheme[] = [
   },
 ];
 
+/**
+ * Resolve a {@link CodeTheme} by identifier, falling back to `"midnight-candy"` when unknown.
+ *
+ * @param id Theme ID from `CodeContent.theme`.
+ * @returns Matching {@link CodeTheme} palette definition.
+ */
 export function getCodeTheme(id: string): CodeTheme {
   return CODE_THEMES.find((t) => t.id === id) ?? CODE_THEMES[0]!;
 }
 
+/**
+ * Look up the CSS foreground color for a numeric Shiki token category index in `theme`.
+ *
+ * @param theme Active {@link CodeTheme} palette.
+ * @param categoryIndex Zero-based slot index into {@link CODE_CATEGORIES}.
+ * @returns CSS color string (defaults to `theme.colors.plain` for out-of-range indices).
+ */
 export function categoryColor(theme: CodeTheme, categoryIndex: number): string {
   const cat = CODE_CATEGORIES[categoryIndex] ?? "plain";
   return theme.colors[cat];

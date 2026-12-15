@@ -1,7 +1,29 @@
 /**
- * Center Dotted Studio Stage — Deterministic Canvas 2D Viewport
- * Renders directly through ShotCandy's pure `renderScene` + `layoutScene` pipeline
- * so what you see on Stage matches high-DPI PNG/WebP/JPEG exports pixel-for-pixel.
+ * @file Center Studio Stage Viewport (`StageShell.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Hosts the primary central canvas workbench viewport, coordinating deterministic Canvas 2D
+ *   rendering, interactive zoom/pan gestures, drag-and-drop file veil, real-time video clip
+ *   playback, `requestAnimationFrame` motion preview, App Store panorama switching, and all
+ *   interactive Stage overlays (`ScreensLayer`, `CodeLineLayer`, `AnnotationLayer`, `ActionDock`).
+ *
+ * Architectural Pipeline Position:
+ *   Renders directly through the engine's pure `renderScene` + `layoutAny` pipeline so
+ *   on-screen Stage output matches high-DPI PNG/WebP/JPEG exports pixel-for-pixel.
+ *   In `appstore` mode, derives the active slide scene via `slideScene` (or renders `AppStoreBoard`
+ *   in Panorama Strip view). In `motion` or video-clip mode, evaluates keyframe poses at timestamp
+ *   `t` via `evaluateScene` and substitutes live video frames with `withVideoFrame`.
+ *
+ * Memory, Caching & Performance Invariants:
+ *   - Maintains a 96 MB `RenderCache` LRU instance across renders and clears it on unmount.
+ *   - Clamps Stage `renderScale` to `[0.2 .. 2.0]` so interactive 3D tilt sliders and motion
+ *     playback stay smooth at 60fps on high-DPI displays.
+ *   - Preloads Shiki syntax highlighting, builtin background wallpapers, hardware device
+ *     PNGs/masks, and optical shadow overlays lazily; writes Shiki tokens with `{ transient: true }`
+ *     so tokenization never pollutes undo history.
+ *
+ * Primary Exports:
+ *   - `StageShell`: Central workbench stage component.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Columns3, Maximize2, Minus, Plus } from "lucide-react";
@@ -25,6 +47,12 @@ import { CodeLineLayer, StageNotes } from "./StageNotes";
 import { StageTimeline } from "./Timeline";
 import { VideoPreviewController } from "./videoPreview";
 
+/**
+ * Central interactive Canvas 2D stage container.
+ *
+ * Manages viewport measurement, pan/zoom controls, asset preloading, video playback syncing,
+ * animation loop scheduling, and layered SVG/DOM editing overlays.
+ */
 export function StageShell() {
   const mode = useStudioStore((s) => s.mode);
   const scene = useStudioStore((s) => s.scene);
@@ -50,6 +78,7 @@ export function StageShell() {
   const stageRef = useRef<HTMLElement>(null);
   const stageBoxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // 96 MB LRU cache for mesh fields, grain tiles, blurred backdrops, and hardware frame surfaces
   const cacheRef = useRef<RenderCache | null>(null);
   if (!cacheRef.current) cacheRef.current = new RenderCache(96 * 1024 * 1024);
 
@@ -121,6 +150,7 @@ export function StageShell() {
     }
   }, [scene.background.overlay?.id, preloadOverlayAsset]);
 
+  // Track stage container size so Fit zoom updates immediately on window or rail resize
   useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -147,6 +177,7 @@ export function StageShell() {
     return layoutAny(displayScene, assets);
   }, [displayScene, assets, hasContent]);
 
+  // Compute maximum zoom <= 1x that fits the canvas cleanly within a 32px stage margin
   const fitScale = useMemo(() => {
     if (!layout) return 1;
     const pad = 64;
@@ -196,11 +227,13 @@ export function StageShell() {
     motionPlaying,
   ]);
 
+  // Ensure hidden <video> object URLs are revoked cleanly if StageShell unmounts
   useEffect(() => {
     const vc = videoCtrlRef.current;
     return () => vc?.detach();
   }, []);
 
+  /** Seeks timeline playhead and underlying video element to `t` (paused). */
   const handleTimelineSeek = (t: number) => {
     const clamped = Math.max(0, Math.min(totalTimelineDur, t));
     playTimeRef.current = clamped;
@@ -212,6 +245,7 @@ export function StageShell() {
     }
   };
 
+  /** Toggles playback, rewinding to `0` automatically when starting from the end of the timeline. */
   const handleTogglePlay = () => {
     if (!motionPlaying && playTimeRef.current >= totalTimelineDur - 0.05) {
       playTimeRef.current = 0;
@@ -221,6 +255,7 @@ export function StageShell() {
     setMotionPlaying(!motionPlaying);
   };
 
+  // Primary Canvas 2D draw / requestAnimationFrame motion loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !layout || !hasContent || isBoardMode) return;
@@ -241,6 +276,7 @@ export function StageShell() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    /** Injects the latest decoded `<video>` canvas frame when a recording clip is active. */
     const frameAssets = (): typeof assets => {
       if (!activeClip || !activeVideoAssetId || !videoCtrlRef.current) return assets;
       const vf = videoCtrlRef.current.frame();
@@ -265,6 +301,7 @@ export function StageShell() {
           videoCtrlRef.current?.play(sourceTime(activeClip, 0), activeClip.muted);
         }
         playTimeRef.current = t;
+        // Throttle React playhead HUD updates (~15 Hz) while Canvas draws at full RAF speed
         if (now - lastHudMs > 65) {
           lastHudMs = now;
           setPlayTime(t);
@@ -313,6 +350,7 @@ export function StageShell() {
     videoTick,
   ]);
 
+  // Free retained offscreen cached bitmaps when StageShell unmounts
   useEffect(() => {
     return () => {
       cacheRef.current?.clear();

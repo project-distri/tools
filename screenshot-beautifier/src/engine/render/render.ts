@@ -1,9 +1,36 @@
 /**
- * Deterministic Studio Scene Renderer
- * Synthesizes ShotCandy's Canvas 2D pipeline (MIT, Copyright 2026 Bilal Tahir):
- *   layout -> backdrop (+dither, pattern, grain, texture, vignette)
- *   -> floor reflection -> ghost card stacks -> projected multi-layer shadows
- *   -> flat card or supersampled inverse-homography 3D warp -> optional corner mark.
+ * @fileoverview Deterministic Scene Renderer & Multi-Screen Group Compositor
+ *
+ * Top-level entry point of the DistriDash Screenshot Beautifier Canvas 2D rendering
+ * pipeline, shared bit-identically across the interactive Stage canvas, the
+ * `OffscreenCanvas` thumbnail worker, static PNG/JPEG/WebP exports, and WebCodecs
+ * MP4/WebM/GIF motion frame exports.
+ *
+ * Rendering Pipeline & Coordinate Systems:
+ * 1. **Layout & Palette (`layoutScene`, `layoutAny`, `extractScenePalette`)**:
+ *    Computes pure scene geometry (`SceneLayout` or `GroupLayout`), mapping card-local
+ *    units (`[0, card.size]`) to logical canvas pixels via `cardToCanvas` (`Mat3`) and
+ *    scaling to physical output pixels via `D = diag(scale, scale, 1) * cardToCanvas`.
+ * 2. **Frame Setup (`beginFrame`)**: Resets transform to identity device pixels, clears
+ *    the canvas, paints optional opaque `matte`, and clips outer `canvas.borderRadius`.
+ * 3. **Backdrop (`drawBackground`)**: Renders auto/solid/gradient/OKLab-mesh/CSS/image
+ *    fills with 64x64 LSB dither, geometric pattern, film grain, texture, and focus vignette.
+ * 4. **Caption (`drawCaption`)**: Renders headline/subhead in tone-adaptive ink contrast.
+ * 5. **Card Pass (`drawCardPass` / `renderGroup`)**: Back-to-front per-slot rendering:
+ *    - Optional floor reflection (`drawReflection`) using a Y-mirrored `Mat3` + gradient mask.
+ *    - Optional 1–3 stacked ghost cards behind the active card.
+ *    - Soft multi-layer shadows: vector silhouette shadows (`drawShadows`) for vector cards,
+ *      or alpha-contour shadows (`drawAlphaShadows`) for photorealistic hardware PNG mockups.
+ *    - Either direct affine card draw (`drawCard`) or supersampled inverse-homography 3D
+ *      warp (`drawTiltedCard` -> `warpPerspective`) when `layout.perspective` is active.
+ * 6. **Foreground Accents (`drawForegroundAccents`)**: Canvas-anchored vector annotations,
+ *    optical shadow/light overlays, and corner watermark text.
+ * 7. **Cache Maintenance**: Calls `cache.trim()` at frame end so intra-frame surfaces stay alive.
+ *
+ * Primary exports:
+ * - {@link RenderOptions}, {@link RenderResult}, {@link SlotRect}
+ * - {@link layoutScene}, {@link layoutAny}, {@link renderScene}, {@link renderToCanvas}
+ * - {@link slotRects}, {@link slotAt}, {@link hitCardBounds}
  */
 import { themeForLightness, topBandLightness } from "../analysis/tone";
 import { type AssetResolver, type EnginePalette, pickImage } from "../assets/types";
@@ -43,26 +70,49 @@ import { type CanvasLike, type Ctx2D, type RenderEnvironment, defaultEnvironment
 import { warpPerspective } from "./perspective";
 import { affinePath, drawAlphaShadows, drawShadows } from "./shadow";
 
+/**
+ * Configuration options passed to {@link renderScene} and {@link renderToCanvas}.
+ */
 export interface RenderOptions {
+  /** Output raster scale relative to logical layout pixels (e.g. `1` stage, `0.25` thumbs, `2..4` HiDPI export). */
   scale?: number;
+  /** Custom Canvas/ImageData factory environment (defaults to {@link defaultEnvironment}). */
   env?: RenderEnvironment;
+  /** Shared byte-budgeted LRU cache instance (defaults to module-level singleton cache). */
   cache?: RenderCache;
+  /** Optional opaque background matte painted before transparent/alpha layers (e.g. `"#ffffff"` for JPEG). */
   matte?: string | null;
+  /** Policy for empty slots in multi-screen group layouts (`"skip"` omits them; `"placeholder"` draws dashed drop targets). */
   emptySlots?: "skip" | "placeholder";
 }
 
+/**
+ * Output metrics returned after rendering a scene frame.
+ */
 export interface RenderResult {
+  /** Resolved primary card layout used for the render (slot `0` when rendering a multi-screen group). */
   layout: SceneLayout;
+  /** Final physical raster width in pixels (`round(canvas.width * scale)`). */
   width: number;
+  /** Final physical raster height in pixels (`round(canvas.height * scale)`). */
   height: number;
 }
 
+/**
+ * Hit-testing and overlay geometry for one card slot in logical canvas coordinates.
+ */
 export interface SlotRect {
+  /** Zero-based slot index (`0` = primary content, `1..n-1` = secondary `scene.slots`). */
   index: number;
+  /** Whether the slot currently lacks an image asset. */
   empty: boolean;
+  /** Projected 4-corner card quad in logical canvas coordinates. */
   quad: [Point, Point, Point, Point];
+  /** Axis-aligned bounding box enclosing `quad`. */
   bounds: Rect;
+  /** Projected 4-corner interior content quad in logical canvas coordinates. */
   contentQuad: [Point, Point, Point, Point];
+  /** Back-to-front paint order rank (`group.order.indexOf(index)`), used to pick the topmost overlapping slot. */
   depth: number;
 }
 
@@ -72,6 +122,14 @@ function defaultCache(): RenderCache {
   return sharedCache;
 }
 
+/**
+ * Computes the single-card {@link SceneLayout} for `scene` using the primary image's
+ * natural dimensions when present.
+ *
+ * @param scene - Scene specification to measure.
+ * @param assets - Synchronous asset resolver.
+ * @returns Pure `SceneLayout` describing canvas dimensions, `cardToCanvas` homography, and card metrics.
+ */
 export function layoutScene(scene: Scene, assets: AssetResolver): SceneLayout {
   const natural =
     scene.content.kind === "image" && scene.content.assetId
@@ -84,17 +142,26 @@ export function layoutScene(scene: Scene, assets: AssetResolver): SceneLayout {
   );
 }
 
-/** Primary card layout for any scene — single screen or the first slot of a multi-screen group. */
+/**
+ * Returns the primary card {@link SceneLayout} for any scene—either the first slot of
+ * an active multi-screen group layout or the single-screen `layoutScene`.
+ *
+ * @param scene - Scene specification.
+ * @param assets - Synchronous asset resolver.
+ * @returns Primary `SceneLayout`.
+ */
 export function layoutAny(scene: Scene, assets: AssetResolver): SceneLayout {
   const group = activeLayout(scene) ? computeGroupLayout(scene, assets) : null;
   if (group && group.slots[0]) return group.slots[0];
   return layoutScene(scene, assets);
 }
 
+/** Returns the card outer silhouette shapes (border outline when border > 0, otherwise card outline). */
 function silhouetteShapes(layout: SceneLayout): Shape[] {
   return layout.card.borderOutline ?? layout.card.outline;
 }
 
+/** Expands a squircle/rounded shape outward uniformly by `d` card units (used for shadow `spread`). */
 function growShape(s: Shape, d: number): Shape {
   return {
     rect: {
@@ -108,6 +175,10 @@ function growShape(s: Shape, d: number): Shape {
   };
 }
 
+/**
+ * Resets `ctx` to identity device-pixel coordinates, clears `[0, W) x [0, H)`,
+ * and paints an optional solid `matte` under `ctx.save()`.
+ */
 function beginFrame(ctx: Ctx2D, W: number, H: number, matte: string | null | undefined): void {
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -120,6 +191,10 @@ function beginFrame(ctx: Ctx2D, W: number, H: number, matte: string | null | und
   }
 }
 
+/**
+ * Creates a path transformer applying `M` cleanly via fast 2D affine mapping when `isAffine(M)`
+ * holds, or subdividing curves (`16` steps) under projective homography `projectPath` otherwise.
+ */
 const through =
   (M: Mat3) =>
   (p: Path): Path =>
@@ -127,6 +202,10 @@ const through =
       ? affinePath(p, { a: M[0], b: M[3], c: M[1], d: M[4], e: M[2], f: M[5] })
       : projectPath(p, M, 16);
 
+/**
+ * Renders an axis-aligned supersampled card into a tight offscreen buffer (`flat`) with
+ * a `2px` anti-aliasing margin, returning the inverse pixel-to-card-unit matrix `srcToCard`.
+ */
 function flatCard(
   scene: Scene,
   layout: SceneLayout,
@@ -134,6 +213,7 @@ function flatCard(
   deps: { env: RenderEnvironment; cache: RenderCache; assets: AssetResolver },
 ) {
   const { card } = layout;
+  // 2px margin prevents rounded corners or frame hairlines from touching offscreen edges.
   const margin = 2;
   const sw = Math.ceil(card.size.width * s + 2 * margin);
   const sh = Math.ceil(card.size.height * s + 2 * margin);
@@ -145,6 +225,10 @@ function flatCard(
   return { flat, g, sw, sh, srcToCard, margin };
 }
 
+/**
+ * Resolves `card.frame.theme === "auto"` to `"light"` or `"dark"` by analyzing the top
+ * band luminance of the active image crop (defaults to `"light"` for non-image scenes).
+ */
 function resolveAutoFrameTheme(
   scene: Scene,
   assets: AssetResolver,
@@ -163,6 +247,10 @@ function resolveAutoFrameTheme(
   return { ...scene, card: { ...scene.card, frame: { ...scene.card.frame, theme: resolved } } };
 }
 
+/**
+ * Renders a supersampled flat card at `perspectiveMagnification(D)` and warps it through
+ * inverse-homography perspective mapping (`warpPerspective`) into `[0, W) x [0, H)`.
+ */
 function drawTiltedCard(
   scene: Scene,
   layout: SceneLayout,
@@ -185,6 +273,11 @@ function drawTiltedCard(
   return { warped };
 }
 
+/**
+ * Renders the vertical floor reflection beneath the card: fades the bottom slice of a
+ * `flatCard` raster with `destination-in` alpha gradient, mirrors Y across `y = height + gap/2`,
+ * and projects through either affine transform or `warpPerspective`.
+ */
 function drawReflection(
   ctx: Ctx2D,
   scene: Scene,
@@ -211,6 +304,7 @@ function drawReflection(
   g.fillRect(0, 0, sw, sh);
   g.restore();
 
+  // Reflect card across `y = card.size.height` and offset downward by `spec.gap`.
   const mirror: Mat3 = [1, 0, 0, 0, -1, 2 * card.size.height + spec.gap, 0, 0, 1];
   const M = multiply(D, multiply(mirror, srcToCard));
   if (isAffine(M, 1e-12)) {
@@ -226,6 +320,10 @@ function drawReflection(
   }
 }
 
+/**
+ * Executes the complete per-card render sequence (reflection -> stacked ghost plates ->
+ * shadows -> card body) for either a standalone scene or one slot of a multi-screen group.
+ */
 function drawCardPass(
   ctx: Ctx2D,
   scene: Scene,
@@ -254,6 +352,7 @@ function drawCardPass(
       ...l,
       opacity: l.opacity * 0.7,
     }));
+    // Paint ghost cards back-to-front (i = count..1) with cumulative offset, rotation, shrink, and darkening.
     for (let i = Math.min(3, Math.round(stack.count)); i >= 1; i--) {
       const sc = Math.max(0.5, 1 - stack.shrink * i);
       const G = multiply(
@@ -295,6 +394,7 @@ function drawCardPass(
   // so cast soft shadows directly from the rendered alpha mask instead of a rectangular box path.
   if (layout.card.hardware) {
     const pxRatio = Math.max(0.5, Math.min(3, Math.hypot(D[0], D[3])));
+    // Fast path for unrotated axis-aligned hardware cards: avoid perspective warp overhead.
     if (affine && Math.abs(D[1]) < 1e-6 && Math.abs(D[3]) < 1e-6) {
       const { flat, sw, sh, margin } = flatCard(scene, layout, pxRatio, deps);
       const drawX = D[2] - margin;
@@ -372,6 +472,10 @@ function drawCardPass(
   }
 }
 
+/**
+ * Returns the primary asset's pre-extracted palette or extracts and caches a palette from
+ * a `<= 128px` thumbnail of the primary screenshot for `"auto"` backdrop & tone adaptation.
+ */
 function extractScenePalette(
   scene: Scene,
   assets: AssetResolver,
@@ -399,6 +503,10 @@ function extractScenePalette(
   return activePalette;
 }
 
+/**
+ * Paints canvas-anchored foreground layers after all cards: canvas-anchored vector
+ * annotations, optical light/shadow overlay textures, and optional corner watermark text.
+ */
 function drawForegroundAccents(
   ctx: Ctx2D,
   scene: Scene,
@@ -459,6 +567,10 @@ function drawForegroundAccents(
   }
 }
 
+/**
+ * Draws a dashed rounded drop-zone placeholder with a centered `+` icon for empty slots
+ * in multi-screen group layouts when `options.emptySlots === "placeholder"`.
+ */
 function drawEmptySlot(
   ctx: Ctx2D,
   slot: SlotLayout,
@@ -501,6 +613,7 @@ function drawEmptySlot(
   ctx.restore();
 }
 
+/** Multi-screen group render path sorting slots by `group.order` (back-to-front). */
 function renderGroup(
   ctx: Ctx2D,
   sceneInput: Scene,
@@ -576,6 +689,7 @@ function renderGroup(
   drawForegroundAccents(ctx, sceneInput, scale, unit, W, H, assets);
 
   ctx.restore();
+  // Trim cache only after all slots and foreground passes finish so intra-frame surfaces stay resident.
   cache.trim();
   return {
     layout: group.slots[0] ?? layoutScene(sceneInput, assets),
@@ -584,6 +698,18 @@ function renderGroup(
   };
 }
 
+/**
+ * Deterministically renders `sceneInput` (single-screen or multi-screen group) into `ctx`
+ * at physical resolution `round(canvas * scale)`.
+ *
+ * Restores `ctx` state back to its pre-call stack depth and calls `cache.trim()` before returning.
+ *
+ * @param ctx - Destination Canvas 2D context (`HTMLCanvasElement` or `OffscreenCanvas`).
+ * @param sceneInput - Complete scene state to render.
+ * @param assets - Synchronous asset resolver containing loaded images/video frames/hardware assets.
+ * @param options - Optional scale, render environment, cache, matte fill, and empty-slot behavior.
+ * @returns Rendered layout and exact physical canvas dimensions `{ layout, width, height }`.
+ */
 export function renderScene(
   ctx: Ctx2D,
   sceneInput: Scene,
@@ -648,6 +774,15 @@ export function renderScene(
   return { layout, width: W, height: H };
 }
 
+/**
+ * Allocates a fresh offscreen or DOM canvas matching `outputSize(layout, scale)` and
+ * executes {@link renderScene} into it. Convenience entry point for thumbnail workers and exports.
+ *
+ * @param scene - Complete scene specification.
+ * @param assets - Synchronous asset resolver.
+ * @param options - Optional scale, environment, cache, matte, and empty-slot options.
+ * @returns Render result augmented with the allocated `canvas` surface.
+ */
 export function renderToCanvas(
   scene: Scene,
   assets: AssetResolver,
@@ -662,6 +797,7 @@ export function renderToCanvas(
   return { ...result, canvas };
 }
 
+/** Point-in-convex-quad hit test checking consistent edge cross-product winding sign. */
 function insideQuad(q: readonly Point[], x: number, y: number): boolean {
   let sign = 0;
   for (let i = 0; i < q.length; i++) {
@@ -676,6 +812,14 @@ function insideQuad(q: readonly Point[], x: number, y: number): boolean {
   return true;
 }
 
+/**
+ * Returns projected quads, axis-aligned bounding boxes, and z-order depths for every
+ * slot in `scene` in logical canvas coordinates (used for stage selection and drop overlays).
+ *
+ * @param scene - Scene specification.
+ * @param assets - Synchronous asset resolver.
+ * @returns Array of {@link SlotRect} descriptors ordered by slot index `0..n-1`.
+ */
 export function slotRects(scene: Scene, assets: AssetResolver): SlotRect[] {
   const group = activeLayout(scene) ? computeGroupLayout(scene, assets) : null;
   const list: { index: number; empty: boolean; layout: SceneLayout }[] = group
@@ -702,12 +846,29 @@ export function slotRects(scene: Scene, assets: AssetResolver): SlotRect[] {
   });
 }
 
+/**
+ * Hit-tests logical canvas coordinates `(x, y)` against all slot quads and returns the
+ * slot index of the topmost matching card (highest `depth`), or `null` if no slot contains `(x, y)`.
+ *
+ * @param scene - Scene specification.
+ * @param assets - Synchronous asset resolver.
+ * @param x - Logical canvas X coordinate.
+ * @param y - Logical canvas Y coordinate.
+ * @returns Matching slot index (`0..n-1`), or `null` on background miss.
+ */
 export function slotAt(scene: Scene, assets: AssetResolver, x: number, y: number): number | null {
   const hits = slotRects(scene, assets).filter((r) => insideQuad(r.quad, x, y));
   if (!hits.length) return null;
+  // When cards overlap (e.g. "overlap" / "fan" / "cascade" layouts), pick the frontmost slot.
   return hits.reduce((a, b) => (b.depth > a.depth ? b : a)).index;
 }
 
+/**
+ * Computes the logical canvas bounds `{ width, height }` for a resolved `SceneLayout`.
+ *
+ * @param layout - Computed scene layout.
+ * @returns Canvas `{ width, height }` in logical pixels.
+ */
 export function hitCardBounds(layout: SceneLayout): { width: number; height: number } {
   const b = boundsOfPoints(
     rectCorners({ x: 0, y: 0, width: layout.canvas.width, height: layout.canvas.height }).map((p) =>

@@ -1,6 +1,27 @@
 /**
- * Left-Rail Custom Gradient, Mesh Builder & Hue Shift Controls
- * Ported cleanly from ShotCandy's GradientEditor (MIT License, Copyright 2026 Bilal Tahir).
+ * @file Custom Gradient, Mesh Builder & OKLCH Hue-Shift Editor (`GradientEditor.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Left-rail backdrop inspector widget for authoring custom multi-stop linear, radial,
+ *   and conic gradients, shuffling and recoloring 2D OKLab mesh gradients, picking
+ *   screenshot-derived palette stops, and applying live perceptual OKLCH hue shifts.
+ *
+ * Architectural Pipeline Position:
+ *   Mounted inside `LeftRailContent` under the `background` tab ("Custom Gradient & Mesh").
+ *   Converts arbitrary `BackgroundFill` payloads into a normalized `GradientEdit` form via
+ *   `toGradientEdit` / `fromGradientEdit` (`engine/presets/gradient`) and writes changes
+ *   back to `scene.background.fill` using coalesced undo snapshots (`coalesceMs: 350`).
+ *
+ * Coordinate Systems & Invariants:
+ *   - `AngleDial` measures clockwise degrees from 12 o'clock (`Math.atan2(dx, -dy)`),
+ *     snapping to `5°` increments by default or `45°` when holding Shift.
+ *   - Linear/radial/conic stop offsets are clamped to `[prev + 0.02, next - 0.02]`
+ *     to preserve monotonic stop order without zero-gap collisions.
+ *   - OKLCH hue shifting captures `hueBaseRef` on initial drag and only resets `hue` to `0`
+ *     when `fill` changes externally (`fill !== ownRef.current`), avoiding cumulative drift.
+ *
+ * Primary Exports:
+ *   - `GradientEditor`: Interactive gradient/mesh/hue inspector component.
  */
 import { ArrowLeftRight, Minus, Plus, Shuffle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -23,8 +44,10 @@ import type { BackgroundFill, MeshPoint } from "../../engine/scene/types";
 import { useStudioStore } from "../../state/store";
 import { CandySlider } from "../ui/Controls";
 
+/** Narrowed `BackgroundFill` union variant representing a 2D OKLab mesh backdrop. */
 type MeshFill = Extract<BackgroundFill, { kind: "mesh" }>;
 
+/** Fallback `(x, y, radius)` coordinates used when expanding a mesh beyond existing points. */
 const MESH_SPOTS: readonly [number, number, number][] = [
   [0.08, 0.1, 0.62],
   [0.92, 0.9, 0.62],
@@ -32,8 +55,13 @@ const MESH_SPOTS: readonly [number, number, number][] = [
   [0.1, 0.92, 0.55],
 ];
 
+/** Extracts the flat `[base, ...pointColors]` color array from a `MeshFill`. */
 const meshColors = (m: MeshFill) => [m.base, ...m.points.map((p) => p.color)];
 
+/**
+ * Replaces the base and point colors on a `MeshFill`, preserving existing point
+ * coordinates/radii and synthesizing fallback `MESH_SPOTS` if new stops were added.
+ */
 function withMeshColors(m: MeshFill, colors: readonly string[]): MeshFill {
   const [base, ...rest] = colors;
   const points: MeshPoint[] = rest.map((color, i) => {
@@ -45,11 +73,18 @@ function withMeshColors(m: MeshFill, colors: readonly string[]): MeshFill {
   return { ...m, base: base!, points };
 }
 
+/**
+ * Circular SVG angle dial for linear and conic gradient orientation (`0..359°`).
+ *
+ * Uses pointer capture for smooth dragging around the dial center and snaps angles
+ * to `5°` steps (`45°` when `Shift` is held).
+ */
 function AngleDial({ value, onChange }: { value: number; onChange: (deg: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const R = 22;
   const rad = (value * Math.PI) / 180;
 
+  // Convert pointer coordinates into clockwise degrees with 0° at 12 o'clock
   const fromPointer = (e: React.PointerEvent, snap: number) => {
     const r = ref.current!.getBoundingClientRect();
     const dx = e.clientX - (r.left + r.width / 2);
@@ -114,6 +149,13 @@ function AngleDial({ value, onChange }: { value: number; onChange: (deg: number)
   );
 }
 
+/**
+ * Left-rail editor for customizing backdrop gradients, OKLab mesh colors, and OKLCH hue rotation.
+ *
+ * @param props.fill - Current `scene.background.fill` union value.
+ * @param props.palette - Extracted palette from the active screenshot (`null` if unavailable),
+ *   used for suggested color stops and resolving `kind: "auto"` fills.
+ */
 export function GradientEditor({
   fill,
   palette,
@@ -127,10 +169,12 @@ export function GradientEditor({
   const [sel, setSel] = useState(0);
   const count = mesh ? meshColors(mesh).length : edit.stops.length;
 
+  // Keep selected stop index valid when stops are deleted or fill switches kind
   useEffect(() => {
     if (sel >= count) setSel(Math.max(0, count - 1));
   }, [sel, count]);
 
+  /** Coalesces rapid gradient mutations into one temporal undo entry per control interaction. */
   const writeFill = (f: BackgroundFill, key: string) => {
     updateScene(
       (s) => ({ ...s, background: { ...s.background, fill: f } }),
@@ -154,6 +198,7 @@ export function GradientEditor({
     writeEdit({ ...edit, stops }, `color${i}`);
   };
 
+  /** Inserts a new stop by bisecting the widest offset span (or appending a suggested mesh color). */
   const addStop = () => {
     if (count >= MAX_STOPS) return;
     if (mesh) {
@@ -193,6 +238,7 @@ export function GradientEditor({
     setSel(Math.max(0, sel - 1));
   };
 
+  // Track base fill prior to hue-slider scrubbing so hue shifts stay reversible and non-compounding
   const [hue, setHue] = useState(0);
   const hueBaseRef = useRef<BackgroundFill | null>(null);
   const ownRef = useRef<BackgroundFill | null>(null);

@@ -1,7 +1,8 @@
 /* ==========================================================================
-   DistriDash Screenshot Studio Design Tokens
-   Fused from ShotCandy ("Confectionery" Light + "Cocoa" Dark, MIT)
-   & Screenshot-Studio crisp surface hierarchy (Apache 2.0).
+   DistriDash Screenshot Beautifier Design Tokens
+   Defines the Warm Cream (Light) and Dark Espresso (Dark) color systems,
+   semantic surface hierarchy, tactile shadows, typography scale, spacing,
+   left-control-rail layout metrics, motion timing curves, and z-index layers.
    ========================================================================== */
 
 :root {
@@ -42,7 +43,7 @@
   --sc-blueberry-500: #4f8bff;
   --sc-blueberry-700: #2459c9;
 
-  /* ---- Cocoa & Cream Neutrals -------------------------------------------- */
+  /* ---- Dark Espresso & Warm Cream Neutrals ------------------------------- */
   --sc-cocoa-900: #1a1411;
   --sc-cocoa-800: #211915;
   --sc-cocoa-700: #261d19;
@@ -58,7 +59,7 @@
   --sc-cream-500: #eadfcf;
   --sc-cream-600: #dccdb8;
 
-  /* ---- Semantic Colour: LIGHT -------------------------------------------- */
+  /* ---- Semantic Colour: LIGHT (Warm Cream) ------------------------------- */
   --sc-paper: var(--sc-cream-100);
   --sc-stage: var(--sc-cream-300);
   --sc-surface: var(--sc-cream-50);
@@ -217,13 +218,14 @@
   --sc-z-drag-overlay: 80;
 }
 
+/* ---- Responsive Compact Rail Width (Tablet Breakpoint) ----------------- */
 @media (min-width: 768px) and (max-width: 1279px) {
   :root {
     --sc-inspector-w: var(--sc-inspector-w-compact);
   }
 }
 
-/* ---- Dark Theme (Cocoa) -------------------------------------------------- */
+/* ---- Dark Theme (Dark Espresso via System Preference) ------------------ */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
@@ -278,6 +280,7 @@
   }
 }
 
+/* ---- Dark Theme (Dark Espresso Explicit Attribute Override) ------------ */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --sc-paper: var(--sc-cocoa-900);
@@ -330,6 +333,7 @@
     0 2px 4px rgba(0, 0, 0, 0.35);
 }
 
+/* ---- Reduced Motion & Text Selection Overrides ------------------------- */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --sc-dur-slow: 160ms;

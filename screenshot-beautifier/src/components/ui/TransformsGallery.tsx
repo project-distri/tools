@@ -1,23 +1,44 @@
 /**
  * Categorized 3D Transform Presets Gallery
- * Adapted from Screenshot Studio `TransformsGallery.tsx` (Apache 2.0 License),
- * mapped directly into ShotCandy's projective homography & transform coordinates.
+ *
+ * Architectural Role:
+ * Renders curated 3D projective tilt, scale, and offset presets organized by category
+ * (`Popular`, `Basic`, `Dramatic`, `Iso`, `Float`) for the Frame & 3D left-rail inspector.
+ * Selecting a preset maps directly to `CardStyle.tilt` (`Tilt3D`) and optional `CardStyle.transform`
+ * (`scale`, `offsetX`, `offsetY`) coordinates evaluated by the scene homography layout engine.
+ *
+ * Primary Exports:
+ * - `TransformCategoryId`, `TransformPresetItem`
+ * - `TRANSFORM_CATEGORIES`, `TRANSFORM_PRESETS`
+ * - `TransformsGalleryProps`, `TransformsGallery`
  */
 import { useState } from "react";
 import type { Tilt3D } from "../../engine/scene/types";
 
+/** Tab identifiers partitioning curated 3D transform presets. */
 export type TransformCategoryId = "popular" | "basic" | "dramatic" | "perspective" | "float";
 
+/**
+ * Single 3D perspective & offset preset definition shown in `TransformsGallery`.
+ */
 export interface TransformPresetItem {
+  /** Unique preset key. */
   id: string;
+  /** Short user-facing badge title. */
   label: string;
+  /** Category tab membership. */
   category: TransformCategoryId;
+  /** Target 3D Euler tilt angles and perspective intensity. */
   tilt: Tilt3D;
+  /** Optional 2D uniform scale override (defaults to preserving or resetting scale). */
   scale?: number;
+  /** Optional normalized horizontal card offset. */
   offsetX?: number;
+  /** Optional normalized vertical card offset. */
   offsetY?: number;
 }
 
+/** Ordered category tabs displayed at the top of `TransformsGallery`. */
 export const TRANSFORM_CATEGORIES: readonly { id: TransformCategoryId; label: string }[] = [
   { id: "popular", label: "Popular" },
   { id: "basic", label: "Basic" },
@@ -26,6 +47,7 @@ export const TRANSFORM_CATEGORIES: readonly { id: TransformCategoryId; label: st
   { id: "float", label: "Float" },
 ];
 
+/** Curated catalog of 3D tilt, isometric, and floating offset presets. */
 export const TRANSFORM_PRESETS: readonly TransformPresetItem[] = [
   // Popular
   {
@@ -207,11 +229,19 @@ export const TRANSFORM_PRESETS: readonly TransformPresetItem[] = [
   },
 ];
 
+/**
+ * Props accepted by `TransformsGallery`.
+ */
 export interface TransformsGalleryProps {
+  /** Current scene card `Tilt3D` angles used to highlight matching preset tiles. */
   currentTilt: Tilt3D;
+  /** Handler called when the user clicks a preset card. */
   onApply: (preset: TransformPresetItem) => void;
 }
 
+/**
+ * Categorized grid of miniature CSS-3D preview buttons that apply 3D tilt/offset presets on click.
+ */
 export function TransformsGallery({ currentTilt, onApply }: TransformsGalleryProps) {
   const [cat, setCat] = useState<TransformCategoryId>("popular");
   const visible = TRANSFORM_PRESETS.filter((p) => p.category === cat);

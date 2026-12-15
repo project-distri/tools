@@ -1,29 +1,55 @@
 /**
- * Multi-Screen Group Layout Registry
- * Ported cleanly from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
+ * @fileoverview Multi-Screen Group Layout Registry and Slot Adapters for DistriDash Screenshot Beautifier.
+ *
+ * Architectural position:
+ *   Defines the available single- and multi-screen layout topologies (`LAYOUTS`) along with
+ *   parameter bounds/defaults consumed by {@link slots} (`src/engine/scene/slots.ts`),
+ *   the multi-screen geometry engine ({@link computeGroupLayout} in `src/engine/layout/group.ts`),
+ *   and inspector controls.
+ *
+ * Invariants:
+ * - Slot index `0` always aliases `scene.content` (when `kind === "image"`), while indices `1..n-1`
+ *   read from `scene.slots[index - 1]`, guaranteeing single-screen content stays in sync.
+ * - Unknown layout IDs fall back deterministically to the `"single"` definition (`LAYOUTS[0]`).
+ *
+ * Primary exports:
+ * - {@link LayoutParam}, {@link LayoutDef}, {@link LAYOUTS}
+ * - {@link layoutDef}, {@link activeLayout}, {@link resolveParams}, {@link screenSlotAt}, {@link slotToContent}
  */
 import type { LayoutId, LayoutParamKey, LayoutSpec, Scene, SceneContent, ScreenSlot } from "./types";
 
+/** Metadata and slider bounds for a single tunable layout parameter. */
 export interface LayoutParam {
+  /** Parameter key stored in `LayoutSpec.params`. */
   key: LayoutParamKey;
+  /** Human-readable control label. */
   label: string;
   min: number;
   max: number;
   step: number;
+  /** Display unit suffix (`"%"`, `"°"`, etc.). */
   unit: string;
+  /** Default value used when `LayoutSpec.params[key]` is omitted. */
   default: number;
 }
 
+/** Registry entry describing a multi-screen layout topology and its screen count constraints. */
 export interface LayoutDef {
   id: LayoutId;
   label: string;
+  /** Minimum supported screen count for this layout. */
   min: number;
+  /** Maximum supported screen count for this layout. */
   max: number;
+  /** Initial screen count applied when switching into this layout. */
   defaultCount: number;
+  /** Short UI description of the composition arrangement. */
   hint: string;
+  /** Tunable geometric parameters exposed in the layout inspector. */
   params: readonly LayoutParam[];
 }
 
+/** Canonical catalog of supported single- and multi-screen layouts. */
 export const LAYOUTS: readonly LayoutDef[] = [
   {
     id: "single",
@@ -107,10 +133,22 @@ export const LAYOUTS: readonly LayoutDef[] = [
   },
 ];
 
+/**
+ * Look up a {@link LayoutDef} by identifier, falling back to `"single"` if unrecognized.
+ *
+ * @param id Layout identifier to resolve.
+ * @returns Matching {@link LayoutDef} entry.
+ */
 export function layoutDef(id: LayoutId): LayoutDef {
   return LAYOUTS.find((l) => l.id === id) ?? LAYOUTS[0]!;
 }
 
+/**
+ * Return the active multi-screen {@link LayoutDef} for `scene`, or `null` in single-screen mode.
+ *
+ * @param scene Scene graph to inspect.
+ * @returns Active multi-screen {@link LayoutDef}, or `null` when omitted or `"single"`.
+ */
 export function activeLayout(scene: Scene): LayoutDef | null {
   const id = scene.layout?.id;
   if (!id || id === "single") return null;
@@ -118,6 +156,13 @@ export function activeLayout(scene: Scene): LayoutDef | null {
   return def.id === "single" ? null : def;
 }
 
+/**
+ * Materialize a complete parameter map for `def` by filling missing keys with parameter defaults.
+ *
+ * @param def Layout definition supplying parameter keys and defaults.
+ * @param spec Optional scene layout specification containing sparse overrides.
+ * @returns Fully populated map of parameter keys to numeric values.
+ */
 export function resolveParams(
   def: LayoutDef,
   spec: LayoutSpec | undefined,
@@ -129,9 +174,17 @@ export function resolveParams(
   return out;
 }
 
+/**
+ * Read screen slot metadata at 0-based `index` (`0` maps from `scene.content`; `1+` maps from `scene.slots`).
+ *
+ * @param scene Source scene graph.
+ * @param index 0-based slot index.
+ * @returns Normalized {@link ScreenSlot} descriptor (empty placeholder if missing).
+ */
 export function screenSlotAt(scene: Scene, index: number): ScreenSlot {
   if (index === 0) {
     if (scene.content.kind === "image") {
+      // Mirror only defined image properties so optional fields do not appear as explicit `undefined`.
       const slot: ScreenSlot = { assetId: scene.content.assetId };
       if (scene.content.crop !== undefined) slot.crop = scene.content.crop;
       if (scene.content.tall !== undefined) slot.tall = scene.content.tall;
@@ -144,6 +197,13 @@ export function screenSlotAt(scene: Scene, index: number): ScreenSlot {
   return scene.slots?.[index - 1] ?? { assetId: null };
 }
 
+/**
+ * Project a 0-based layout slot into a {@link SceneContent} payload for single-slot layout/render passes.
+ *
+ * @param scene Source scene graph.
+ * @param index 0-based screen slot index.
+ * @returns `scene.content` for slot `0`, or a synthesized `ImageContent` for slots `1..n-1`.
+ */
 export function slotToContent(scene: Scene, index: number): SceneContent {
   if (index === 0) return scene.content;
   const slot = screenSlotAt(scene, index);

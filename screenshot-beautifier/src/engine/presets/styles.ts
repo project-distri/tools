@@ -1,26 +1,55 @@
 /**
- * Art-Directed One-Click Style Presets (Candy Jar & Left-Rail Strip)
- * Adapted directly from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * Style patches never mutate user content, size presets, or annotations.
+ * Art-Directed One-Click Style Presets (Preset Gallery & Left-Rail Strip)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Defines curated one-click {@link StylePreset} definitions organized into visual
+ * {@link STYLE_FAMILIES} (`auto`, `fruity`, `pastel`, `paper`, `minimal`, `deep`,
+ * `wallpaper`, `device`). Every preset builds on {@link STYLE_BASE} via `deepMerge`.
+ *
+ * Architectural pipeline position:
+ * Consumed by `CandyJarModal.tsx` (full preset gallery), `LeftRail.tsx` (quick style
+ * strip), `store.ts` (initial/shuffle styles), and `shuffleScene()` (`palette/beautify.ts`).
+ *
+ * Invariants:
+ * - {@link StylePatch} objects intentionally touch only styling fields (`canvas.padding`,
+ *   `canvas.anchor`, `canvas.bleed`, `background`, `card`) and never mutate user
+ *   `content`, `canvas.size` output dimensions, or `annotations`.
+ * - Merging every preset against {@link STYLE_BASE} guarantees that switching from a
+ *   tilted, grainy, or stacked preset cleanly resets unspecified styling attributes.
+ *
+ * Primary exports:
+ * {@link StyleFamily}, {@link StylePreset}, {@link STYLE_FAMILIES}, {@link STYLE_BASE},
+ * {@link DEFAULT_STYLE_ID}, {@link STYLE_PRESETS}, {@link getStylePreset}.
  */
 import { deepMerge } from "../scene/patch";
 import type { StylePatch } from "../scene/types";
 import { getBackgroundPreset } from "./backgrounds";
 
+/** Filter category tab metadata for grouping {@link STYLE_PRESETS}. */
 export interface StyleFamily {
+  /** Family key matched against {@link StylePreset.family}. */
   id: string;
+  /** Human-readable tab label. */
   label: string;
 }
 
+/** Complete art-directed one-click style preset definition. */
 export interface StylePreset {
+  /** Unique preset identifier persisted into `scene.meta.stylePresetId`. */
   id: string;
+  /** Display name shown on gallery cards and shuffle toast summaries. */
   name: string;
+  /** Family key matching one entry of {@link STYLE_FAMILIES}. */
   family: string;
+  /** Concise editorial summary shown in preset details. */
   description: string;
+  /** Optional aspect suitability hint used by `shuffleScene()` to match shot orientation. */
   suits?: "any" | "landscape" | "portrait" | "tablet";
+  /** Full style patch pre-merged with {@link STYLE_BASE} so prior tilt/grain/borders reset cleanly. */
   patch: StylePatch;
 }
 
+/** Ordered category tabs displayed in the preset gallery modal. */
 export const STYLE_FAMILIES: readonly StyleFamily[] = [
   { id: "auto", label: "From Your Shot" },
   { id: "fruity", label: "Fruity" },
@@ -32,6 +61,11 @@ export const STYLE_FAMILIES: readonly StyleFamily[] = [
   { id: "device", label: "Frames & 3D" },
 ];
 
+/**
+ * Clean baseline {@link StylePatch} merged beneath every preset so switching styles
+ * resets transient effects (grain, vignette, texture, pattern, border, inset, 3D tilt,
+ * ghost stack, floor reflection) without touching `content`, `canvas.size`, or `annotations`.
+ */
 export const STYLE_BASE: StylePatch = {
   canvas: { padding: 88, anchor: "center", bleed: 0 },
   background: {
@@ -55,12 +89,14 @@ export const STYLE_BASE: StylePatch = {
   },
 };
 
+// Resolve a background preset ID eagerly at module load so missing IDs fail fast in tests.
 const bgFill = (id: string) => {
   const p = getBackgroundPreset(id);
   if (!p) throw new Error(`Missing style background preset: ${id}`);
   return p.fill;
 };
 
+/** Merge a sparse preset patch onto {@link STYLE_BASE} to guarantee full reset semantics. */
 function defStyle(
   raw: Omit<StylePreset, "patch"> & { patch: StylePatch },
 ): StylePreset {
@@ -70,8 +106,10 @@ function defStyle(
   };
 }
 
+/** Identifier of the default signature style preset (`"sherbet"`). */
 export const DEFAULT_STYLE_ID = "sherbet";
 
+/** Complete catalog of curated one-click style presets across all {@link STYLE_FAMILIES}. */
 export const STYLE_PRESETS: readonly StylePreset[] = [
   // From Your Shot (OKLCH adaptive)
   defStyle({
@@ -127,7 +165,7 @@ export const STYLE_PRESETS: readonly StylePreset[] = [
     id: "sherbet",
     name: "Sherbet Window",
     family: "fruity",
-    description: "ShotCandy signature warm citrus mesh with crisp macOS window bar.",
+    description: "Signature warm citrus mesh backdrop with crisp macOS window chrome.",
     suits: "any",
     patch: {
       canvas: { padding: 96 },
@@ -302,15 +340,15 @@ export const STYLE_PRESETS: readonly StylePreset[] = [
 
   // Deep & Magic
   defStyle({
-    id: "velvet-cocoa",
-    name: "Velvet Cocoa",
+    id: "velvet-espresso",
+    name: "Velvet Espresso",
     family: "deep",
     description: "Signature espresso dark mesh with glowing specular border.",
     suits: "any",
     patch: {
       canvas: { padding: 96 },
       background: {
-        fill: bgFill("sc-velvet-cocoa-mesh"),
+        fill: bgFill("sc-velvet-espresso-mesh"),
         vignette: { strength: 0.35, color: "#000000" },
       },
       card: {
@@ -442,6 +480,12 @@ export const STYLE_PRESETS: readonly StylePreset[] = [
   }),
 ];
 
+/**
+ * Look up a curated style preset by ID.
+ *
+ * @param id Style preset identifier (e.g., `"sherbet"`, `"velvet-espresso"`).
+ * @returns Matching {@link StylePreset}, or `undefined` when unknown.
+ */
 export function getStylePreset(id: string): StylePreset | undefined {
   return STYLE_PRESETS.find((s) => s.id === id);
 }

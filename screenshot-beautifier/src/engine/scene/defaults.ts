@@ -1,6 +1,20 @@
 /**
- * Scene & annotation default constructors + preset canvas sizes.
- * Adapted from ShotCandy (MIT) & Screenshot-Studio (Apache 2.0).
+ * @fileoverview Default Scene, Annotation, Content, and Canvas Size Presets for DistriDash Screenshot Beautifier.
+ *
+ * Architectural position:
+ *   Seeded into editor initialization, project creation (`src/engine/project/*`), annotation tools,
+ *   and workspace mode switching (code/post/screenshot).
+ *
+ * Invariants:
+ * - {@link createScene} deep-clones {@link DEFAULT_BACKGROUND} and {@link DEFAULT_CARD} so mutations or
+ *   shallow patches on one scene instance never alias module-level default constants.
+ * - Annotation coordinates created by {@link createAnnotation} default to normalized `[0..1]` content space
+ *   (`anchor: "content"`) so overlays track 3D tilt, cropping, and resolution changes automatically.
+ *
+ * Primary exports:
+ * - {@link createScene}, {@link createAnnotation}, {@link formatSizeLabel}
+ * - {@link DEFAULT_FILTERS}, {@link DEFAULT_PATTERN}, {@link DEFAULT_BACKGROUND}, {@link DEFAULT_CARD}
+ * - {@link SIZE_PRESETS}, {@link DEFAULT_POST_CONTENT}, {@link DEFAULT_CODE_CONTENT}, {@link SAMPLE_CODE_SNIPPET}
  */
 import {
   type Annotation,
@@ -21,6 +35,7 @@ import {
   type TextAnnotation,
 } from "./types";
 
+/** Neutral baseline filter settings (`100` for multiplicative channels, `0` for additive effects). */
 export const DEFAULT_FILTERS: ImageFilters = {
   brightness: 100,
   contrast: 100,
@@ -32,6 +47,7 @@ export const DEFAULT_FILTERS: ImageFilters = {
   invert: 0,
 };
 
+/** Default disabled backdrop pattern specification. */
 export const DEFAULT_PATTERN: BackgroundPatternSpec = {
   kind: "none",
   spacing: 28,
@@ -39,6 +55,7 @@ export const DEFAULT_PATTERN: BackgroundPatternSpec = {
   color: "#ffffff",
 };
 
+/** Default warm sunset linear-gradient backdrop with zero grain and no texture/vignette. */
 export const DEFAULT_BACKGROUND: BackgroundSpec = {
   fill: {
     kind: "linear",
@@ -55,6 +72,7 @@ export const DEFAULT_BACKGROUND: BackgroundSpec = {
   vignette: null,
 };
 
+/** Default card styling: frameless 16cu squircle corners, soft shadow, neutral tilt/filters. */
 export const DEFAULT_CARD: CardStyle = {
   frame: {
     id: "none",
@@ -75,10 +93,17 @@ export const DEFAULT_CARD: CardStyle = {
   reflection: null,
 };
 
+// Scene specs are strictly JSON-safe, so JSON round-tripping safely isolates nested stops and sub-objects.
 function cloneSafe<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/**
+ * Construct a valid baseline {@link Scene} with deep-cloned default background and card settings.
+ *
+ * @param overrides Top-level property overrides merged onto the baseline scene.
+ * @returns Newly allocated {@link Scene} stamped with {@link SCENE_VERSION}.
+ */
 export function createScene(overrides: Partial<Scene> = {}): Scene {
   return {
     version: SCENE_VERSION,
@@ -106,6 +131,13 @@ export function createScene(overrides: Partial<Scene> = {}): Scene {
   };
 }
 
+/**
+ * Create a content-anchored {@link Annotation} initialized near the center of the active card.
+ *
+ * @param kind Discriminant annotation type (`"text"`, `"arrow"`, `"rect"`, `"redact"`, `"step"`, or `"loupe"`).
+ * @param id Unique identifier for the annotation within the scene.
+ * @returns Newly constructed annotation of the requested kind.
+ */
 export function createAnnotation(kind: "text", id: string): TextAnnotation;
 export function createAnnotation(kind: "arrow", id: string): ArrowAnnotation;
 export function createAnnotation(kind: "rect", id: string): RectAnnotation;
@@ -196,13 +228,19 @@ export function createAnnotation(kind: Annotation["kind"], id: string): Annotati
   }
 }
 
+/** UI selector option pairing a display label and usage hint with a {@link CanvasSize}. */
 export interface SizePresetOption {
+  /** Stable preset slug stored in `CanvasSize.presetId`. */
   id: string;
+  /** Short UI label (e.g. `"16:9"`, `"Open Graph"`). */
   label: string;
+  /** Secondary hint explaining platform targets or pixel dimensions. */
   hint: string;
+  /** Resolved {@link CanvasSize} payload. */
   size: CanvasSize;
 }
 
+/** Built-in aspect-ratio and fixed-dimension social/store canvas size presets. */
 export const SIZE_PRESETS: readonly SizePresetOption[] = [
   { id: "auto", label: "Auto Fit", hint: "Adapts to image", size: { kind: "auto" } },
   {
@@ -255,6 +293,7 @@ export const SIZE_PRESETS: readonly SizePresetOption[] = [
   },
 ];
 
+/** Default testimonial/social post card content seeded when entering Post mode. */
 export const DEFAULT_POST_CONTENT: PostContent = {
   kind: "post",
   variant: "testimonial",
@@ -275,6 +314,7 @@ export const DEFAULT_POST_CONTENT: PostContent = {
   width: 680,
 };
 
+/** Sample TypeScript snippet displayed when entering Code card mode. */
 export const SAMPLE_CODE_SNIPPET = `import { trackAttribution } from "@distridash/sdk";
 
 export async function recordSignup(req: Request) {
@@ -289,6 +329,7 @@ export async function recordSignup(req: Request) {
   });
 }`;
 
+/** Default syntax-highlighted code block card configuration. */
 export const DEFAULT_CODE_CONTENT: CodeContent = {
   kind: "code",
   code: SAMPLE_CODE_SNIPPET,
@@ -303,6 +344,12 @@ export const DEFAULT_CODE_CONTENT: CodeContent = {
   width: 0,
 };
 
+/**
+ * Format a compact human-readable label for a {@link CanvasSize} specification.
+ *
+ * @param size Canvas size spec (`auto`, `aspect`, or `fixed`).
+ * @returns Preset label if matched, or formatted ratio (`W:H`) / pixel (`W×H`) string.
+ */
 export function formatSizeLabel(size: CanvasSize): string {
   if (size.kind === "auto") return "Auto";
   const matched = size.presetId ? SIZE_PRESETS.find((p) => p.id === size.presetId) : undefined;

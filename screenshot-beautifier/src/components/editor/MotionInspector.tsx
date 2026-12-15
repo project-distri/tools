@@ -1,8 +1,29 @@
 /**
- * Left-Rail Keyframe Motion Studio Inspector
- * Choose Hero Landing, Slide In 3D, Focus Zoom, Tall Scroll, 3D Orbit, Float,
- * Backdrop Drift, Draw-On Annotation Reveal, or Flip & Settle, scrub/play live
- * on Stage via requestAnimationFrame, and export crisp GIF / MP4 / WebM.
+ * @file Left-Rail Keyframe Motion & Video Trim Inspector (`MotionInspector.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Hosts the Motion Studio controls inside `LeftRailContent` whenever `mode === "motion"`:
+ *   screen-recording import/trim/audio controls, preset entrance/loop animations,
+ *   duration/intensity/focus/easing/loop configuration, Draw-On annotation reveal toggle,
+ *   and client-side GIF89a / WebCodecs MP4 / WebM video exporter.
+ *
+ * Architectural Pipeline Position:
+ *   Reads preset definitions (`listMotionPresets`, `createAnimation`), timeline estimates
+ *   (`planAnimation`, `estimateAnimationBytes`), and WebCodecs capability detection
+ *   (`supportsVideoEncoding`) from `engine/animation/*`, plus video trim math from
+ *   `engine/video/clip`. Dispatches animation/clip edits to `useStudioStore`.
+ *
+ * Invariants & Browser Compatibility:
+ *   - Periodic presets (`periodic: true`, e.g., orbit/float/sweep) lock easing and
+ *     loop style because they cycle analytically across `[0..duration)`.
+ *   - `still` preset hides animation timing controls and binds duration to the trimmed clip.
+ *   - `mp4` and `webm` export buttons disable cleanly when WebCodecs (`VideoEncoder`)
+ *     is unavailable, while client-side `gif` encoding remains universally enabled.
+ *   - `handleExport` pauses Stage RAF playback (`setMotionPlaying(false)`) prior to
+ *     frame-by-frame offscreen encoding to avoid contention.
+ *
+ * Primary Exports:
+ *   - `MotionInspector`: Motion & video export inspector panel.
  */
 import { Download, Film, Pause, Play, Scissors, Sparkles, Upload, Volume2, VolumeX } from "lucide-react";
 import { useState } from "react";
@@ -30,11 +51,16 @@ import { useStudioStore } from "../../state/store";
 import { openFilesPicker } from "./EmptyState";
 import { CandySlider } from "../ui/Controls";
 
+/** Formats an estimated byte count into a compact human-readable `~KB` or `~MB` badge. */
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `~${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `~${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/**
+ * Left-rail inspector for configuring motion presets, screen-recording trims,
+ * and exporting animated GIF, MP4, or WebM assets.
+ */
 export function MotionInspector() {
   const scene = useStudioStore((s) => s.scene);
   const motionPlaying = useStudioStore((s) => s.motionPlaying);
@@ -63,6 +89,10 @@ export function MotionInspector() {
   const estBytes = estimateAnimationBytes(plan, format, quality);
   const canVideo = supportsVideoEncoding();
 
+  /**
+   * Pauses live Stage preview, renders every planned animation frame through `exportAnimation`,
+   * and triggers a browser file download on completion.
+   */
   const handleExport = async () => {
     if (progress) return;
     setMotionPlaying(false);

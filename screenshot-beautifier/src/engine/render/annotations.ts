@@ -1,9 +1,22 @@
 /**
- * Canvas 2D Annotation Renderer
- * Draws Text Callouts, Curved/Straight Arrows, Highlight & Spotlight Rects,
- * Numbered Step Badges, and Magnifying Zoom Loupes deterministically.
- * (Privacy Redactions are baked directly onto source content pixels in content.ts.)
- * Adapted from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
+ * @fileoverview Deterministic Canvas 2D Vector Annotation Renderer
+ *
+ * Renders non-destructive vector callouts over either card content (`card.ts` step 6,
+ * anchored to `card.content` with `unit = 1` in card-local units) or the full backdrop
+ * (`render.ts` `drawForegroundAccents`, anchored to `[0, 0, W, H]` with `unit = layout.k * scale`):
+ * - `text`: Multi-line typography with optional rounded pill backdrop and soft drop shadow.
+ * - `arrow`: Quadratic Bezier curves with `triangle`, `open`, `dot`, or `none` endpoints.
+ * - `rect`: `outline`, `fill`, `highlight` (translucent fill + crisp border), and `spotlight`
+ *   (`evenodd` dimming cutout clipped to the card boundary when present).
+ * - `step`: Numbered circular callout badges with white halo border and drop shadow.
+ * - `loupe`: High-resolution circular magnifying glass sampling directly from `loupeSource`
+ *   with inner glare gradient and dual rim strokes.
+ *
+ * Note: `"redact"` annotations are destructively baked into source pixels prior to clipping
+ * and 3D tilt inside `src/engine/render/content.ts`, so `drawAnnotation` intentionally skips them.
+ *
+ * Primary exports:
+ * - {@link AnnotationBox}, {@link drawAnnotation}, {@link arrowGeometry}.
  */
 import { type AssetSource, pickImage } from "../assets/types";
 import { parseColor, toCss } from "../math/color";
@@ -22,12 +35,20 @@ import { beginPath, clipPath, fillRoundedRect, withState } from "./draw";
 import type { Ctx2D } from "./env";
 import { fontStack } from "./fonts";
 
+/**
+ * Coordinate space and optional high-DPI image source supplied to {@link drawAnnotation}.
+ *
+ * Normalized annotation coordinates `(x, y)` in `[0, 1]` map onto `box.rect`, while
+ * annotation stroke widths, font sizes, and radii scale by `box.unit`.
+ */
 export interface AnnotationBox {
+  /** Target rectangle onto which normalized `[0, 1]` annotation coordinates project. */
   rect: Rect;
-  /** Current units per card unit. */
+  /** Scale factor converting card units into current `ctx` units (`1` inside card space, `layout.k * scale` in canvas space). */
   unit: number;
+  /** Optional rounded clip boundary applied by `"spotlight"` rects so the dim scrim stays inside the card corners. */
   clip?: { rect: Rect; radii: readonly [number, number, number, number]; smoothing: number };
-  /** High-resolution source raster metadata used by magnifying Zoom Loupes. */
+  /** High-resolution source raster metadata used by magnifying Zoom Loupes (`kind === "loupe"`). */
   loupeSource?: {
     src: AssetSource;
     crop: CropRect;
@@ -35,6 +56,14 @@ export interface AnnotationBox {
   };
 }
 
+/**
+ * Draws a single vector annotation into `box`, respecting progressive motion draw-on
+ * opacity (`a.reveal` in `[0, 1]`) and safely leaving `"redact"` annotations as no-ops.
+ *
+ * @param ctx - Destination Canvas 2D context positioned in the matching `box` space.
+ * @param a - Annotation specification (`text | arrow | rect | step | loupe | redact`).
+ * @param box - Target coordinate box, unit scale, optional clip, and optional loupe raster source.
+ */
 export function drawAnnotation(ctx: Ctx2D, a: Annotation, box: AnnotationBox): void {
   const reveal = a.reveal ?? 1;
   if (reveal <= 0.001) return;
@@ -69,10 +98,12 @@ export function drawAnnotation(ctx: Ctx2D, a: Annotation, box: AnnotationBox): v
   }
 }
 
+/** Converts normalized `(u, v)` coordinates in `[0, 1]` to `box.rect` coordinates. */
 function px(box: AnnotationBox, u: number, v: number) {
   return { x: box.rect.x + u * box.rect.width, y: box.rect.y + v * box.rect.height };
 }
 
+/** Renders multi-line text callout with optional elevated squircle pill background. */
 function drawText(ctx: Ctx2D, a: TextAnnotation, box: AnnotationBox): void {
   if (!a.text) return;
   const size = a.size * box.unit;
@@ -107,16 +138,28 @@ function drawText(ctx: Ctx2D, a: TextAnnotation, box: AnnotationBox): void {
   });
 }
 
+/**
+ * Computes resolved quadratic Bezier endpoints, normal-offset control point, tangent
+ * direction at the arrowhead tip, stroke width, and arrowhead dimensions in `box` units.
+ *
+ * Shared by both the Canvas renderer (`drawArrow`) and interactive stage hit-testing/handles.
+ *
+ * @param a - Arrow annotation descriptor.
+ * @param box - Coordinate mapping box.
+ * @returns Resolved endpoints `p1`, `p2`, control point `ctrl`, unit tip tangent `dir`, and arrowhead sizing.
+ */
 export function arrowGeometry(a: ArrowAnnotation, box: AnnotationBox) {
   const p1 = px(box, a.x1, a.y1);
   const p2 = px(box, a.x2, a.y2);
   const dx = p2.x - p1.x;
   const dy = p2.y - p1.y;
   const len = Math.hypot(dx, dy) || 1;
+  // Perpendicular unit normal rotates (dx, dy) by +90deg for signed `curve` bending.
   const nx = -dy / len;
   const ny = dx / len;
   const bend = a.curve * len * 0.5;
   const ctrl = { x: (p1.x + p2.x) / 2 + nx * bend, y: (p1.y + p2.y) / 2 + ny * bend };
+  // Tangent at Bezier t = 1 points strictly along (p2 - ctrl).
   const tx = p2.x - ctrl.x;
   const ty = p2.y - ctrl.y;
   const tl = Math.hypot(tx, ty) || 1;
@@ -126,10 +169,12 @@ export function arrowGeometry(a: ArrowAnnotation, box: AnnotationBox) {
   return { p1, p2, ctrl, dir: { x: tx / tl, y: ty / tl }, width, headLen, headHalf, len };
 }
 
+/** Draws a curved or straight arrow shaft with `triangle`, `open`, `dot`, or `none` tip. */
 function drawArrow(ctx: Ctx2D, a: ArrowAnnotation, box: AnnotationBox): void {
   const g = arrowGeometry(a, box);
   if (g.len < 1e-6) return;
   const { p1, p2, ctrl, dir, width, headLen, headHalf } = g;
+  // Pull back shaft end inside solid triangles so round lineCap does not blunt the tip.
   const inset = a.head === "triangle" ? headLen * 0.78 : 0;
   const end = { x: p2.x - dir.x * inset, y: p2.y - dir.y * inset };
 
@@ -173,6 +218,7 @@ function drawArrow(ctx: Ctx2D, a: ArrowAnnotation, box: AnnotationBox): void {
   });
 }
 
+/** Draws `outline`, `fill`, `highlight`, or `spotlight` rectangle annotations. */
 function drawRect(ctx: Ctx2D, a: RectAnnotation, box: AnnotationBox): void {
   const p = px(box, Math.min(a.x, a.x + a.w), Math.min(a.y, a.y + a.h));
   const r: Rect = {
@@ -193,6 +239,7 @@ function drawRect(ctx: Ctx2D, a: RectAnnotation, box: AnnotationBox): void {
       const c = parseColor(a.color);
       ctx.beginPath();
       const outer = box.clip?.rect ?? box.rect;
+      // Over-expand outer rect by 1px and punch `path` using evenodd fill to dim everything outside `r`.
       ctx.rect(outer.x - 1, outer.y - 1, outer.width + 2, outer.height + 2);
       tracePath(ctx, path);
       const alpha = c.a < 1 ? c.a : 0.52;
@@ -225,6 +272,7 @@ function drawRect(ctx: Ctx2D, a: RectAnnotation, box: AnnotationBox): void {
   });
 }
 
+/** Draws a numbered circular callout badge with soft shadow and crisp white rim. */
 function drawStep(ctx: Ctx2D, a: StepAnnotation, box: AnnotationBox): void {
   const p = px(box, a.x, a.y);
   const d = Math.max(12, a.size * box.unit);
@@ -250,10 +298,15 @@ function drawStep(ctx: Ctx2D, a: StepAnnotation, box: AnnotationBox): void {
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    // Tiny +0.03d baseline nudge centers digits optically inside the badge.
     ctx.fillText(String(a.number), p.x, p.y + d * 0.03);
   });
 }
 
+/**
+ * Draws a circular magnifying Zoom Loupe centered at `(a.x, a.y)` using `box.loupeSource`
+ * so zoomed pixels are sampled at full native image resolution rather than upscaling the card canvas.
+ */
 function drawLoupe(ctx: Ctx2D, a: LoupeAnnotation, box: AnnotationBox): void {
   const p = px(box, a.x, a.y);
   const r = Math.max(16, a.radius * box.rect.width);
@@ -277,6 +330,7 @@ function drawLoupe(ctx: Ctx2D, a: LoupeAnnotation, box: AnnotationBox): void {
 
     const lsrc = box.loupeSource;
     if (lsrc) {
+      // Pick an image mip level matching zoomed physical pixel demand inside the lens.
       const img = pickImage(lsrc.src, Math.ceil(r * 2 * a.zoom * lsrc.pixelRatio));
       if (img) {
         const { crop } = lsrc;
@@ -286,6 +340,7 @@ function drawLoupe(ctx: Ctx2D, a: LoupeAnnotation, box: AnnotationBox): void {
         const viewH = ((2 * r) / Math.max(1, box.rect.height)) * fullH / Math.max(1, a.zoom);
         const cx = (crop.x + a.x * crop.width) * img.width;
         const cy = (crop.y + a.y * crop.height) * img.height;
+        // Clamp source window to image edges so edge loupes never sample transparent out-of-bounds areas.
         const sx = Math.max(0, Math.min(img.width - viewW, cx - viewW / 2));
         const sy = Math.max(0, Math.min(img.height - viewH, cy - viewH / 2));
         ctx.imageSmoothingEnabled = true;

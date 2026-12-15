@@ -1,17 +1,39 @@
 /**
  * Tactile Studio UI Controls
- * Fuses ShotCandy's animated Segmented pill, CandySlider, and SectionTray
- * (MIT License) with Screenshot-Studio clarity (Apache 2.0).
+ *
+ * Architectural Role:
+ * Shared primitive controls (`Segmented`, `CandySlider`, `SectionTray`) consumed across all
+ * left-rail inspector panels, style pickers, and annotation controls in DistriDash Screenshot Beautifier.
+ *
+ * Design & Interaction Invariants:
+ * - `Segmented` measures the active tab button via `useLayoutEffect` + `ResizeObserver` so the
+ *   sliding `.pill` tracks width and offset smoothly across font loads and responsive breakpoint changes.
+ * - `CandySlider` supports pointer-capture drag scrubbing, keyboard arrow nudging, and click-to-type
+ *   inline numeric entry (`Enter` commits, `Escape` cancels), clamping and snapping cleanly to `step`.
+ * - `SectionTray` provides collapsible inspector cards with accessible `aria-expanded` state.
+ *
+ * Primary Exports:
+ * - `SegmentedOption`, `Segmented`, `CandySlider`, `SectionTray`
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
+/**
+ * Option descriptor rendered inside a `Segmented` tab/pill selector.
+ */
 export interface SegmentedOption<T extends string> {
+  /** Strongly-typed identifier passed to `onChange` when selected. */
   id: T;
+  /** Visible option label. */
   label: string;
+  /** Optional leading icon rendered beside `label`. */
   icon?: ReactNode;
 }
 
+/**
+ * Animated sliding-pill segmented control backed by `role="tablist"`.
+ * Measures the active `button.on` DOM geometry so the background indicator slides smoothly.
+ */
 export function Segmented<T extends string>({
   options,
   value,
@@ -37,6 +59,7 @@ export function Segmented<T extends string>({
         setPill({ left: btn.offsetLeft, width: btn.offsetWidth });
       }
     };
+    // Re-measure whenever the active option or tab count changes, plus container resizes.
     measure();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     ro?.observe(root);
@@ -77,6 +100,10 @@ export function Segmented<T extends string>({
   );
 }
 
+/**
+ * Tactile horizontal slider paired with a click-to-edit numeric readout pill.
+ * Supports pointer-capture drag scrubbing, keyboard arrow adjustments, and exact manual typing.
+ */
 export function CandySlider({
   label,
   value,
@@ -98,12 +125,14 @@ export function CandySlider({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(String(value));
 
+  // Sync external store updates into the draft text only while the inline input is closed.
   useEffect(() => {
     if (!editing) setDraft(String(value));
   }, [value, editing]);
 
   const pct = Math.max(0, Math.min(100, ((value - min) / (max - min || 1)) * 100));
 
+  /** Convert horizontal client pointer coordinate to a clamped, step-snapped value. */
   const updateFromClientX = (clientX: number) => {
     const el = trackRef.current;
     if (!el) return;
@@ -111,6 +140,7 @@ export function CandySlider({
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / (rect.width || 1)));
     const raw = min + ratio * (max - min);
     const snapped = Math.round(raw / step) * step;
+    // Limit floating-point noise on fractional steps (e.g. 0.05 / 0.1).
     const fixed = Number(Math.max(min, Math.min(max, snapped)).toFixed(4));
     onChange(fixed);
   };
@@ -196,6 +226,9 @@ export function CandySlider({
   );
 }
 
+/**
+ * Collapsible elevated surface tray used to organize inspector controls in the left rail.
+ */
 export function SectionTray({
   title,
   defaultOpen = true,

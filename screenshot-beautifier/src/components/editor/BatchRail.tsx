@@ -1,7 +1,19 @@
 /**
  * Left-Rail Batch Queue Studio Inspector
- * Drop multiple screenshots, choose Shared vs Per-Item Style editing scope,
- * inspect or reset style overrides, and export a named Fastlane-ready ZIP archive.
+ *
+ * Architectural Role:
+ * Controls multi-screenshot batch processing (`StudioMode === "batch"`) inside DistriDash
+ * Screenshot Beautifier. Users ingest multiple screenshots, toggle between shared (`"all"`)
+ * and per-item (`"item"`) style editing scope, inspect/reset/promote item-level overrides,
+ * and render the entire queue into a downloadable Fastlane-ready ZIP archive.
+ *
+ * Data Flow:
+ * - Edits performed in any left-rail inspector while `mode === "batch"` flow through
+ *   `store.updateScene` -> `applyBatchSceneEdit` according to `batchScope`.
+ * - Selecting an item via `selectBatchItem` switches `scene` to `itemScene(batch, id)` for live preview.
+ *
+ * Primary Exports:
+ * - `BatchRail`
  */
 import { Check, CopyCheck, Download, Layers, RotateCcw, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
@@ -17,6 +29,9 @@ import { type ExportFormat, triggerBlobDownload } from "../../engine/export/expo
 import { getEngineAssetResolver, ingestBlobAsset } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 
+/**
+ * Left-rail inspector component for managing the batch screenshot queue and ZIP export options.
+ */
 export function BatchRail() {
   const batch = useStudioStore((s) => s.batch);
   const batchScope = useStudioStore((s) => s.batchScope);
@@ -30,6 +45,7 @@ export function BatchRail() {
   const [scale, setScale] = useState<1 | 2 | 3>(2);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
 
+  /** Ingest one or more image files into the asset registry and append them to the batch queue. */
   const handleAddFiles = async (files: File[]) => {
     const loaded: { assetId: string; name: string }[] = [];
     for (const f of files) {
@@ -41,6 +57,7 @@ export function BatchRail() {
     pushToast(`Added ${loaded.length} image(s) to batch queue`, "success");
   };
 
+  /** Render every queued screen at the chosen `format` and `scale`, bundle into a ZIP, and download. */
   const handleExportZip = async () => {
     if (!batch.items.length || exportStatus) return;
     setExportStatus("Starting export…");
@@ -50,6 +67,7 @@ export function BatchRail() {
         scale,
         onProgress: (d, total) => setExportStatus(`Exporting ${Math.min(total, d + 1)} / ${total}…`),
       });
+      // `.slice()` guarantees a standard ArrayBuffer-backed view for Blob creation.
       const blob = new Blob([zip.slice()], { type: "application/zip" });
       triggerBlobDownload(blob, `distridash-batch-${batch.items.length}x-${format}.zip`);
       pushToast(`Exported ${batch.items.length} batch screens`, "success");

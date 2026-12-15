@@ -1,42 +1,91 @@
 /**
- * Perceptual Palette Extraction (Unified ShotCandy + Screenshot-Studio Analysis)
- * Produces an OKLab-clustered palette (`EnginePalette`) enriched with OKLCH coordinates,
- * mean border lightness, transparency ratio, and edge color for contrast-guarded styling.
+ * Perceptual Screenshot Palette & Edge Tone Extraction
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Analyzes an imported screenshot {@link PixelBuffer} in perceptual OKLab / OKLCH
+ * color space to extract semantic swatches (`dominant`, `vibrant`, `muted`, `dark`,
+ * `light`, `edge`), mean lightness, border ring lightness, and transparency ratio.
+ *
+ * Architectural pipeline position:
+ * Run during screenshot asset ingestion (`src/state/assets.ts`), feeding the resulting
+ * {@link Palette} into `suggestBackgrounds()` (`palette/suggest.ts`),
+ * `generateBeautifyLooks()` (`palette/beautify.ts`), and `paletteStopSuggestions()`
+ * (`presets/gradient.ts`).
+ *
+ * Invariants:
+ * - {@link downsample} caps the longer image edge to `128 px` deterministically without
+ *   needing a Canvas 2D context, keeping extraction fast and Worker-safe.
+ * - Swatches whose OKLCH chroma falls below `CHROMA_MIN = 0.045` are treated as neutral;
+ *   when all swatches are neutral, `achromatic` is `true` so downstream generators
+ *   substitute balanced studio fallback hues instead of gray washes.
+ *
+ * Primary exports:
+ * {@link PaletteSwatch}, {@link Palette}, {@link PixelBuffer}, {@link lchOf},
+ * {@link downsample}, {@link edgeSummary}, {@link edgeColor}, {@link extractPalette}.
  */
 import type { EnginePalette, EnginePaletteSwatch } from "../assets/types";
 import { type OKLCH, colorToOklch, oklabToOklch, rgbToOklab, toHex } from "../math/color";
 import { type Cluster, quantize } from "./quantize";
 
+/** Extracted palette swatch enriched with perceptual OKLCH coordinates. */
 export interface PaletteSwatch extends EnginePaletteSwatch {
+  /** Representative `#rrggbb` sRGB hex color. */
   hex: string;
+  /** Fraction of opaque pixels represented by this cluster in `(0, 1]`. */
   weight: number;
+  /** Precomputed perceptual `{ L, C, h }` coordinates for fast downstream filtering. */
   lch?: OKLCH;
 }
 
+/**
+ * Full palette analysis result extending {@link EnginePalette} with border and alpha metrics.
+ */
 export interface Palette extends EnginePalette {
+  /** Quantized swatches sorted by descending pixel weight. */
   swatches: PaletteSwatch[];
+  /** Mean OKLab lightness `L` across all opaque pixels (`0..1`). */
   meanLightness?: number;
+  /** Mean OKLab lightness of the outermost pixel border ring, or `null` if mostly transparent. */
   edgeLightness?: number | null;
+  /** Fraction of pixels with alpha `< 128` (`0` = opaque screenshot, `> 0.2` = cutout/sticker). */
   transparency?: number;
 }
 
+/** Raw RGBA pixel buffer accepted by palette analysis helpers. */
 export interface PixelBuffer {
+  /** Interleaved RGBA bytes (`width * height * 4`). */
   data: Uint8ClampedArray;
+  /** Image width in pixels. */
   width: number;
+  /** Image height in pixels. */
   height: number;
 }
 
+// Minimum OKLCH chroma distinguishing chromatic brand accents from neutral grays/whites.
 const CHROMA_MIN = 0.045;
 
 function toSwatch(c: Cluster): PaletteSwatch {
   return { hex: c.hex, weight: c.weight, lch: oklabToOklch(c.lab) };
 }
 
+/**
+ * Convert a CSS hex color string into perceptual OKLCH `{ L, C, h }` coordinates.
+ *
+ * @param hex CSS color string (typically `#rrggbb`).
+ * @returns Perceptual OKLCH triple.
+ */
 export function lchOf(hex: string): OKLCH {
   return colorToOklch(hex);
 }
 
-/** Deterministic box downsample so palette clustering runs in O(1) ms. */
+/**
+ * Deterministic strided box downsample capping the longer side to `maxSide`
+ * so OKLab quantization runs in bounded constant time even on 5K/6K retina captures.
+ *
+ * @param buf Source RGBA pixel buffer.
+ * @param maxSide Maximum target dimension in pixels (default `128`).
+ * @returns Original `buf` when already within `maxSide`, otherwise a downsampled buffer.
+ */
 export function downsample(buf: PixelBuffer, maxSide = 128): PixelBuffer {
   const { width: w, height: h, data } = buf;
   const s = Math.max(w, h) / maxSide;
@@ -55,6 +104,7 @@ export function downsample(buf: PixelBuffer, maxSide = 128): PixelBuffer {
       let b = 0;
       let a = 0;
       let n = 0;
+      // Sub-sample up to a 4x4 grid inside large source cells to keep huge images O(maxSide^2).
       const sy = Math.max(1, Math.floor((y1 - y0) / 4));
       const sx = Math.max(1, Math.floor((x1 - x0) / 4));
       for (let y = y0; y < y1; y += sy) {
@@ -77,7 +127,13 @@ export function downsample(buf: PixelBuffer, maxSide = 128): PixelBuffer {
   return { data: out, width: ow, height: oh };
 }
 
-/** Mean colour & OKLab lightness of the outermost pixel border ring. */
+/**
+ * Sample the outermost 1-pixel perimeter ring of `buf` (ignoring transparent pixels `< 128` alpha)
+ * to compute the mean border color and border OKLab lightness.
+ *
+ * @param buf Downsampled RGBA pixel buffer.
+ * @returns Mean border `#rrggbb` hex color plus `edgeLightness` (`null` when `< 45%` of the ring is opaque).
+ */
 export function edgeSummary(buf: PixelBuffer): { edge: string; edgeLightness: number | null } {
   const { width: w, height: h, data } = buf;
   let r = 0;
@@ -109,10 +165,17 @@ export function edgeSummary(buf: PixelBuffer): { edge: string; edgeLightness: nu
   if (!n) return { edge: "#ffffff", edgeLightness: null };
   return {
     edge: toHex({ r: r / n, g: g / n, b: b / n, a: 1 }),
+    // Require >= 45% opaque perimeter coverage before trusting `edgeLightness` for contrast guarding.
     edgeLightness: n >= totalRing * 0.45 ? lum / n : null,
   };
 }
 
+/**
+ * Convenience wrapper returning only the mean perimeter `#rrggbb` hex color of `buf`.
+ *
+ * @param buf RGBA pixel buffer.
+ * @returns Mean opaque border ring hex color (defaults to `"#ffffff"` if fully transparent).
+ */
 export function edgeColor(buf: PixelBuffer): string {
   return edgeSummary(buf).edge;
 }
@@ -134,6 +197,14 @@ function minBy<T>(list: T[], f: (t: T) => number): T | undefined {
   return maxBy(list, (t) => -f(t));
 }
 
+/**
+ * Extract a complete perceptual {@link Palette} from an RGBA screenshot pixel buffer.
+ * Downsamples to `128 px`, runs 10-cluster OKLab quantization, scores vibrant vs muted
+ * semantic roles, and summarizes overall luminance, transparency, and border tone.
+ *
+ * @param input Source RGBA pixel buffer of the screenshot.
+ * @returns Enriched {@link Palette} (falls back cleanly to white neutral palette on fully transparent images).
+ */
 export function extractPalette(input: PixelBuffer): Palette {
   const small = downsample(input, 128);
   const clusters = quantize(small.data, { k: 10 });
@@ -175,6 +246,8 @@ export function extractPalette(input: PixelBuffer): Palette {
   const chromatic = swatches.filter((s) => getLch(s).C >= CHROMA_MIN);
   const achromatic = chromatic.length === 0;
 
+  // Prefer mid-tone to bright chromatic accents while weighting lightly by cluster area (`weight^0.25`)
+  // so small brand buttons beat huge near-white backgrounds without letting 1-pixel noise win.
   const vibrantPool = chromatic.filter((s) => {
     const L = getLch(s).L;
     return L > 0.3 && L < 0.92;
@@ -183,6 +256,7 @@ export function extractPalette(input: PixelBuffer): Palette {
     maxBy(vibrantPool.length ? vibrantPool : chromatic, (s) => getLch(s).C * Math.pow(s.weight, 0.25)) ??
     dominantSwatch;
 
+  // Pick the largest low-chroma mid-tone surface color as the `muted` companion swatch.
   const mutedSwatch =
     maxBy(
       swatches.filter((s) => {

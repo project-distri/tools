@@ -1,7 +1,23 @@
 /**
- * Root Application Shell for DistriDash Screenshot Studio
- * Integrates Header, Left Control Rail (with Mobile Sheet fallback), Center Stage Workbench,
- * Clipboard Paste, Drag & Drop, Keyboard Undo/Redo, and Embed Theme Synchronization.
+ * Root Application Shell for DistriDash Screenshot Beautifier
+ *
+ * Architectural Role:
+ * Coordinates the top-level desktop/mobile workspace shell (`Header`, `LeftRail`, `StageShell`),
+ * modal surfaces (`CandyJarModal`, `CommandPaletteModal`), responsive mobile control sheet (`<768px`),
+ * non-blocking toast stack, and global browser event listeners.
+ *
+ * Global Event Wiring:
+ * - Theme synchronization: Applies `data-theme` on mount and subscribes to parent iframe messages
+ *   when running in embedded mode (`isEmbedMode()`).
+ * - Draft hydration: Restores the last persisted `Scene` and `StudioMode` from IndexedDB on startup.
+ * - Clipboard & keyboard shortcuts: Image paste (`Cmd/Ctrl+V`), Undo/Redo (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`),
+ *   Command Palette (`Cmd/Ctrl+K`), Gallery (`G`), Shuffle (`S`), Shortcuts (`?`), active tool switching
+ *   (`V/T/A/H/R/N/Z`), `Escape`, and annotation deletion (`Delete`/`Backspace`).
+ * - Drag-and-drop ingestion: Reference-counted `dragDepth` tracks nested element enter/leave events
+ *   to keep the drop overlay flicker-free across child DOM nodes.
+ *
+ * Primary Exports:
+ * - `App` (named and default export)
  */
 import { useEffect } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
@@ -13,6 +29,10 @@ import { StageShell } from "./components/editor/StageShell";
 import { isEmbedMode, subscribeToParentTheme } from "./lib/embed";
 import { applyDocumentTheme, useStudioStore } from "./state/store";
 
+/**
+ * Top-level React shell component for DistriDash Screenshot Beautifier.
+ * Mounts global keyboard, clipboard, drag-and-drop, and theme listeners alongside the editor grid.
+ */
 export function App() {
   const theme = useStudioStore((s) => s.theme);
   const setTheme = useStudioStore((s) => s.setTheme);
@@ -46,6 +66,7 @@ export function App() {
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
+      // Do not hijack clipboard pastes while editing form fields or inline text annotations.
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
         return;
       }
@@ -137,7 +158,7 @@ export function App() {
     };
   }, [importFiles, setGalleryOpen, shuffleComposition]);
 
-  // Global drag-and-drop file ingestion
+  // Global drag-and-drop file ingestion (`dragDepth` prevents child-boundary flicker)
   useEffect(() => {
     let dragDepth = 0;
 

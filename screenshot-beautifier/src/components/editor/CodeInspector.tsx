@@ -1,5 +1,14 @@
 /**
- * Left-Rail Shiki Code-to-Image Inspector + Vector SVG Exporter
+ * Left-Rail Shiki Code-to-Image Inspector & Vector SVG Exporter
+ *
+ * Architectural Role:
+ * Renders authoring and styling controls when `scene.content.kind === "code"` (`StudioMode === "code"`).
+ * Pairs 1-click backdrop + syntax theme presets (`CODE_STYLE_PRESETS`) with language auto-detection,
+ * window chrome (`mac`, `minimal`, `none`), line numbering, range-based line highlighting,
+ * typography/padding/width sliders, and crisp infinite-resolution vector SVG export.
+ *
+ * Primary Exports:
+ * - `CodeInspector`
  */
 import { Code2, Download, Hash } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -13,6 +22,10 @@ import { formatLineList, parseLineList } from "../../lib/code/lines";
 import { useStudioStore } from "../../state/store";
 import { CandySlider } from "../ui/Controls";
 
+/**
+ * Left-rail inspector for editing and styling syntax-highlighted code snippet cards.
+ * Returns `null` when the active scene content is not `"code"`.
+ */
 export function CodeInspector() {
   const scene = useStudioStore((s) => s.scene);
   const applyStyle = useStudioStore((s) => s.applyStyle);
@@ -22,6 +35,7 @@ export function CodeInspector() {
     content.kind === "code" ? formatLineList(content.highlight) : "",
   );
 
+  // Keep local range-input text synchronized when external undo/redo or presets change `highlight`.
   useEffect(() => {
     if (content.kind === "code") {
       setHighlightDraft(formatLineList(content.highlight));
@@ -33,6 +47,7 @@ export function CodeInspector() {
   const setCode = (patch: Partial<CodeContent>) => updateCodeContent(patch);
   const detectedLang = detectLanguage(code.code);
 
+  /** Serialize the current code scene into a standalone SVG document and download it. */
   const handleDownloadSvg = () => {
     const svg = exportCodeSvg(scene);
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
@@ -232,6 +247,7 @@ export function CodeInspector() {
           max={1100}
           step={20}
           unit="px"
+          // Values below 320px collapse back to `0` (automatic content-fit width).
           onChange={(v) => setCode({ width: v < 320 ? 0 : v })}
         />
       </div>

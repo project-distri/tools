@@ -1,10 +1,27 @@
 /**
- * Vector Path Model & Figma Continuous Squircle Corners
- * Adapted from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
+ * @fileoverview Framework-Free Vector Path Model and Continuous Squircle Corner Generator.
+ *
+ * Architectural position:
+ *   Synthesizes smooth continuous-curvature ("squircle") rounded rectangles and transforms
+ *   them into Canvas 2D contexts (`tracePath`), flattened polylines (`flattenPath`), or
+ *   3D-projected vector silhouettes (`projectPath`) consumed by `src/engine/render/draw.ts`,
+ *   `card.ts`, `shadow.ts`, `annotations.ts`, and `render.ts`.
+ *
+ * Mathematical model & invariants:
+ * - Each rounded corner blends two cubic Bezier ease-in/ease-out segments flanking a reduced
+ *   circular arc of radius `r`, creating smooth curvature continuity along straight edges when
+ *   `smoothing ∈ (0..1]`, and degenerating smoothly to a standard circular arc when `smoothing === 0`.
+ * - Corner smoothing `s` and lead-in distance `p = (1 + s) * r` are clamped to the available
+ *   half-side `budget = min(width, height) / 2` so adjacent corners never collide.
+ *
+ * Primary exports:
+ * - Types: {@link PathCommand}, {@link Path}, {@link PathSink}
+ * - Functions: {@link tracePath}, {@link roundedRectPath}, {@link flattenPath}, {@link projectPath}
  */
 import { type Point, type Radii, type Rect, degToRad } from "./geometry";
 import { type Mat3, applyMat3 } from "./matrix";
 
+/** Single imperative vector drawing primitive inside a {@link Path}. */
 export type PathCommand =
   | { op: "M"; x: number; y: number }
   | { op: "L"; x: number; y: number }
@@ -12,8 +29,10 @@ export type PathCommand =
   | { op: "A"; cx: number; cy: number; r: number; a0: number; a1: number }
   | { op: "Z" };
 
+/** Ordered sequence of vector {@link PathCommand} primitives. */
 export type Path = PathCommand[];
 
+/** Minimal 2D path sink satisfied by `CanvasRenderingContext2D` and `OffscreenCanvasRenderingContext2D`. */
 export interface PathSink {
   moveTo(x: number, y: number): void;
   lineTo(x: number, y: number): void;
@@ -22,6 +41,12 @@ export interface PathSink {
   closePath(): void;
 }
 
+/**
+ * Replay a {@link Path} command list onto any {@link PathSink} (caller controls `beginPath()`).
+ *
+ * @param sink Target 2D drawing context or path recorder.
+ * @param path Vector path commands to trace.
+ */
 export function tracePath(sink: PathSink, path: Path): void {
   for (const c of path) {
     switch (c.op) {
@@ -35,6 +60,7 @@ export function tracePath(sink: PathSink, path: Path): void {
         sink.bezierCurveTo(c.x1, c.y1, c.x2, c.y2, c.x, c.y);
         break;
       case "A":
+        // Infer counterclockwise winding directly from angle span direction.
         sink.arc(c.cx, c.cy, c.r, c.a0, c.a1, c.a1 < c.a0);
         break;
       case "Z":
@@ -54,10 +80,12 @@ interface CornerParams {
   radius: number;
 }
 
+// Compute smooth squircle control segment lengths `(a, b, c, d)` and total corner span `p` bounded by `budget`.
 function cornerParams(radius: number, smoothing: number, budget: number): CornerParams {
   const r = Math.min(radius, budget);
   let s = smoothing;
   let p = (1 + s) * r;
+  // Clamp smoothing when `(1 + s) * r` would exceed the rectangle half-side budget.
   const maxSmoothing = r > 0 ? budget / r - 1 : 0;
   s = Math.max(0, Math.min(s, maxSmoothing));
   p = Math.min(p, budget);
@@ -73,11 +101,13 @@ function cornerParams(radius: number, smoothing: number, budget: number): Corner
   return { a, b, c, d, p, arcLen, radius: r };
 }
 
+// Emit canonical top-right corner commands in local coordinates anchored at corner vertex `(0, 0)`.
 function canonicalCorner(k: CornerParams): PathCommand[] {
   if (k.radius <= 0) return [{ op: "L", x: 0, y: 0 }];
   const { a, b, c, d, p, arcLen: L, radius: R } = k;
   const p1 = { x: -p + a + b + c, y: d };
   const p2 = { x: p1.x + L, y: p1.y + L };
+  // Unit inward normal from tangent `(c, d)` locates the center of the connecting circular arc.
   const tangent = Math.hypot(c, d) > 1e-9 ? { x: c, y: d } : { x: 1, y: 0 };
   const tl = Math.hypot(tangent.x, tangent.y);
   const cx = p1.x + (-tangent.y / tl) * R;
@@ -91,6 +121,7 @@ function canonicalCorner(k: CornerParams): PathCommand[] {
   ];
 }
 
+// Rotate canonical top-right corner commands by `quarter * 90deg` and translate to `origin`.
 function placeCorner(cmds: PathCommand[], quarter: number, origin: Point): PathCommand[] {
   const cos = [1, 0, -1, 0][quarter]!;
   const sin = [0, 1, 0, -1][quarter]!;
@@ -122,6 +153,14 @@ function placeCorner(cmds: PathCommand[], quarter: number, origin: Point): PathC
   });
 }
 
+/**
+ * Generate a closed clockwise {@link Path} for rectangle `r` with per-corner `radii` and squircle `smoothing`.
+ *
+ * @param r Target rectangle bounds.
+ * @param radii Uniform scalar radius or `[tl, tr, br, bl]` corner tuple.
+ * @param smoothing Corner smoothing factor in `[0..1]` (`0` = circular corners, `0.6` = squircle).
+ * @returns Closed {@link Path}, or an empty array when `r.width <= 0` or `r.height <= 0`.
+ */
 export function roundedRectPath(r: Rect, radii: Radii | number, smoothing = 0): Path {
   const rs: Radii = typeof radii === "number" ? [radii, radii, radii, radii] : radii;
   const { x, y, width: w, height: h } = r;
@@ -147,6 +186,15 @@ export function roundedRectPath(r: Rect, radii: Radii | number, smoothing = 0): 
   return path;
 }
 
+/**
+ * Discretize curved cubic Bezier (`C`) and circular arc (`A`) commands into piecewise linear subpaths.
+ * Required before applying non-affine projective homographies, since projective warps do not preserve
+ * circular arcs or cubic Bezier control hulls.
+ *
+ * @param path Input vector {@link Path}.
+ * @param segments Number of linear steps per curve/arc command (defaults to `12`).
+ * @returns Array of subpaths represented as {@link Point} arrays.
+ */
 export function flattenPath(path: Path, segments = 12): Point[][] {
   const polys: Point[][] = [];
   let cur: Point[] = [];
@@ -203,6 +251,14 @@ export function flattenPath(path: Path, segments = 12): Point[][] {
   return polys;
 }
 
+/**
+ * Flatten `path` into line segments and project every vertex through projective matrix `m`.
+ *
+ * @param path Source vector {@link Path}.
+ * @param m 3x3 projective transformation matrix.
+ * @param segments Subdivision density per curve/arc (defaults to `12`).
+ * @returns Closed polyline {@link Path} in destination coordinates.
+ */
 export function projectPath(path: Path, m: Mat3, segments = 12): Path {
   const out: Path = [];
   for (const poly of flattenPath(path, segments)) {

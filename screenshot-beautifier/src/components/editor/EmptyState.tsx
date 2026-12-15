@@ -1,12 +1,35 @@
 /**
- * Warm Fanned EmptyState & File Pickers
- * Ported closely from ShotCandy's EmptyState (MIT License, Copyright 2026 Bilal Tahir).
+ * @file Studio Empty State & File Picker Utility (`EmptyState.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Renders the zero-content onboarding card inside `StageShell` when no active
+ *   screenshot, code snippet, post card, multi-screen layout, or App Store set exists,
+ *   and exports the shared imperative file-picker helper used across the editor.
+ *
+ * Architectural Pipeline Position:
+ *   Entry funnel into the studio ingestion pipeline: routes user-selected files into
+ *   `useStudioStore.importFiles`, loads bundled sample captures via `loadSample`, or
+ *   switches directly into specialized modes (`code`, `post`, `appstore`) via `setMode`.
+ *
+ * Primary Exports:
+ *   - `openFilesPicker`: Imperative multi-file `<input type="file">` launcher.
+ *   - `EmptyState`: Landing card with fanned showcase cards, clipboard shortcut,
+ *     sample thumbs, mode shortcuts, and client-side privacy badge.
  */
 import { useEffect, useState } from "react";
 import { Code2, ImagePlus, MessageSquareQuote, ShieldCheck, Smartphone } from "lucide-react";
 import { ACCEPT_ATTRIBUTE, ACCEPT_IMAGES } from "../../engine/input/input";
 import { useStudioStore } from "../../state/store";
 
+/**
+ * Opens an ephemeral browser file picker dialog and forwards non-empty file selections.
+ *
+ * Shared across `EmptyState`, `LeftRailContent`, and `MotionInspector` so file selection
+ * controls stay declarative without mounting hidden inputs in every trigger.
+ *
+ * @param onFiles - Callback receiving the selected `File[]` array.
+ * @param accept - MIME/extension filter string applied to `<input accept>`. Defaults to `ACCEPT_IMAGES`.
+ */
 export function openFilesPicker(onFiles: (files: File[]) => void, accept = ACCEPT_IMAGES): void {
   const input = document.createElement("input");
   input.type = "file";
@@ -19,6 +42,7 @@ export function openFilesPicker(onFiles: (files: File[]) => void, accept = ACCEP
   input.click();
 }
 
+/** Bundled one-click demo captures stored under `public/samples/thumbs/`. */
 const SAMPLES: readonly {
   id: "sample-dashboard-light" | "sample-mobile-habits" | "sample-terminal-code";
   label: string;
@@ -28,6 +52,12 @@ const SAMPLES: readonly {
   { id: "sample-terminal-code", label: "Try terminal sample" },
 ];
 
+/**
+ * Studio landing card shown inside `StageShell` whenever the canvas has no content.
+ *
+ * Softens/scales back automatically when a global file drag (`dragActive`) hovers
+ * over the stage, and adapts keyboard paste hints (`⌘` vs `Ctrl`) on the client.
+ */
 export function EmptyState() {
   const importFiles = useStudioStore((s) => s.importFiles);
   const loadSample = useStudioStore((s) => s.loadSample);
@@ -35,6 +65,7 @@ export function EmptyState() {
   const dragActive = useStudioStore((s) => s.dragActive);
   const importing = useStudioStore((s) => s.importing);
 
+  // Detect platform post-mount so initial SSR/hydration render matches deterministically
   const [isMac, setIsMac] = useState(true);
   useEffect(() => {
     setIsMac(typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform));

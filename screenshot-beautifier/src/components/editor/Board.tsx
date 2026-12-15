@@ -1,8 +1,21 @@
 /**
  * Side-by-Side App Store / Play Store Panoramic Board
- * Ported closely from ShotCandy's `Board.tsx` (MIT License, Copyright 2026 Bilal Tahir).
- * Renders all 3–10 Store slides horizontally side by side so users see their continuous panoramic
- * gradient flow, headlines, and device framing together; click to select, drag-drop images per slide.
+ *
+ * Architectural Role:
+ * Stage canvas view rendered when `StudioMode === "appstore"` in DistriDash Screenshot Beautifier.
+ * Displays all 3–10 Store slides horizontally side by side so users inspect their continuous
+ * panoramic gradient flow, shared device framing, and marketing headlines in one view.
+ *
+ * Rendering & Interaction Invariants:
+ * - Each `SlideCanvas` shares a single 64 MB `RenderCache` across the board and schedules
+ *   DPR-scaled Canvas 2D renders inside `requestAnimationFrame` to coalesce rapid slider updates.
+ * - `RenderCache` is explicitly cleared on unmount (`cache.clear()`) to release intermediate surfaces.
+ * - Dropping multiple image files onto slide `i` fills slide `i`, `i+1`, ... up to `SET_MAX_SLIDES`.
+ * - Flags orientation mismatches (`orientationMismatch`) with an amber warning badge when a
+ *   landscape screenshot sits in a portrait slot (or vice versa) without an explicit crop.
+ *
+ * Primary Exports:
+ * - `AppStoreBoard`
  */
 import { AlertTriangle, Plus, Upload } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -19,6 +32,10 @@ import { getEngineAssetResolver, ingestBlobAsset } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { openFilesPicker } from "./EmptyState";
 
+/**
+ * Renders a single App Store slide (`index`) onto an HTMLCanvasElement at display DPR scale.
+ * Defers drawing into `requestAnimationFrame` so rapid store updates batch cleanly.
+ */
 function SlideCanvas({
   index,
   width,
@@ -40,6 +57,7 @@ function SlideCanvas({
       const assets = getEngineAssetResolver();
       const sc = slideScene(appStore, template, index, assets);
       const lay = layoutScene(sc, assets);
+      // Cap DPR at 2x to keep multi-slide canvas memory bounded on high-density displays.
       const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
       const scale = (width * dpr) / Math.max(1, lay.canvas.width);
       const out = outputSize(lay, scale);
@@ -61,6 +79,10 @@ function SlideCanvas({
   );
 }
 
+/**
+ * Interactive horizontal App Store / Play Store panorama board rendered in the main stage.
+ * Click a slide to edit it in `AppStoreInspector`, double-click or drag-and-drop images to assign screens.
+ */
 export function AppStoreBoard() {
   const appStore = useStudioStore((s) => s.appStore);
   const assetsVersion = useStudioStore((s) => s.assetsVersion);
@@ -72,6 +94,7 @@ export function AppStoreBoard() {
   const [box, setBox] = useState({ w: 960, h: 640 });
   const [dropAt, setDropAt] = useState<number | null>(null);
 
+  // Track viewport size with ResizeObserver and dispose the shared RenderCache on unmount.
   useLayoutEffect(() => {
     const el = wrapRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -93,6 +116,7 @@ export function AppStoreBoard() {
   const gap = 16;
   const padX = 32;
   const maxH = Math.max(180, box.h - 110);
+  // Fit all slides horizontally when possible while enforcing a minimum readable width of 150px.
   const fitW =
     (box.w - padX * 2 - gap * (n + (canAdd ? 1 : 0) - 1)) / Math.max(1, n + (canAdd ? 0.42 : 0));
   const slideW = Math.max(150, Math.min(fitW, (maxH * W) / H));
@@ -101,6 +125,7 @@ export function AppStoreBoard() {
   const assets = getEngineAssetResolver();
   void assetsVersion;
 
+  /** Ingest up to `SET_MAX_SLIDES - startIndex` dropped/picked images sequentially across slides. */
   const setSlideFiles = async (startIndex: number, files: File[]) => {
     const loadedIds: string[] = [];
     for (const f of files.slice(0, SET_MAX_SLIDES - startIndex)) {

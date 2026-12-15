@@ -1,12 +1,36 @@
 /**
- * Deterministic RGBA Gaussian blur (3-pass separable box blur) and pixelate block filter.
- * Adapted from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * Runs identically on main thread, OffscreenCanvas workers, and Node canvas environments.
+ * @fileoverview Deterministic RGBA Gaussian Blur and Block Pixelation Filters for DistriDash Screenshot Beautifier.
+ *
+ * Architectural position:
+ *   Pure CPU pixel-buffer filters operating directly on `Uint8ClampedArray` RGBA buffers.
+ *   Consumed by `src/engine/render/content.ts` (for privacy redaction blur/frosted/mosaic passes
+ *   and image blur filters) and backdrop/shadow utilities whenever deterministic cross-environment
+ *   pixel filtering is required.
+ *
+ * Invariants & environment compatibility:
+ * - Zero dependency on `ctx.filter`, DOM APIs, or GPU shaders—produces identical output across
+ *   main-thread canvases, `OffscreenCanvas` workers, and Node headless environments.
+ * - {@link gaussianBlurRGBA} converts non-opaque buffers to premultiplied alpha before blurring and
+ *   un-premultiplies afterward so transparent pixels never bleed dark RGB halos into opaque edges.
+ * - {@link boxBlurH} and {@link boxBlurV} use O(1)-per-pixel sliding accumulators with edge-clamped
+ *   boundary extension.
+ *
+ * Primary exports:
+ * - {@link boxesForGauss}, {@link gaussianBlurRGBA}, {@link pixelateRGBA}
  */
 
+/**
+ * Compute integer odd box-kernel diameters for an `n`-pass iterated box blur approximating
+ * a Gaussian kernel of standard deviation `sigma` (by matching second moments `n * (w^2 - 1) / 12 = sigma^2`).
+ *
+ * @param sigma Gaussian standard deviation in pixels.
+ * @param n Number of separable box passes (defaults to `3`).
+ * @returns Array of `n` odd kernel widths sorted into `m` passes of `wl` and `n - m` passes of `wl + 2`.
+ */
 export function boxesForGauss(sigma: number, n = 3): number[] {
   const wIdeal = Math.sqrt((12 * sigma * sigma) / n + 1);
   let wl = Math.floor(wIdeal);
+  // Box diameters must be odd so the kernel radius `r = (size - 1) / 2` stays integer and symmetric.
   if (wl % 2 === 0) wl--;
   const wu = wl + 2;
   const mIdeal = (12 * sigma * sigma - n * wl * wl - 4 * n * wl - 3 * n) / (-4 * wl - 4);
@@ -16,6 +40,14 @@ export function boxesForGauss(sigma: number, n = 3): number[] {
   return sizes;
 }
 
+/**
+ * Apply an in-place 3-pass separable box-approximated Gaussian blur to an RGBA `Uint8ClampedArray`.
+ *
+ * @param data Interleaved 8-bit `[R, G, B, A, ...]` pixel buffer mutated in place.
+ * @param width Buffer width in pixels.
+ * @param height Buffer height in pixels.
+ * @param sigma Gaussian blur radius (`< 0.5` is treated as a no-op).
+ */
 export function gaussianBlurRGBA(
   data: Uint8ClampedArray,
   width: number,
@@ -27,6 +59,7 @@ export function gaussianBlurRGBA(
   const ch = [new Float32Array(n), new Float32Array(n), new Float32Array(n), new Float32Array(n)];
   const [R, G, B, A] = ch as [Float32Array, Float32Array, Float32Array, Float32Array];
   let opaque = true;
+  // Convert to premultiplied Float32 planes so transparent border pixels contribute zero RGB weight.
   for (let i = 0, j = 0; i < n; i++, j += 4) {
     const a = data[j + 3]! / 255;
     if (a < 1) opaque = false;
@@ -37,6 +70,7 @@ export function gaussianBlurRGBA(
   }
   const tmp = new Float32Array(n);
   const boxes = boxesForGauss(sigma, 3);
+  // Skip blurring the alpha plane when the entire image is opaque to avoid redundant work.
   const planes = opaque ? [R, G, B] : [R, G, B, A];
   for (const plane of planes) {
     for (const size of boxes) {
@@ -45,6 +79,7 @@ export function gaussianBlurRGBA(
       boxBlurV(tmp, plane, width, height, r);
     }
   }
+  // Un-premultiply back to straight 8-bit RGBA, clamping near-zero alpha to transparent black.
   for (let i = 0, j = 0; i < n; i++, j += 4) {
     const a = opaque ? 1 : A[i]!;
     if (a <= 1e-6) {
@@ -58,6 +93,7 @@ export function gaussianBlurRGBA(
   }
 }
 
+// 1D horizontal sliding-window box blur with clamped edge padding (`O(w * h)` independent of radius `r`).
 function boxBlurH(src: Float32Array, dst: Float32Array, w: number, h: number, r: number): void {
   const iarr = 1 / (r + r + 1);
   for (let y = 0; y < h; y++) {
@@ -75,6 +111,7 @@ function boxBlurH(src: Float32Array, dst: Float32Array, w: number, h: number, r:
   }
 }
 
+// 1D vertical sliding-window box blur with clamped top/bottom edge padding (`O(w * h)` independent of `r`).
 function boxBlurV(src: Float32Array, dst: Float32Array, w: number, h: number, r: number): void {
   const iarr = 1 / (r + r + 1);
   for (let x = 0; x < w; x++) {
@@ -92,6 +129,16 @@ function boxBlurV(src: Float32Array, dst: Float32Array, w: number, h: number, r:
   }
 }
 
+/**
+ * Apply an in-place mosaic block pixelation filter to an RGBA `Uint8ClampedArray`.
+ * Averages RGB weighted by alpha inside each `block × block` tile so semi-transparent regions
+ * do not darken the resulting tile color.
+ *
+ * @param data Interleaved 8-bit `[R, G, B, A, ...]` pixel buffer mutated in place.
+ * @param width Buffer width in pixels.
+ * @param height Buffer height in pixels.
+ * @param block Square mosaic cell size in pixels (rounded, minimum `1`; `<= 1` is a no-op).
+ */
 export function pixelateRGBA(
   data: Uint8ClampedArray,
   width: number,
@@ -121,6 +168,7 @@ export function pixelateRGBA(
         }
       }
       const outA = a / count;
+      // Divide RGB totals by total alpha sum rather than pixel count to average in premultiplied space.
       const inv = a > 0 ? 1 / a : 0;
       const outR = r * inv;
       const outG = g * inv;

@@ -1,7 +1,23 @@
 /**
- * Layered Canvas 2D Background Painter
- * Renders solid, linear, radial, conic, OKLab radial-basis mesh, Screenshot-Studio CSS multi-layer
- * Magic/Mesh stacks, blurred image wallpapers, seeded film grain, textures, patterns, and vignette.
+ * @fileoverview Layered Canvas 2D Background Painter
+ *
+ * Paints the complete backdrop layer stack behind cards and captions in
+ * DistriDash Screenshot Beautifier (`render.ts`):
+ * 1. **Auto Palette Resolution**: Resolves `{ kind: "auto" }` fills against the extracted
+ *    screenshot palette (`resolveAutoFill`).
+ * 2. **Base Fill**: `solid`, `linear`, `radial`, `conic`, perceptual `mesh` (OKLab Gaussian RBF),
+ *    multi-layer `css` gradient stacks (`drawCssGradientStack`), or `image` wallpapers
+ *    with `cover`/`contain` framing and optional cached separable Gaussian blur.
+ * 3. **Ordered Dither & Caching**: Banding-prone gradient/mesh fills (`<= 40 MP`) are rendered
+ *    offscreen, dithered via `ditherRegion` to prevent 8-bit quantization banding, and cached.
+ * 4. **Carousel Spanning (`extras.span`)**: Supports seamless multi-slide panorama wallpapers/meshes
+ *    across `span.count` adjacent slides offset by `-span.index * W`.
+ * 5. **Surface Finishing**: Geometric `pattern` -> seeded film `grain` (`overlay`) ->
+ *    procedural `texture` -> focus-centered radial `vignette` & spotlight.
+ *
+ * Primary exports:
+ * - {@link BackgroundDeps}, {@link BackdropExtras}, {@link linearGradientLine},
+ *   {@link drawBackground}, {@link meshFieldSize}, {@link computeMeshField}, {@link grainTile}.
  */
 import { type AssetResolver, type EnginePalette, pickImage } from "../assets/types";
 import { gaussianBlurRGBA } from "../math/blur";
@@ -23,24 +39,43 @@ import type { RenderCache } from "./cache";
 import { drawCssGradientStack } from "./cssGradientCanvas";
 import { type Ctx2D, type RenderEnvironment, get2d, makeImageData } from "./env";
 
+/**
+ * Runtime dependencies for {@link drawBackground}.
+ */
 export interface BackgroundDeps {
+  /** Platform canvas/ImageData abstraction. */
   env: RenderEnvironment;
+  /** Shared LRU render cache storing dithered fills, meshes, blurred wallpapers, and grain tiles. */
   cache: RenderCache;
+  /** Synchronous asset resolver for wallpaper images (`fill.kind === "image"`). */
   assets: AssetResolver;
+  /** Card-to-device unit conversion factor (`layout.k * scale`) used to scale blur sigma. */
   unit: number;
+  /** Export/stage raster scale multiplier relative to logical layout pixels. */
   scale: number;
+  /** Optional extracted content palette used to resolve `{ kind: "auto" }` fills. */
   palette?: EnginePalette | null;
 }
 
+/**
+ * Optional backdrop overlays and multi-slide spanning parameters passed to {@link drawBackground}.
+ */
 export interface BackdropExtras {
+  /** Wallpaper blur radius in card units (applied only to `"image"` fills). */
   blur?: number;
+  /** Optional procedural paper/canvas/halftone surface texture overlay. */
   texture?: TextureSpec | null;
+  /** Optional radial darkening vignette and `"screen"` spotlight. */
   vignette?: VignetteSpec | null;
+  /** Optional geometric vector overlay (`"grid"`, `"dots"`, or `"lines"`). */
   pattern?: BackgroundPatternSpec;
+  /** Focal center in physical pixels for vignette and spotlight alignment (defaults to canvas center). */
   focus?: { x: number; y: number };
+  /** Multi-slide carousel panorama descriptor stretching the base fill across `count` contiguous slides. */
   span?: { index: number; count: number };
 }
 
+/** Populates clamped `[0, 1]` color stops on a `CanvasGradient`. */
 function addStops(g: CanvasGradient, stops: GradientStop[]): CanvasGradient {
   for (const s of stops) {
     g.addColorStop(Math.min(1, Math.max(0, s.offset)), toCss(s.color));
@@ -48,10 +83,20 @@ function addStops(g: CanvasGradient, stops: GradientStop[]): CanvasGradient {
   return g;
 }
 
+/**
+ * Computes CSS-angle linear gradient start and end coordinates spanning a `w x h` box
+ * where `0deg` points upward (12 o'clock) and angles increase clockwise.
+ *
+ * @param angleDeg - Gradient angle in degrees.
+ * @param w - Box width in pixels.
+ * @param h - Box height in pixels.
+ * @returns Line endpoints `{ x0, y0, x1, y1 }` centered on `(w/2, h/2)`.
+ */
 export function linearGradientLine(angleDeg: number, w: number, h: number) {
   const a = degToRad(angleDeg);
   const dx = Math.sin(a);
   const dy = -Math.cos(a);
+  // Exact bounding projection length ensuring opposite corners hit offset 0 and 1.
   const len = Math.abs(w * dx) + Math.abs(h * dy);
   const cx = w / 2;
   const cy = h / 2;
@@ -63,6 +108,7 @@ export function linearGradientLine(angleDeg: number, w: number, h: number) {
   };
 }
 
+/** Returns `true` for smooth gradient/mesh fills that benefit from offscreen 64x64 LSB dithering & caching. */
 function bands(fill: BackgroundFill): boolean {
   return (
     fill.kind === "linear" ||
@@ -73,6 +119,18 @@ function bands(fill: BackgroundFill): boolean {
   );
 }
 
+/**
+ * Paints the complete layered background (fill, optional dither, pattern, film grain,
+ * procedural texture, and vignette/spotlight) across `[0, w) x [0, h)` in physical pixels.
+ *
+ * @param ctx - Destination Canvas 2D context positioned at identity `(0, 0)`.
+ * @param fill - Scene background fill spec (including `"auto"`).
+ * @param grain - Seeded film grain configuration.
+ * @param w - Canvas width in physical pixels.
+ * @param h - Canvas height in physical pixels.
+ * @param deps - Render environment, cache, assets, scale, and optional palette.
+ * @param extras - Optional blur, texture, vignette, pattern, focus point, and multi-slide span.
+ */
 export function drawBackground(
   ctx: Ctx2D,
   fill: BackgroundFill,
@@ -91,6 +149,7 @@ export function drawBackground(
   const spanW = span ? W * span.count : W;
   const spanX = span ? -span.index * W : 0;
 
+  // Cache and dither banding-prone fills up to 40 MP; larger surfaces draw directly to avoid OOM.
   if (bands(resolvedFill) && spanW * H <= 40e6) {
     const key = `bgfill:${spanW}x${H}:${stableStringify(resolvedFill)}`;
     const cachedCanvas = deps.cache.get(key, () => {
@@ -122,6 +181,7 @@ export function drawBackground(
   }
 }
 
+/** Dispatches base fill rendering for each `BackgroundFill` discriminant. */
 function drawFill(
   ctx: Ctx2D,
   fill: BackgroundFill,
@@ -153,6 +213,7 @@ function drawFill(
       return;
     }
     case "conic": {
+      // Shift by -90deg so 0deg aligns with 12 o'clock matching CSS conic-gradient convention.
       const g = ctx.createConicGradient(degToRad(fill.angle - 90), fill.cx * w, fill.cy * h);
       ctx.fillStyle = addStops(g, fill.stops);
       ctx.fillRect(0, 0, w, h);
@@ -177,6 +238,14 @@ function drawFill(
   }
 }
 
+/**
+ * Selects a coarse, 32-aligned offscreen raster grid (`64..640px` longest edge) for
+ * evaluating perceptual OKLab radial-basis mesh gradients before smooth bilinear upscaling.
+ *
+ * @param w - Full backdrop width in pixels.
+ * @param h - Full backdrop height in pixels.
+ * @returns Mesh field dimensions `{ fw, fh }`, snapped to multiples of 32 (`>= 32`).
+ */
 export function meshFieldSize(w: number, h: number): { fw: number; fh: number } {
   const long = Math.max(w, h);
   const target = Math.min(640, Math.max(64, Math.ceil(long / 3)));
@@ -185,6 +254,18 @@ export function meshFieldSize(w: number, h: number): { fw: number; fh: number } 
   return { fw: snap(w), fh: snap(h) };
 }
 
+/**
+ * Evaluates a smooth perceptual OKLab Gaussian radial-basis mesh field over a `fw x fh` grid.
+ * Blending in linear OKLab space prevents muddy gray midtones between complementary hues,
+ * and adding `[-0.5, +0.5]` seeded noise breaks quantization steps prior to upscaling.
+ *
+ * @param base - Background base hex/CSS color acting as global prior (`weight = 0.12`).
+ * @param points - Normalized mesh control points (`x, y, color, radius`).
+ * @param fw - Field width in pixels.
+ * @param fh - Field height in pixels.
+ * @param aspect - Aspect ratio `fw / fh` keeping radial kernels circular in visual space.
+ * @returns Clamped RGBA byte buffer (`fw * fh * 4` bytes).
+ */
 export function computeMeshField(
   base: string,
   points: MeshPoint[],
@@ -200,6 +281,7 @@ export function computeMeshField(
   const baseLab = toLab(base);
   const pts = points.map((p) => ({ ...p, lab: toLab(p.color) }));
   const diag = Math.hypot(aspect, 1);
+  // Small constant prior ensures regions far from all control points fall back cleanly to `base`.
   const wb = 0.12;
   const rng = mulberry32(0x5eed);
 
@@ -233,6 +315,7 @@ export function computeMeshField(
   return out;
 }
 
+/** Renders and caches an OKLab mesh canvas at `meshFieldSize(w, h)` and upscales smoothly to `w x h`. */
 function drawMesh(
   ctx: Ctx2D,
   base: string,
@@ -257,6 +340,10 @@ function drawMesh(
   ctx.restore();
 }
 
+/**
+ * Paints a wallpaper image asset with `cover` or `contain` sizing and optional cached
+ * downsampled-and-padded Gaussian blur (`bgBlur > 0.5`).
+ */
 function drawImageFill(
   ctx: Ctx2D,
   fill: Extract<BackgroundFill, { kind: "image" }>,
@@ -277,6 +364,7 @@ function drawImageFill(
       : coverRect(src, { x: 0, y: 0, width: w, height: h }, { x: 0.5, y: 0.5 });
 
   const sigma = bgBlur * deps.unit;
+  // Choose a coarser mip level when strongly blurred to save decode/blur CPU time.
   const img = pickImage(src, sigma > 1 ? dest.width / 4 : dest.width);
   if (!img) return;
 
@@ -296,6 +384,7 @@ function drawImageFill(
       const g = get2d(c, { willReadFrequently: true });
       g.imageSmoothingEnabled = true;
       g.imageSmoothingQuality = "high";
+      // Paint expanded base then crisp inner frame so Gaussian blur margins never fade toward transparent black.
       g.drawImage(img.image, 0, 0, bw + 2 * pad, bh + 2 * pad);
       g.drawImage(img.image, pad, pad, bw, bh);
       const data = g.getImageData(0, 0, bw + 2 * pad, bh + 2 * pad);
@@ -310,6 +399,16 @@ function drawImageFill(
   ctx.restore();
 }
 
+/**
+ * Generates a tileable grayscale film-grain `Uint8ClampedArray` centered around `128`
+ * (neutral for `"overlay"` compositing) using block cells of size `cell` pixels.
+ *
+ * @param seed - Deterministic Mulberry32 PRNG seed.
+ * @param amount - Grain contrast in `[0, 1]`.
+ * @param cell - Pixel size of each monochrome grain block.
+ * @param tile - Tile edge length in pixels (should be an integer multiple of `cell`, defaults to `128`).
+ * @returns Clamped RGBA tile buffer (`tile * tile * 4` bytes).
+ */
 export function grainTile(seed: number, amount: number, cell: number, tile = 128): Uint8ClampedArray {
   const rng = mulberry32(seed);
   const data = new Uint8ClampedArray(tile * tile * 4);
@@ -328,8 +427,10 @@ export function grainTile(seed: number, amount: number, cell: number, tile = 128
   return data;
 }
 
+/** Composites the cached seeded film-grain tile across `w x h` in `"overlay"` mode. */
 function drawGrain(ctx: Ctx2D, grain: GrainSpec, w: number, h: number, deps: BackgroundDeps): void {
   const cell = Math.max(1, Math.round(grain.size * deps.scale));
+  // Snap tile side to a multiple of `cell` so grain cells repeat seamlessly across tile seams.
   const tile = Math.ceil(128 / cell) * cell;
   const key = `grain:${grain.seed}:${grain.amount}:${cell}:${tile}`;
   const canvas = deps.cache.get(key, () => {

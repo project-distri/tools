@@ -1,3 +1,19 @@
+/**
+ * @file Step 5 Privacy Redactions, Captions, Snap Geometry & OCR Suite (`step5AnnotationsAndRedactions.test.ts`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Verifies interactive annotation, redaction security, and coordinate geometry guarantees:
+ *   1. True irreversible pixel mutation across all 5 redaction modes (`solid`, `box`,
+ *      `mosaic`, `blur`, `frosted`) plus `ellipse` shape masking outside bounding corners
+ *      using an in-memory pixel-accurate Canvas 2D simulation (`createPixelCanvas`).
+ *   2. Editorial caption layout expansion (`computeLayout` / `captionLayout`) and
+ *      deterministic text wrapping (`wrapText`).
+ *   3. 3D tilted coordinate round-trips (`toScreen` <-> `fromScreen`), quadratic Bézier
+ *      curve midpoint inversion (`curveFromMid`), and magnetic alignment snapping (`computeSnap`).
+ *   4. Client-side sensitive text detection (`classifySensitiveText`, `wordsToRedactions`)
+ *      and full annotation rendering + store CRUD (`addAnnotation`, `reorderAnnotation`,
+ *      `duplicateAnnotation`, `deleteAnnotation`).
+ */
 import { beforeEach, describe, expect, it } from "vitest";
 import { computeSnap, curveFromMid, fromScreen, toScreen } from "../components/editor/stageGeometry";
 import { MapAssetResolver } from "../engine/assets/types";
@@ -145,6 +161,7 @@ function createPixelCanvas(w: number, h: number) {
   return { width: w, height: h, buf, ctx: ctx as unknown as CanvasRenderingContext2D };
 }
 
+/** Wraps `createPixelCanvas` in the `RenderEnvironment` interface for headless `renderScene` tests. */
 function createMockEnv(): RenderEnvironment {
   return {
     createCanvas(width, height) {
@@ -157,6 +174,7 @@ function createMockEnv(): RenderEnvironment {
   };
 }
 
+/** Verifies destructive pixel erasure for all 5 redaction modes and ellipse mask isolation. */
 describe("Step 5 Privacy Redactions — Irreversible Pixel Erasure Across 5 Modes", () => {
   it("irreversibly overwrites target pixels for solid, box, mosaic, blur, frosted & ellipse masks", () => {
     const paintSecret = (c: ReturnType<typeof createPixelCanvas>) => {
@@ -219,6 +237,7 @@ describe("Step 5 Privacy Redactions — Irreversible Pixel Erasure Across 5 Mode
   });
 });
 
+/** Verifies editorial caption sizing, 3D homography coordinates, snap guides, OCR, and annotation CRUD. */
 describe("Step 5 Captions, 3D Homography Coordinates, Snap Guides & OCR Classifier", () => {
   beforeEach(() => {
     useStudioStore.getState().resetSceneToEmpty();

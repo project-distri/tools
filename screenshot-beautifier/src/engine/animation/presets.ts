@@ -1,7 +1,28 @@
 /**
- * Built-In Keyframe Motion Presets
- * Synthesizes ShotCandy's pure scene-pose motion presets (MIT License, Copyright 2026 Bilal Tahir)
- * with Screenshot-Studio's Hero Landing / Rise & Settle presets cleanly over the deterministic renderer.
+ * Built-In Keyframe Motion Presets & Backdrop Drift Transforms
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Registers the deterministic scene-pose {@link MotionPreset} library powering Motion mode
+ * and video overlays (`reveal`, `slide-in`, `focus`, `scroll`, `sweep`, `float`, `drift`,
+ * `draw`, `flip`, and `still`).
+ *
+ * Architectural pipeline position:
+ * Self-registers presets into an in-memory registry queried by `engine/animation/timeline.ts`
+ * (`evaluateScene`, `motionReference`, `createAnimation`) and Motion inspector UI controls.
+ *
+ * Coordinate systems & invariants:
+ * - Presets are pure `Scene -> Scene` state functions (never direct Canvas commands), so
+ *   stage preview, `pinCanvas`, and offline export share identical layout and 3D tilt geometry.
+ * - Periodic presets (`sweep`, `float`, `drift`, `still`) return to their exact initial
+ *   transform at `phase = 0` and `phase = 1` for seamless looping GIFs/videos.
+ * - `focus` transforms normalized `(focusX, focusY)` through `contentToCanvas` and adjusts
+ *   normalized `card.transform.offsetX/Y` so the focal point zooms smoothly toward canvas center.
+ * - `scroll` crops tall screenshots in `prepare()` to `viewportAspect(scene)` and pans
+ *   `crop.y` vertically, retaining only canvas-anchored annotations that do not travel with the scroll.
+ *
+ * Primary exports:
+ * {@link registerMotionPreset}, {@link getMotionPreset}, {@link listMotionPresets},
+ * {@link driftFill}, {@link scrollViewport}.
  */
 import { contentToCanvas } from "../layout/layout";
 import { resolveAutoFill } from "../palette/suggest";
@@ -15,14 +36,30 @@ import { STILL_MOTION_ID } from "../video/clip";
 const TAU = Math.PI * 2;
 const REGISTRY = new Map<string, MotionPreset>();
 
+/**
+ * Register or replace a {@link MotionPreset} in the global preset registry by `preset.id`.
+ *
+ * @param preset Complete motion preset definition.
+ */
 export function registerMotionPreset(preset: MotionPreset): void {
   REGISTRY.set(preset.id, preset);
 }
 
+/**
+ * Retrieve a registered {@link MotionPreset} by ID.
+ *
+ * @param id Preset identifier (e.g. `"reveal"`, `"focus"`, `"sweep"`).
+ * @returns Registered preset or `undefined` if not found.
+ */
 export function getMotionPreset(id: string): MotionPreset | undefined {
   return REGISTRY.get(id);
 }
 
+/**
+ * List all currently registered {@link MotionPreset} definitions in insertion order.
+ *
+ * @returns Array of registered motion presets.
+ */
 export function listMotionPresets(): MotionPreset[] {
   return [...REGISTRY.values()];
 }
@@ -31,6 +68,16 @@ function withCard(scene: Scene, patch: (c: Scene["card"]) => Partial<Scene["card
   return { ...scene, card: { ...scene.card, ...patch(scene.card) } };
 }
 
+/**
+ * Perturb a {@link BackgroundFill} smoothly as a periodic function of `phase in [0, 1)`.
+ * Resolves `"auto"` fills against `ctx.palette` before animating angles, centers, or mesh points.
+ *
+ * @param fill Source scene background fill.
+ * @param phase Normalized cyclic phase in `[0, 1)`.
+ * @param amount Motion amplitude multiplier (`>= 0`).
+ * @param ctx Motion context supplying extracted image palette when `fill.kind === "auto"`.
+ * @returns Animated {@link BackgroundFill} (or `fill` unchanged for solid/image/none fills).
+ */
 export function driftFill(
   fill: BackgroundFill,
   phase: number,
@@ -56,12 +103,14 @@ export function driftFill(
       return {
         ...fill,
         points: fill.points.map((p, i) => {
+          // Spread orbital phases by golden angle (~2.4 rad) and alternate direction per control point.
           const phi = i * 2.39996;
           const dir = i % 2 ? 1 : -1;
           const r = 0.085 * amount;
           const a = TAU * phase * dir + phi;
           return {
             ...p,
+            // Subtract `(cos(phi), sin(phi))` so displacement equals zero cleanly at `phase = 0`.
             x: p.x + r * (Math.cos(a) - Math.cos(phi)),
             y: p.y + r * (Math.sin(a) - Math.sin(phi)),
           };
@@ -99,6 +148,14 @@ function viewportAspect(scene: Scene): number {
   }
 }
 
+/**
+ * Compute the normalized vertical viewport height fraction (`0..1`) visible at once
+ * during a `"scroll"` preset, derived from the active frame aspect ratio and screenshot size.
+ *
+ * @param scene Scene whose image dimensions and device frame determine scroll window aspect.
+ * @param ctx Motion context supplying the `AssetResolver`.
+ * @returns Fraction in `(0, 1]`; values near `1` indicate the screenshot is not taller than the viewport.
+ */
 export function scrollViewport(scene: Scene, ctx: MotionContext): number {
   const size = contentSize(scene, ctx);
   if (!size || scene.content.kind !== "image") return 1;
@@ -108,6 +165,7 @@ export function scrollViewport(scene: Scene, ctx: MotionContext): number {
   return Math.min(1, (w * viewportAspect(scene)) / Math.max(1, h));
 }
 
+// 1. Hero Landing: rises gently from tilted depth to a flat hero framing.
 registerMotionPreset({
   id: "reveal",
   label: "Hero Landing",
@@ -131,6 +189,7 @@ registerMotionPreset({
   },
 });
 
+// 2. Slide In 3D: enters horizontally with Y-axis perspective yaw before settling straight.
 registerMotionPreset({
   id: "slide-in",
   label: "Slide In 3D",
@@ -156,6 +215,7 @@ registerMotionPreset({
   },
 });
 
+// 3. Focus Zoom: scales around focal point `fp` while gliding `fp` toward canvas center.
 registerMotionPreset({
   id: "focus",
   label: "Focus Zoom",
@@ -175,6 +235,7 @@ registerMotionPreset({
     const t = scene.card.transform;
     const C = { x: W / 2 + t.offsetX * W, y: H / 2 + t.offsetY * H };
     const target = { x: lerp(fp.x, W / 2, f.u), y: lerp(fp.y, H / 2, f.u) };
+    // Solve new card center `nc` so scaling by `z` around `C` places `fp` exactly at `target`.
     const nc = { x: target.x - z * (fp.x - C.x), y: target.y - z * (fp.y - C.y) };
     return withCard(scene, (c) => ({
       transform: {
@@ -186,6 +247,7 @@ registerMotionPreset({
   },
 });
 
+// 4. Tall Scroll: crops tall screenshots to a viewport slice and scrubs `crop.y` top-to-bottom.
 registerMotionPreset({
   id: "scroll",
   label: "Tall Scroll",
@@ -202,12 +264,14 @@ registerMotionPreset({
     return {
       ...scene,
       content: { ...scene.content, crop: { ...crop, height: crop.height * v } },
+      // Drop content-pinned annotations when sliding crop window so callouts don't float out of alignment.
       annotations: scene.annotations.filter((a) => a.anchor === "canvas"),
     };
   },
   apply(scene, f, _ctx, original) {
     const c = scene.content;
     const oc = original.content;
+    // Fallback to gentle pan-and-zoom when content is already compact or non-image (code/post).
     if (c.kind !== "image" || oc.kind !== "image" || !c.crop || c.crop === oc.crop) {
       const k = f.intensity;
       return withCard(scene, (card) => ({
@@ -225,6 +289,7 @@ registerMotionPreset({
   },
 });
 
+// 5. 3D Orbit: continuous periodic yaw/pitch sweep returning smoothly to origin at cycle end.
 registerMotionPreset({
   id: "sweep",
   label: "3D Orbit",
@@ -247,6 +312,7 @@ registerMotionPreset({
   },
 });
 
+// 6. 3D Float: gentle vertical levitation, subtle roll harmonic, shadow breathing, and backdrop drift.
 registerMotionPreset({
   id: "float",
   label: "3D Float",
@@ -267,6 +333,7 @@ registerMotionPreset({
   },
 });
 
+// 7. Backdrop Drift: leaves card geometry frozen while animating gradient backdrop smoothly.
 registerMotionPreset({
   id: "drift",
   label: "Backdrop Drift",
@@ -278,6 +345,7 @@ registerMotionPreset({
   apply: (scene, f, ctx) => drift(scene, f.phase, f.intensity, ctx),
 });
 
+// 8. Draw On: card remains still while `evaluateScene` staggers `reveal` across annotations.
 registerMotionPreset({
   id: "draw",
   label: "Draw On",
@@ -290,6 +358,7 @@ registerMotionPreset({
   apply: (scene) => scene,
 });
 
+// 9. Flip & Settle: dramatic Y-axis flip with bounce overshoot at settlement.
 registerMotionPreset({
   id: "flip",
   label: "Flip & Settle",
@@ -312,6 +381,7 @@ registerMotionPreset({
   },
 });
 
+// 10. Static Card: keeps card motionless while trimmed screen-recording frames play underneath.
 registerMotionPreset({
   id: STILL_MOTION_ID,
   label: "Static Card",

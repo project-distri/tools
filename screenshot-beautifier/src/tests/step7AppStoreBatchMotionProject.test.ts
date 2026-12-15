@@ -1,3 +1,21 @@
+/**
+ * @file Step 7 App Store Sets, Batch Queue, Motion Engine & Project Serialization Suite (`step7AppStoreBatchMotionProject.test.ts`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Validates the multi-output and persistence workflows introduced in Step 7:
+ *   1. App Store Panoramic Sets: synchronized headline height reservation across slides,
+ *      panoramic `background.span` slicing, device aspect cropping, opaque 24-bit RGB PNG
+ *      encoding (`encodePngRgb`, colour type 2), and uncompressed ZIP archive packing (`zipFiles`).
+ *   2. Batch Queue: shared style propagation (`"all"`), per-item style override isolation
+ *      (`"item"`), override introspection (`overrideGroups`), reset/promotion, and deduplicated
+ *      output filenames (`uniqueBatchFilenames`).
+ *   3. Motion Timeline Engine: preset inventory, easing math, centisecond GIF delay sum exactness,
+ *      seamless periodic loops (`sweep`), redaction non-fading guarantees during Draw-On reveals,
+ *      render planning, and binary `"GIF89a"` output generation.
+ *   4. `.studio.json` Project Serialization: base64 asset embedding, App Store sets, and Brand Kits
+ *      round-tripped through `createProjectFile` / `serializeProject` / `parseProject`.
+ *   5. Store mode switching across `appstore`, `batch`, `motion`, and `screenshot`.
+ */
 import { beforeEach, describe, expect, it } from "vitest";
 import { MapAssetResolver } from "../engine/assets/types";
 import { cubicBezier, easeInOut, getEasing, window01 } from "../engine/animation/easing";
@@ -44,6 +62,7 @@ import type { ImageLike } from "../engine/render/env";
 import { createAnnotation, createScene } from "../engine/scene/defaults";
 import { useStudioStore } from "../state/store";
 
+/** Builds a synthetic portrait iPhone-sized asset record for App Store slide sizing checks. */
 function makeDummyAsset(id: string, width = 1290, height = 2796) {
   const fakeImg = { width, height } as unknown as ImageLike;
   return {
@@ -59,6 +78,7 @@ function makeDummyAsset(id: string, width = 1290, height = 2796) {
   };
 }
 
+/** Suite covering App Store Sets, Batch Queue inheritance, Motion/GIF encoding, and Project JSON. */
 describe("Step 7 — App Store Sets, Batch Queue, Motion Engine & .studio.json Projects", () => {
   beforeEach(() => {
     useStudioStore.getState().resetSceneToEmpty();

@@ -1,3 +1,16 @@
+/**
+ * @file Step 2 Rendering Engine Math & Layout Suite (`step2Engine.test.ts`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Tests the pure headless math, color, raster filtering, layout, and cache subsystems:
+ *   1. 3D tilt homographies (`tiltHomography`, `invert`, `rectToQuad`, `perspectiveMagnification`),
+ *      Figma squircle paths (`roundedRectPath`, `flattenPath`), and tilted path projection.
+ *   2. Perceptual OKLab/OKLCH gamut clamping (`oklchToHex`), contrast luminance checks (`isDark`),
+ *      CSS color parsing/mixing, deterministic Gaussian blur, and mosaic pixelation.
+ *   3. Canvas composition geometry (`computeLayout`, 9-point anchor bleed, `contentToCanvas` /
+ *      `canvasToContent` UV round-trips, tall-capture auto-capping), OKLab mesh fields,
+ *      seeded film grain tiles, multi-layer shadows, backdrop URL resolvers, and LRU cache trimming.
+ */
 import { describe, expect, it } from "vitest";
 import { EMPTY_ASSETS, MapAssetResolver } from "../engine/assets/types";
 import {
@@ -27,6 +40,7 @@ import { RenderCache } from "../engine/render/cache";
 import { computeMeshField, grainTile } from "../engine/render/background";
 import { createScene } from "../engine/scene/defaults";
 
+/** 3×3 projective homography inversion, quad mapping, and squircle path projection. */
 describe("Step 2 Engine — 3D Homography, Squircles & Path Projection", () => {
   it("inverts perspective tilt homographies and round-trips coordinates cleanly", () => {
     const t = { rotateX: 12, rotateY: -18, rotateZ: 6, perspective: 3 };
@@ -75,6 +89,7 @@ describe("Step 2 Engine — 3D Homography, Squircles & Path Projection", () => {
   });
 });
 
+/** Perceptual OKLab color conversions and RGBA blur/mosaic kernel accuracy. */
 describe("Step 2 Engine — Perceptual OKLab Color, Blur & Mosaic Filters", () => {
   it("clamps out-of-gamut OKLCH chromas safely into sRGB hex and mixes perceptually", () => {
     const hex = oklchToHex({ L: 0.72, C: 0.45, h: 350 });
@@ -115,6 +130,7 @@ describe("Step 2 Engine — Perceptual OKLab Color, Blur & Mosaic Filters", () =
   });
 });
 
+/** Full layout geometry, OKLab mesh synthesis, shadow drops, and LRU RenderCache eviction. */
 describe("Step 2 Engine — Layout Composition, Shadows, Meshes & Backgrounds", () => {
   it("computes layout, 9-pt anchor bleed, tall-capture auto-cap, and 1:1 coordinate transforms", () => {
     const baseScene = createScene({

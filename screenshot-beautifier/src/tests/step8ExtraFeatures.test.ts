@@ -1,10 +1,15 @@
 /**
- * Verification Suite for Step 8 Extra Editor Features:
- * 1. Multi-stop custom Gradient / Mesh editing & OKLCH hue shifting
- * 2. Source size & pixel-sampling advice for StageNotes + Manual Crop validation
- * 3. App Store multi-slide continuous panoramic slide geometry
- * 4. Screen recording clip geometry, magic-byte sniffing, trim clamping, audio plan & still motion preset
- * 5. Watermark 4-corner positioning & custom brand watermark configuration
+ * @file Step 8 Extra Editor Features Verification Suite (`step8ExtraFeatures.test.ts`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Validates the five supplemental polish capabilities integrated across the studio:
+ *   1. Multi-stop custom Gradient / Mesh editing & perceptual OKLCH hue shifting.
+ *   2. Source resolution advice & pixel-sampling recommendations (`sourceAdvice` for `StageNotes`).
+ *   3. App Store multi-slide continuous panoramic span geometry & orientation mismatch detection.
+ *   4. Screen recording clip geometry, magic-byte container sniffing (`MP4`, `MOV`, `WebM`,
+ *      excluding `HEIC`), trim clamping (`>= 0.2s`), audio copy/transcode planning, `still`
+ *      motion duration binding, and immutable `withVideoFrame` substitution.
+ *   5. Export watermark 4-corner positioning, custom label text, and opacity settings.
  */
 import { describe, expect, it } from "vitest";
 import { createAnimation, evaluateScene } from "../engine/animation/timeline";
@@ -36,6 +41,7 @@ import {
   trimClip,
 } from "../engine/video/clip";
 
+/** Color normalization, stop interpolation, gradient/mesh round-trips, and OKLCH hue shifting. */
 describe("Feature 1: Custom Gradient Stop & OKLCH Editor", () => {
   it("normalizes short hex and CSS rgb strings cleanly", () => {
     expect(normalizeColor("#f0a")).toBe("#ff00aa");
@@ -98,6 +104,7 @@ describe("Feature 1: Custom Gradient Stop & OKLCH Editor", () => {
   });
 });
 
+/** Small-capture upscaling factors and crisp pixel-art sampling recommendations. */
 describe("Feature 2: Source Advice & Stage Notes Helpers", () => {
   it("flags small captures and recommends crisp pixel sampling for tiny icons", () => {
     expect(sourceAdvice({ width: 120, height: 120 })).toMatchObject({
@@ -119,6 +126,7 @@ describe("Feature 2: Source Advice & Stage Notes Helpers", () => {
   });
 });
 
+/** Portrait/landscape orientation mismatch checks and panoramic slide span allocation. */
 describe("Feature 3: App Store Panoramic Board & Slide Orientation", () => {
   it("detects orientation mismatches and assigns continuous panoramic spans across slides", () => {
     const store = createAppStoreSet();
@@ -134,6 +142,7 @@ describe("Feature 3: App Store Panoramic Board & Slide Orientation", () => {
   });
 });
 
+/** Video magic-byte sniffing, trim bounds clamping, audio copy/transcode plans, and still motion. */
 describe("Feature 4: Screen Recording Clip Geometry, Sniffing & Motion Planning", () => {
   it("identifies WebM, MOV, and MP4 magic bytes without false-positives on HEIC", () => {
     const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -230,6 +239,7 @@ describe("Feature 4: Screen Recording Clip Geometry, Sniffing & Motion Planning"
   });
 });
 
+/** Four-corner export watermark placement, text label, and opacity configuration. */
 describe("Feature 5: 4-Corner Watermark Schema", () => {
   it("supports all 4 corner positions, custom text, and opacity values cleanly", () => {
     const corners: WatermarkPosition[] = [

@@ -1,5 +1,21 @@
 /**
- * Studio Top Header Bar w/ Real High-DPI PNG/WebP/JPEG Export & Clipboard Copy
+ * @file Studio Top Header Bar & Export Split Menu (`Header.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Persistent top application header providing navigation back to DistriDash Tools
+ *   (suppressed in embed mode), the workspace `ModeSwitch` tab strip, canvas aspect/size
+ *   presets, temporal undo/redo triggers, style gallery/shuffle/command-palette launchers,
+ *   theme cycling, scene clearing, and 1×–3× PNG/WebP/JPEG/SVG export + clipboard copy.
+ *
+ * Architectural Pipeline Position:
+ *   Reads/mutates `useStudioStore` and `useStudioStore.temporal` (Zundo undo stack).
+ *   For raster clipboard copy (`copySceneToClipboard`) and file download (`exportSceneBlob`),
+ *   resolves the target scene (substituting the active App Store slide via `slideScene`
+ *   when `mode === "appstore"`) and invokes the deterministic `engine/export/export` pipeline.
+ *
+ * Primary Exports:
+ *   - `ModeSwitch`: Animated pill-indicator tab switcher across all 9 studio modes.
+ *   - `Header`: Top toolbar component with canvas ratio selector and export menu.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -42,6 +58,7 @@ import { isEmbedMode } from "../../lib/embed";
 import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 
+/** Ordered workspace mode definitions rendered inside `ModeSwitch`. */
 const MODES: readonly { id: StudioMode; label: string; icon: typeof ImageIcon }[] = [
   { id: "screenshot", label: "Screenshot", icon: ImageIcon },
   { id: "browser", label: "Browser", icon: Monitor },
@@ -54,12 +71,19 @@ const MODES: readonly { id: StudioMode; label: string; icon: typeof ImageIcon }[
   { id: "motion", label: "Motion", icon: Film },
 ];
 
+/**
+ * Animated segmented mode switcher across all nine studio workflows.
+ *
+ * Measures the active `button.on` bounds via `useLayoutEffect` and `ResizeObserver`
+ * so the sliding pill tracks responsive label collapsing without layout flicker.
+ */
 export function ModeSwitch() {
   const mode = useStudioStore((s) => s.mode);
   const setMode = useStudioStore((s) => s.setMode);
   const rootRef = useRef<HTMLDivElement>(null);
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
 
+  // Measure active tab dimensions synchronously on mode change and viewport resize
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -104,6 +128,9 @@ export function ModeSwitch() {
   );
 }
 
+/**
+ * Top studio header bar hosting mode controls, canvas size menu, history, and export actions.
+ */
 export function Header() {
   const embed = isEmbedMode();
   const scene = useStudioStore((s) => s.scene);
@@ -129,12 +156,14 @@ export function Header() {
   const sizeRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
 
+  // Enable export/copy when the active workspace holds renderable content or group screens
   const hasContent =
     mode === "appstore" ||
     scene.content.kind !== "image" ||
     Boolean(scene.content.assetId) ||
     (Boolean(activeLayout(scene)) && shownScreens(scene).some((s) => Boolean(s.assetId)));
 
+  // Close open header popovers on outside click
   useEffect(() => {
     if (!sizeOpen && !exportOpen) return;
     const onDocDown = (e: MouseEvent) => {
@@ -154,6 +183,7 @@ export function Header() {
     shuffleComposition();
   };
 
+  /** Copies a 2× PNG render of the active scene (or active App Store slide) to the clipboard. */
   const handleCopy = async () => {
     if (!hasContent || busyExport) return;
     setBusyExport(true);
@@ -174,6 +204,7 @@ export function Header() {
     }
   };
 
+  /** Rasterizes the active scene at `exportScale` (`1×`–`3×`) and downloads the selected format. */
   const handleDownload = async (format: ExportFormat) => {
     if (!hasContent || busyExport) return;
     setBusyExport(true);
@@ -198,6 +229,7 @@ export function Header() {
     }
   };
 
+  /** Downloads a standalone vector SVG when inspecting a `code` card scene. */
   const handleDownloadSvg = () => {
     if (scene.content.kind !== "code") return;
     setExportOpen(false);
@@ -227,7 +259,7 @@ export function Header() {
         <div className="brand-mark" aria-hidden="true">
           <Sparkles size={16} strokeWidth={2.4} />
         </div>
-        <span className="word hidden lg:inline">Screenshot Studio</span>
+        <span className="word hidden lg:inline">Screenshot Beautifier</span>
       </div>
 
       <div className="header-sep" />

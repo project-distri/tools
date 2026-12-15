@@ -1,8 +1,27 @@
 /**
- * Interactive Stage Overlay for Multi-Screen Groups
- * Ported from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * Lets users click any empty placeholder slot to upload, drop files onto a specific screen,
- * or drag one screen card onto another on the Stage to swap positions smoothly.
+ * @file Interactive Multi-Screen Stage Overlay (`ScreensLayer.tsx`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Provides direct-manipulation hit-testing and visual slot feedback over multi-screen
+ *   group compositions on the central Stage. Lets users click empty dashed placeholder
+ *   slots to upload screenshots, drop image files directly onto any card slot, or drag
+ *   one card onto another on the Stage to swap their slot positions.
+ *
+ * Architectural Pipeline Position:
+ *   Rendered inside `StageShell` above the Canvas 2D surface and below `AnnotationLayer`.
+ *   Reads computed perspective/rotated slot quads via `slotRects` and `slotAt` from
+ *   `engine/render/render`, and dispatches `fillGroupSlot` / `swapGroupSlots` to `useStudioStore`.
+ *
+ * Coordinate Systems & Invariants:
+ *   - `slotRects` returns bounding quads in unscaled logical canvas units; `polyPoints`
+ *     multiplies each vertex by `scale` (`effectiveZoom`) to align the SVG overlay.
+ *   - `clientToCanvasUnits` converts DOM client coordinates back to logical canvas units
+ *     before invoking `slotAt` hit-testing.
+ *   - The hit layer activates `pointer-events-auto` only when `activeTool === "select"` so
+ *     annotation drawing tools pass uninterrupted to `AnnotationLayer`.
+ *
+ * Primary Exports:
+ *   - `ScreensLayer`: SVG slot-outline and interactive pointer/DnD overlay component.
  */
 import { useMemo, useRef, useState } from "react";
 import type { Point } from "../../engine/math/geometry";
@@ -11,10 +30,19 @@ import { slotAt, slotRects, type SlotRect } from "../../engine/render/render";
 import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 
+/** Formats a 4-vertex quad into an SVG `<polygon points>` attribute scaled to CSS pixels. */
 function polyPoints(quad: readonly Point[], scale: number): string {
   return quad.map((p) => `${(p.x * scale).toFixed(1)},${(p.y * scale).toFixed(1)}`).join(" ");
 }
 
+/**
+ * Interactive stage overlay for multi-screen slot uploads, drag swaps, and file drops.
+ *
+ * @param props.scale - Current stage viewport zoom factor (`effectiveZoom`).
+ * @param props.width - Scaled canvas CSS width in pixels.
+ * @param props.height - Scaled canvas CSS height in pixels.
+ * @returns SVG + hit-target overlay JSX, or `null` when single-screen mode is active.
+ */
 export function ScreensLayer({
   scale,
   width,
@@ -46,6 +74,7 @@ export function ScreensLayer({
 
   if (!isGroup || slots.length === 0) return null;
 
+  /** Maps DOM pointer coordinates back into unscaled scene canvas units for `slotAt`. */
   const clientToCanvasUnits = (clientX: number, clientY: number, el: Element): Point => {
     const r = el.getBoundingClientRect();
     return {

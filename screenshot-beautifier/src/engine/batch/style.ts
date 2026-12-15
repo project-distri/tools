@@ -1,14 +1,39 @@
 /**
  * Sparse Batch Style Overrides & Group Inheritance
- * Ported cleanly from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * Tracks minimal differences between `batch.shared` and each item's effective scene so shared
- * background/frame edits propagate to all non-overridden screenshots cleanly.
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Computes minimal sparse diffs between `batch.shared` and per-item effective {@link Scene}
+ * instances, reapplies those overrides cleanly during rendering/export, and classifies or
+ * clears overrides by user-facing UI categories ({@link OverrideGroup}).
+ *
+ * Architectural pipeline position:
+ * Pure structural diff/patch layer backing `engine/batch/batch.ts` and the Batch
+ * inspector's per-item override badges and reset actions.
+ *
+ * Data flow & invariants:
+ * - {@link ITEM_KEYS} (`content`, `annotations`, `caption`, `layout`, `slots`) and `meta`
+ *   are strictly excluded from shared style inheritance.
+ * - Discriminated unions (`"kind" in v`), arrays, primitives, and explicit {@link ATOMIC_PATHS}
+ *   (e.g. `canvas.size`, `background.fill`, `animation`) are diffed and applied atomically
+ *   rather than deep-merged key-by-key so incompatible variant fields never mix.
+ * - JSON-safe `null` values inside {@link StyleOverrides} act as explicit deletion tombstones
+ *   for optional properties that exist on `shared` but were cleared on an item.
+ *
+ * Primary exports:
+ * {@link ITEM_KEYS}, {@link StyleOverrides}, {@link OverrideGroup}, {@link OVERRIDE_GROUPS},
+ * {@link GROUP_LABELS}, {@link diffStyle}, {@link applyStyleOverrides},
+ * {@link overrideGroups}, {@link dropOverrideGroups}.
  */
 import type { Scene } from "../scene/types";
 
+/** Top-level `Scene` keys owned strictly by each individual `BatchItem`, never inherited via `shared`. */
 export const ITEM_KEYS = ["content", "annotations", "caption", "layout", "slots"] as const;
 const SKIP_TOP = new Set<string>(["version", ...ITEM_KEYS]);
 
+/**
+ * Property paths whose values are replaced wholesale instead of being deep-diffed,
+ * preventing partial merges across discriminated variants or optional effect structs.
+ */
 const ATOMIC_PATHS = new Set([
   "canvas.size",
   "background.fill",
@@ -21,9 +46,13 @@ const ATOMIC_PATHS = new Set([
   "animation",
 ]);
 
+/** Sparse JSON-serializable patch tree representing per-item deviations from `batch.shared`. */
 export type StyleOverrides = Record<string, unknown>;
 
+/** Logical inspector categories used to summarize and selectively reset item overrides. */
 export type OverrideGroup = "background" | "layout" | "frame" | "size" | "motion";
+
+/** Canonical display order of {@link OverrideGroup} badges in the Batch inspector UI. */
 export const OVERRIDE_GROUPS: readonly OverrideGroup[] = [
   "background",
   "layout",
@@ -31,6 +60,8 @@ export const OVERRIDE_GROUPS: readonly OverrideGroup[] = [
   "size",
   "motion",
 ];
+
+/** Human-readable UI labels keyed by {@link OverrideGroup}. */
 export const GROUP_LABELS: Record<OverrideGroup, string> = {
   background: "Background",
   layout: "Layout",
@@ -44,6 +75,8 @@ const isPlain = (v: unknown): v is Plain =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isNone = (v: unknown): boolean => v === undefined || v === null;
 
+// Discriminated unions (`"kind" in v`) and explicit atomic paths must swap atomically
+// so variant-specific subfields (e.g. linear `angle` vs radial `cx`) never collide.
 function isAtomic(path: readonly string[], v: unknown): boolean {
   return ATOMIC_PATHS.has(path.join(".")) || !isPlain(v) || "kind" in v;
 }
@@ -57,6 +90,7 @@ function sameValue(a: unknown, b: unknown): boolean {
 
 function diffNode(path: string[], base: unknown, target: unknown): unknown {
   if (sameValue(base, target)) return undefined;
+  // Encode removed optional properties as `null` tombstones so JSON serialization preserves them.
   if (isNone(target)) return null;
   if (isNone(base) || isAtomic(path, base) || isAtomic(path, target)) return target;
   const b = base as Plain;
@@ -73,6 +107,14 @@ function diffNode(path: string[], base: unknown, target: unknown): unknown {
   return any ? out : undefined;
 }
 
+/**
+ * Compute the minimal sparse {@link StyleOverrides} tree capturing style differences
+ * between a batch's `shared` template and an item's `effective` scene.
+ *
+ * @param shared Canonical shared template scene from `batch.shared`.
+ * @param effective Edited scene for a single item.
+ * @returns Sparse override object (empty object `{}` when styles match identically).
+ */
 export function diffStyle(shared: Scene, effective: Scene): StyleOverrides {
   const out: StyleOverrides = {};
   for (const key of new Set([...Object.keys(shared), ...Object.keys(effective)])) {
@@ -89,6 +131,7 @@ export function diffStyle(shared: Scene, effective: Scene): StyleOverrides {
 
 function applyNode(path: string[], base: unknown, patch: unknown): unknown {
   if (patch === undefined) return base;
+  // A `null` patch acts as an explicit tombstone that unsets the inherited field.
   if (patch === null) return undefined;
   if (isAtomic(path, patch) || !isPlain(base) || !isPlain(patch)) return patch;
   const b = base as Plain;
@@ -101,6 +144,14 @@ function applyNode(path: string[], base: unknown, patch: unknown): unknown {
   return out;
 }
 
+/**
+ * Overlay sparse {@link StyleOverrides} onto a `shared` base {@link Scene} without mutating
+ * the input scene or permitting item-local fields ({@link ITEM_KEYS}) to be overwritten.
+ *
+ * @param shared Base shared scene from `batch.shared`.
+ * @param overrides Sparse override tree from `BatchItem.overrides`.
+ * @returns Merged {@link Scene} (or `shared` untouched when no overrides are present).
+ */
 export function applyStyleOverrides(shared: Scene, overrides: StyleOverrides | undefined): Scene {
   if (!overrides || Object.keys(overrides).length === 0) return shared;
   const out: Plain = { ...(shared as unknown as Plain) };
@@ -113,6 +164,13 @@ export function applyStyleOverrides(shared: Scene, overrides: StyleOverrides | u
   return out as unknown as Scene;
 }
 
+/**
+ * Inspect a sparse {@link StyleOverrides} object and return the ordered list of logical
+ * {@link OverrideGroup} categories modified by it.
+ *
+ * @param overrides Sparse item overrides to classify.
+ * @returns Active override groups ordered according to {@link OVERRIDE_GROUPS}.
+ */
 export function overrideGroups(overrides: StyleOverrides | undefined): OverrideGroup[] {
   if (!overrides) return [];
   const groups = new Set<OverrideGroup>();
@@ -135,12 +193,21 @@ export function overrideGroups(overrides: StyleOverrides | undefined): OverrideG
   return OVERRIDE_GROUPS.filter((g) => groups.has(g));
 }
 
+/**
+ * Strip one or more {@link OverrideGroup} categories from an item's {@link StyleOverrides}
+ * and prune any resulting empty `canvas` or `card` containers.
+ *
+ * @param overrides Existing item overrides object.
+ * @param groups Override groups to clear back to shared inheritance.
+ * @returns Pruned overrides object, or `undefined` when no overridden keys remain.
+ */
 export function dropOverrideGroups(
   overrides: StyleOverrides | undefined,
   groups: readonly OverrideGroup[],
 ): StyleOverrides | undefined {
   if (!overrides) return undefined;
   const dropSet = new Set(groups);
+  // Clone via JSON round-trip so nested deletions cannot mutate stored undo/state snapshots.
   const next: StyleOverrides = JSON.parse(JSON.stringify(overrides)) as StyleOverrides;
   if (dropSet.has("background")) delete next.background;
   if (dropSet.has("motion")) delete next.animation;

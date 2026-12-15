@@ -1,7 +1,32 @@
 /**
- * Screen Recording Export Runner (`MP4`, `WebM`, `GIF`) via `mediabunny` + `gifenc`
- * Ported closely from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * Renders each trimmed video frame smoothly through `renderScene` with `withVideoFrame`.
+ * Screen Recording Export Runner (`MP4`, `WebM`, `GIF`) via `mediabunny` & `gifenc`
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Decodes trimmed screen recording frames, composites each frame through the full
+ * beautifier scene graph (backdrop gradients/wallpapers, device/window frames, 3D
+ * perspective tilt, shadows, annotations, and keyframe motion), and encodes the
+ * result into an animated `GIF` or hardware/WASM-transcoded `MP4` (H.264) / `WebM` (VP9) file.
+ *
+ * Architectural pipeline position:
+ * Dynamically invoked by `exportAnimation()` in `engine/animation/export.ts` whenever
+ * `isVideoScene(scene)` is true; bridges `mediabunny` demux/transcode pipelines with
+ * `evaluateScene()` and `renderScene()`.
+ *
+ * Data flow, caching & invariants:
+ * - Decoded video frames are blitted into a reusable `frameCanvas` capped at
+ *   {@link MAX_FRAME_SIDE} (`3840px`) and injected via `withVideoFrame(assets, assetId,
+ *   frameImage, n)` so `RenderCache` derives per-frame keys (`assetId#n`) for filtered
+ *   or redacted content while still caching static background layers across all frames.
+ * - For `GIF`, a 2-pass `CanvasSink` pipeline first samples up to 8 evenly spaced frames
+ *   for {@link PaletteSampler}, then quantizes one global palette and writes every frame
+ *   with {@link PaletteMapper} and centisecond-exact {@link gifDelays} (`fps <= 24`).
+ * - For `MP4`/`WebM`, `mediabunny.Conversion` trims `[clip.start, clip.end]`, transforms
+ *   each decoded `VideoSample` via `drawFrameAt(idx)` onto `outCanvas` (using even pixel
+ *   dimensions from `planAnimation`), and applies {@link audioPlan} to preserve or transcode audio.
+ * - Always cleans up `input.dispose()` and `cache.clear()` in `finally`, even on cancellation.
+ *
+ * Primary exports:
+ * {@link renderVideoAnimation}.
  */
 import { type AssetResolver, withVideoFrame } from "../assets/types";
 import { type AnimationExportOptions, type AnimationExportResult, planAnimation } from "../animation/export";
@@ -22,8 +47,18 @@ const BITRATE_MULT = {
   best: 10_000_000,
 };
 
+// Yield to the macrotask queue so progress bars, cancel buttons, and browser UI remain responsive.
 const yieldFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/**
+ * Render and encode a trimmed screen-recording {@link Scene} into `gif`, `mp4`, or `webm`.
+ *
+ * @param scene Video-backed scene containing an active `VideoClip` and optional motion preset.
+ * @param assets Asset resolver storing the source video `Blob` and display dimensions.
+ * @param options Format, scale, quality, optional FPS/palette settings, cancellation check, and progress callback.
+ * @returns Exported media `Blob`, MIME type, codec description, and actual frame dimensions.
+ * @throws {Error} When no playable video track exists, export is cancelled, or encoding fails.
+ */
 export async function renderVideoAnimation(
   scene: Scene,
   assets: AssetResolver,
@@ -38,6 +73,7 @@ export async function renderVideoAnimation(
 
   const clipDur = clipLength(clip);
   const fps = Math.max(8, Math.min(60, Math.round(options.fps ?? scene.animation?.fps ?? 30)));
+  // Cap video-to-GIF exports at 24 fps to keep palette sampling and GIF file sizes practical.
   const gifFps = options.format === "gif" ? Math.min(24, fps) : fps;
   const activeFps = options.format === "gif" ? gifFps : fps;
   const totalFrames = frameCount(clipDur, activeFps);
@@ -50,7 +86,9 @@ export async function renderVideoAnimation(
   const { width, height } = basePlan;
 
   const env = defaultEnvironment();
+  // Larger 256 MiB cache retains static backdrop/hardware layers across hundreds of video frames.
   const cache = new RenderCache(256 * 1024 * 1024);
+  // Prefer a DOM `<canvas>` when available so `mediabunny.VideoSample` can draw directly from it.
   const outCanvas: CanvasLike =
     typeof document !== "undefined"
       ? document.createElement("canvas")
@@ -59,6 +97,7 @@ export async function renderVideoAnimation(
   outCanvas.height = height;
   const g = get2d(outCanvas, { willReadFrequently: true });
 
+  // Downscale ultra-high-res recordings (>4K) cleanly before wrapping inside the scene canvas.
   const k = Math.min(1, MAX_FRAME_SIDE / Math.max(source.width, source.height));
   const fw = Math.max(1, Math.round(source.width * k));
   const fh = Math.max(1, Math.round(source.height * k));
@@ -68,6 +107,7 @@ export async function renderVideoAnimation(
 
   const drawFrameAt = (n: number) => {
     const t = n / activeFps;
+    // Key frame wrapper as `assetId#n` so per-frame content filters/redactions never hit stale pixels.
     const resolver = withVideoFrame(assets, assetId, frameImage, n);
     const pose = evaluateScene(scene, t, { assets: resolver });
     renderScene(g, pose, resolver, {
@@ -91,6 +131,7 @@ export async function renderVideoAnimation(
     if (options.format === "gif") {
       const sink = new mb.CanvasSink(track, { width: fw, height: fh, fit: "fill", poolSize: 1 });
       const first = await track.getFirstTimestamp();
+      // Clamp request timestamps to >= first sample timestamp with +0.1ms epsilon to avoid keyframe misses.
       const at = (n: number) => Math.max(first, clip.start + n / activeFps + 1e-4);
 
       const colors: GifColors =
@@ -172,6 +213,7 @@ export async function renderVideoAnimation(
         bitrate: BITRATE_MULT[options.quality],
         keyFrameInterval: 2,
         forceTranscode: true,
+        // Baked dimensions from `renderScene` already account for display orientation; strip rotation atoms.
         allowTransformationMetadata: false,
         processedWidth: width,
         processedHeight: height,

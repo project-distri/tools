@@ -1,27 +1,65 @@
 /**
  * Post & Testimonial Card Themes & Surface Presets
- * Adapted cleanly from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Defines surface/typography color themes, accent color swatches, and bundled backdrop+card
+ * presets for Social Post and 5-Star Testimonial cards.
+ *
+ * Architectural pipeline position:
+ * Consumed by `engine/post/render.ts` during Canvas 2D card rendering and by the Post mode
+ * inspector controls to switch surface palettes or apply coordinated scene presets.
+ *
+ * Data flow & invariants:
+ * - {@link getPostTheme} deterministically falls back to `POST_THEMES[0]` (`"light"`) for
+ *   unknown theme IDs.
+ * - {@link POST_STYLE_PRESETS} supplies non-destructive {@link StylePatch} objects that set
+ *   `card.frame.id` to `"none"` so the post card renders cleanly without an outer window frame.
+ *
+ * Primary exports:
+ * {@link PostTheme}, {@link POST_THEMES}, {@link POST_ACCENTS}, {@link getPostTheme},
+ * {@link PostStylePreset}, {@link POST_STYLE_PRESETS}.
  */
 import type { StylePatch } from "../scene/types";
 
+/**
+ * Surface, text, badge, and divider color palette for rendering a {@link PostContent} card.
+ */
 export interface PostTheme {
+  /** Stable theme identifier stored in `PostContent.theme`. */
   id: string;
+  /** Human-readable display name shown in the Post theme selector. */
   name: string;
+  /** Card surface background color. */
   surface: string;
+  /** Primary prose and author display name color. */
   text: string;
+  /** Secondary text color for handle, date, and default metric icons. */
   muted: string;
+  /** Avatar perimeter stroke color. */
   border: string;
+  /** Horizontal hairline rule separating card body and footer. */
   rule: string;
+  /** Decorative opening quotation mark color for testimonial cards. */
   quote: string;
+  /** Fallback active star and verified badge color when `PostContent.accent` is empty. */
   star: string;
+  /** Inactive star fill color for ratings below 5. */
   starOff: string;
+  /** Pill chip background color available to card chrome. */
   pillBg: string;
+  /** Pill chip foreground text color. */
   pillFg: string;
+  /** Fallback circular avatar background color when no avatar asset is uploaded. */
   avatarBg: string;
+  /** Fallback initials foreground color inside the circular avatar. */
   avatarFg: string;
+  /** Whether this theme uses a dark card surface. */
   dark: boolean;
 }
 
+/**
+ * Built-in collection of light, editorial, candy, and dark surface themes for Post mode.
+ */
 export const POST_THEMES: readonly PostTheme[] = [
   {
     id: "light",
@@ -110,6 +148,7 @@ export const POST_THEMES: readonly PostTheme[] = [
   },
 ];
 
+/** Curated accent hex swatches for `@mentions`, `#tags`, URLs, verified badges, and stars. */
 export const POST_ACCENTS: readonly string[] = [
   "#ff5c8a",
   "#4f46e5",
@@ -119,19 +158,37 @@ export const POST_ACCENTS: readonly string[] = [
   "#8b5cf6",
 ];
 
+/**
+ * Resolve a {@link PostTheme} by ID, falling back to `"light"` (`POST_THEMES[0]`) when unknown.
+ *
+ * @param id Theme ID from `PostContent.theme`.
+ * @returns Matching {@link PostTheme} definition.
+ */
 export function getPostTheme(id: string): PostTheme {
   return POST_THEMES.find((t) => t.id === id) ?? POST_THEMES[0]!;
 }
 
+/**
+ * Bundled Post mode preset pairing a card theme and accent hex with a scene {@link StylePatch}.
+ */
 export interface PostStylePreset {
+  /** Stable preset identifier stored in `scene.meta.stylePresetId`. */
   id: string;
+  /** Short UI display label shown in the preset picker. */
   label: string;
+  /** Target {@link PostTheme} ID applied onto `PostContent.theme`. */
   themeId: string;
+  /** Accent hex color applied onto `PostContent.accent`. */
   accent: string;
+  /** CSS gradient string displayed on the UI swatch thumbnail. */
   swatch: string;
+  /** Non-destructive scene style patch specifying padding, backdrop fill/pattern, and card chrome. */
   patch: StylePatch;
 }
 
+/**
+ * Built-in Post mode presets combining complementary card themes, accents, and backdrops.
+ */
 export const POST_STYLE_PRESETS: readonly PostStylePreset[] = [
   {
     id: "post-sherbet",

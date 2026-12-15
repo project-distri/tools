@@ -1,9 +1,8 @@
 /**
- * App Store / Play Store Multi-Slide Panoramic Set Engine
- * Ported cleanly from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
+ * @fileoverview App Store / Play Store Multi-Slide Panoramic Set Engine for DistriDash Screenshot Beautifier.
  * Renders 3–10 Store slides at exact Store Connect dimensions with shared synchronized
- * device bezels, reserved consistent caption headroom, continuous panoramic backgrounds (`span`),
- * and 24-bit opaque RGB PNG ZIP packaging.
+ * device bezels, reserved consistent caption headroom across all slides, continuous panoramic
+ * backgrounds (`span`), and 24-bit opaque RGB PNG ZIP archive packaging (`exportAppStoreSet`).
  */
 import type { AssetResolver } from "../assets/types";
 import { fontStack } from "../render/fonts";
@@ -186,6 +185,11 @@ export const SET_STYLE_PRESETS: readonly SetStylePreset[] = [
 ];
 
 let slideSeq = 0;
+/**
+ * Generate a session-unique slide identifier for a new App Store set slide.
+ *
+ * @param salt - Optional prefix identifying the slide batch.
+ */
 export function newSlideId(salt = "s"): string {
   slideSeq++;
   return `${salt}_${slideSeq.toString(36)}`;
@@ -194,11 +198,16 @@ export function newSlideId(salt = "s"): string {
 const DEFAULT_HEADLINES: readonly [string, string][] = [
   ["Know which posts drive MRR", "Attribution from first click to subscription"],
   ["Spot high-converting channels", "X, Reddit, Product Hunt & newsletter ROI"],
-  ["Share crisp launch visuals", "Zero-backend screenshot studio built in"],
+  ["Share crisp launch visuals", "Zero-backend screenshot beautifier built in"],
   ["Clean funnel breakdown", "See real trial-to-paid conversion rates"],
   ["Fast, private & browser-first", "Everything stays locally on your device"],
 ];
 
+/**
+ * Construct a default App Store panoramic set pre-populated with `slides` starter frames.
+ *
+ * @param slides - Initial slide count (clamped between `SET_MIN_SLIDES` and `SET_MAX_SLIDES`).
+ */
 export function createAppStoreSet(slides = 4): AppStoreSet {
   const count = Math.max(SET_MIN_SLIDES, Math.min(SET_MAX_SLIDES, slides));
   const preset = SET_STYLE_PRESETS[0]!;

@@ -1,16 +1,45 @@
 /**
- * Code Studio Backdrop & Chrome Presets
+ * Code Card Backdrop & Window Chrome Presets
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ * Provides curated one-click visual recipes for Code mode that coordinate canvas padding,
+ * backdrop gradients/patterns, card corner radius, soft shadows, borders, and matching
+ * {@link CodeTheme} IDs.
+ *
+ * Architectural pipeline position:
+ * Consumed by the Code inspector preset picker and applied to the active `Scene` via
+ * `applyStylePatch()` while simultaneously switching `content.theme` to `preset.themeId`.
+ *
+ * Data flow & invariants:
+ * - Each `patch` uses {@link StylePatch} so user code text, language, line numbers, and
+ *   highlighted line selections are strictly preserved across preset switches.
+ * - Each `patch.card.frame.id` resets to `"none"` because the Code renderer draws its own
+ *   native macOS/minimal window header chrome.
+ *
+ * Primary exports:
+ * {@link CodeStylePreset}, {@link CODE_STYLE_PRESETS}.
  */
 import type { StylePatch } from "../scene/types";
 
+/**
+ * Bundled style preset combining a syntax color theme with a matching scene {@link StylePatch}.
+ */
 export interface CodeStylePreset {
+  /** Stable preset identifier stored in `scene.meta.stylePresetId` when applied. */
   id: string;
+  /** Short human-readable preset name displayed in the Code preset strip. */
   label: string;
+  /** Paired {@link CodeTheme} ID from `engine/code/themes.ts` applied onto `CodeContent.theme`. */
   themeId: string;
+  /** CSS gradient string rendered inside the UI preset thumbnail swatch. */
   swatch: string;
+  /** Non-destructive scene style patch specifying canvas padding, backdrop, and card chrome. */
   patch: StylePatch;
 }
 
+/**
+ * Built-in Code mode visual presets spanning dark gradients, mesh grids, and light editorial paper.
+ */
 export const CODE_STYLE_PRESETS: readonly CodeStylePreset[] = [
   {
     id: "code-candy",

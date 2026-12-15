@@ -1,11 +1,27 @@
 /**
- * Client-Side Privacy & Secret Pattern Detector (Powered by `tesseract.js` v7)
- * Scans rendered screenshot text purely inside the browser without uploading pixels.
- * Patterns deliberately avoid live key literals; tests construct synthetic strings dynamically.
+ * @fileoverview Client-Side Privacy & Secret Pattern Scanner for DistriDash Screenshot Beautifier.
+ *
+ * Architectural position:
+ *   Scans the active cropped region of an imported screenshot purely in the browser via lazy-loaded
+ *   `tesseract.js` v7 OCR, outputting normalized content-anchored {@link RedactAnnotation} entries.
+ *   Those annotations are later baked destructively into raster content pixels by
+ *   `applyRedactionToContext` in `src/engine/render/content.ts` before card clipping or 3D tilt.
+ *
+ * Privacy & performance invariants:
+ * - Zero network upload of user screenshot pixels—OCR executes locally in a WebAssembly worker.
+ * - Patterns avoid live credential literals in source code; unit tests construct synthetic tokens dynamically.
+ * - OCR rasterization caps the longest crop side at `1800px` for speed, then maps bounding boxes
+ *   back to normalized `[0..1]` content coordinates so redactions scale accurately onto full-res exports.
+ * - The `tesseract.js` worker is always terminated inside `try/finally` to prevent background memory leaks.
+ *
+ * Primary exports:
+ * - {@link SensitiveKind}, {@link OcrWordBox}
+ * - {@link classifySensitiveText}, {@link wordsToRedactions}, {@link scanScreenshotSecrets}
  */
 import { createAnnotation } from "../scene/defaults";
 import type { CropRect, RedactAnnotation, RedactStyle } from "../scene/types";
 
+/** Categories of potentially sensitive PII/secret strings flagged by OCR scanning. */
 export type SensitiveKind = "email" | "token" | "ip" | "phone" | "uuid";
 
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -15,6 +31,12 @@ const PHONE_RE = /^(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?)\d{3}[-.\s]?\d{4}
 // Matches common bearer, JWT, or prefixed API credentials cleanly via regex quantifiers
 const TOKEN_RE = /^(?:eyJ[A-Za-z0-9_-]{8,}\.|(?:sk|pk|rk|ghp|gho|glpat|xox[bpa])_[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|AKIA[A-Z0-9]{12,})/;
 
+/**
+ * Strip surrounding punctuation/delimiters from an OCR token and classify it against sensitive patterns.
+ *
+ * @param rawWord Raw OCR word string.
+ * @returns Matched {@link SensitiveKind}, or `null` when benign or shorter than 6 characters.
+ */
 export function classifySensitiveText(rawWord: string): SensitiveKind | null {
   const clean = rawWord.trim().replace(/^["'`(<[{]+|["'`),.>\]}]+$/g, "");
   if (clean.length < 6) return null;
@@ -26,12 +48,22 @@ export function classifySensitiveText(rawWord: string): SensitiveKind | null {
   return null;
 }
 
+/** Recognized OCR word text with its pixel bounding box relative to the scanned raster. */
 export interface OcrWordBox {
   text: string;
   bbox: { x0: number; y0: number; x1: number; y1: number };
 }
 
-/** Convert matched OCR word bounding boxes (in pixels of `sourceCanvasSize`) to normalized RedactAnnotations. */
+/**
+ * Convert matched OCR word bounding boxes (in pixels of the scanned canvas) into normalized
+ * `[0..1]` content-anchored {@link RedactAnnotation} regions with small safety margins.
+ *
+ * @param words Extracted OCR word boxes.
+ * @param widthPx Pixel width of the raster passed to OCR.
+ * @param heightPx Pixel height of the raster passed to OCR.
+ * @param mode Redaction rendering style applied to generated annotations (defaults to `"mosaic"`).
+ * @returns Matched {@link RedactAnnotation} array paired with parallel {@link SensitiveKind} labels.
+ */
 export function wordsToRedactions(
   words: readonly OcrWordBox[],
   widthPx: number,
@@ -40,6 +72,7 @@ export function wordsToRedactions(
 ): { annotations: RedactAnnotation[]; matches: SensitiveKind[] } {
   const annotations: RedactAnnotation[] = [];
   const matches: SensitiveKind[] = [];
+  // Expand bounds slightly so OCR glyph ascenders/descenders and edge antialiasing are fully covered.
   const padX = 0.008;
   const padY = 0.006;
 
@@ -67,7 +100,14 @@ export function wordsToRedactions(
 
 /**
  * Lazy-load `tesseract.js` in the browser and scan the active cropped screenshot
- * for emails, IPs, UUIDs, phone numbers, and API token strings.
+ * for emails, IPv4 addresses, UUIDs, phone numbers, and API token strings.
+ *
+ * @param source Decoded image/canvas source element.
+ * @param naturalW Natural pixel width of `source`.
+ * @param naturalH Natural pixel height of `source`.
+ * @param crop Active normalized `[0..1]` crop rectangle (defaults to full frame).
+ * @param mode Redaction style assigned to detected regions (defaults to `"mosaic"`).
+ * @returns Generated {@link RedactAnnotation} entries and their corresponding {@link SensitiveKind} categories.
  */
 export async function scanScreenshotSecrets(
   source: CanvasImageSource,
@@ -78,6 +118,7 @@ export async function scanScreenshotSecrets(
 ): Promise<{ annotations: RedactAnnotation[]; matches: SensitiveKind[] }> {
   const cw = Math.max(1, Math.round(crop.width * naturalW));
   const ch = Math.max(1, Math.round(crop.height * naturalH));
+  // Cap OCR raster long edge at 1800px to keep WASM latency fast without hurting text legibility.
   const maxDim = 1800;
   const scale = Math.min(1, maxDim / Math.max(cw, ch));
   const w = Math.max(1, Math.round(cw * scale));

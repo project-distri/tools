@@ -1,3 +1,17 @@
+/**
+ * @file Step 3 Vector Frames, Photo Hardware Mockups & Edge Tone Suite (`step3FramesAnd3D.test.ts`)
+ *
+ * Role in DistriDash Screenshot Beautifier:
+ *   Validates the complete device framing and 3D presentation pipeline:
+ *   1. Vector frame registry (`macos`, `browser`, `phone`, `tablet`, `laptop`, `canvas`),
+ *      chrome proportions, full-bleed vs letterboxed phone/tablet orientation behavior,
+ *      laptop lid+deck outlines, and Figma-style design canvas annotations.
+ *   2. Bundled photorealistic hardware mockups (`public/device-mockups/*.png` + screen masks),
+ *      normalized aspect/screen metrics, and hardware layout construction.
+ *   3. OKLab edge/top-band lightness analysis (`topBandLightness`, `sampleEdgeColor`),
+ *      end-to-end `drawCard` and `renderScene` execution across all vector and hardware
+ *      frames, and geometry validity across all 3D `TRANSFORM_PRESETS`.
+ */
 import { describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -26,6 +40,10 @@ import { renderScene } from "../engine/render/render";
 import { createScene } from "../engine/scene/defaults";
 import { TRANSFORM_PRESETS } from "../components/ui/TransformsGallery";
 
+/**
+ * Creates a lightweight headless `RenderEnvironment` stub backed by a synthetic solid
+ * RGBA buffer for `getImageData` so edge-tone sampling and full scene rendering run in Node.
+ */
 function createMockEnv(pixelRgba: [number, number, number, number] = [24, 24, 28, 255]): RenderEnvironment {
   return {
     createCanvas(width, height) {
@@ -80,7 +98,8 @@ function createMockEnv(pixelRgba: [number, number, number, number] = [24, 24, 28
   };
 }
 
-describe("Step 3 Frames — ShotCandy Vector Frame System", () => {
+/** Vector frame registry, window chrome sizing, and device orientation geometry checks. */
+describe("Step 3 Frames — Vector Frame System", () => {
   it("registers all 6 built-in vector frame specs and resolves none to null", () => {
     expect(resolveFrame("none")).toBeNull();
     const list = listFrames().map((f) => f.id);
@@ -158,6 +177,7 @@ describe("Step 3 Frames — ShotCandy Vector Frame System", () => {
   });
 });
 
+/** Bundled hardware asset verification, OKLab edge analysis, and 3D preset layout checks. */
 describe("Step 3 Mockups & Edge Tone Analysis — Photo PNG+Mask Hardware & Tilt Presets", () => {
   it("bundles all 6 hardware PNGs and screen-masks on disk and computes valid normalized metrics", () => {
     expect(HARDWARE_MOCKUPS).toHaveLength(6);
