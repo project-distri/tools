@@ -13,7 +13,7 @@ import { roundedRectPath } from "../math/path";
 import type { Scene } from "../scene/types";
 import { drawAnnotation } from "./annotations";
 import type { RenderCache } from "./cache";
-import { drawImageContent } from "./content";
+import { drawImageContent, getContentRenderer } from "./content";
 import { clipPath, fillPath, fillRoundedRect, shapePath, withState } from "./draw";
 import { type Ctx2D, type RenderEnvironment, get2d } from "./env";
 
@@ -147,10 +147,23 @@ export function drawCard(ctx: Ctx2D, scene: Scene, layout: SceneLayout, deps: Ca
     fillRoundedRect(ctx, card.plate, card.plateRadii, insetColor, card.smoothing);
   }
 
-  // 4. Clipped Screenshot Content + Tall-Capture Bottom Edge Dissolve
+  // 4. Clipped Card Content (image, code window, or social post) + Tall-Capture Dissolve
   withState(ctx, () => {
     clipPath(ctx, roundedRectPath(card.content, card.contentRadii, card.smoothing));
-    drawImageContent(ctx, scene, card.content, deps.pixelRatio, deps);
+    const renderer = getContentRenderer(scene.content.kind);
+    if (renderer) {
+      renderer.draw(ctx, scene.content, {
+        scene,
+        rect: card.content,
+        scale: card.content.width / Math.max(1, layout.contentPixels.width),
+        pixelRatio: deps.pixelRatio,
+        env: deps.env,
+        cache: deps.cache,
+        assets: deps.assets,
+      });
+    } else {
+      drawImageContent(ctx, scene, card.content, deps.pixelRatio, deps);
+    }
 
     const c = scene.content;
     const src = c.kind === "image" && c.assetId ? deps.assets.get(c.assetId) : undefined;

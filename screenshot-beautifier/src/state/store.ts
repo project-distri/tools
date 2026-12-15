@@ -6,17 +6,39 @@
 import { create } from "zustand";
 import { temporal } from "zundo";
 import { del, get, set } from "idb-keyval";
-import { createAnnotation, createScene } from "../engine/scene/defaults";
+import {
+  DEFAULT_CODE_CONTENT,
+  DEFAULT_POST_CONTENT,
+  createAnnotation,
+  createScene,
+} from "../engine/scene/defaults";
+import { activeLayout } from "../engine/scene/layouts";
 import { applyStylePatch, setIn } from "../engine/scene/patch";
+import {
+  clearSlot,
+  fillEmptySlots,
+  fillSlot,
+  setLayout,
+  setLayoutParam,
+  setScreenCount,
+  swapSlots,
+} from "../engine/scene/slots";
 import type {
   Annotation,
+  CodeContent,
+  ImageContent,
+  LayoutId,
+  LayoutParamKey,
   LeftRailTab,
+  PostContent,
   Scene,
   StudioMode,
   StylePatch,
   ThemePreference,
   ToolId,
 } from "../engine/scene/types";
+import { CODE_STYLE_PRESETS } from "../engine/code/presets";
+import { POST_STYLE_PRESETS } from "../engine/post/themes";
 import { shuffleScene } from "../engine/palette/beautify";
 import { ALL_BACKGROUNDS } from "../engine/presets/backgrounds";
 import { STYLE_PRESETS } from "../engine/presets/styles";
@@ -64,8 +86,17 @@ export interface StudioState extends StudioHistorySlice {
   assetsVersion: number;
   toasts: ToastItem[];
   activeSampleId: string | null;
+  savedImageContent: ImageContent | null;
 
   setMode: (mode: StudioMode) => void;
+  updatePostContent: (patch: Partial<PostContent>, coalesceKey?: string) => void;
+  updateCodeContent: (patch: Partial<CodeContent>, coalesceKey?: string) => void;
+  setGroupLayout: (id: LayoutId) => void;
+  setGroupCount: (count: number) => void;
+  setGroupParam: (key: LayoutParamKey, value: number) => void;
+  fillGroupSlot: (index: number, file: File | Blob) => Promise<void>;
+  swapGroupSlots: (a: number, b: number) => void;
+  clearGroupSlot: (index: number) => void;
   setLeftTab: (tab: LeftRailTab) => void;
   setSelection: (id: string | null) => void;
   setActiveTool: (tool: ToolId) => void;
@@ -176,13 +207,163 @@ export const useStudioStore = create<StudioState>()(
       assetsVersion: 0,
       toasts: [],
       activeSampleId: null,
+      savedImageContent: null,
 
       setMode: (mode) => {
-        setState((s) => {
-          const next = { ...s, mode };
-          schedulePersistDraft(next.scene, mode);
-          return next;
+        const prev = getState().scene;
+        const prevMode = getState().mode;
+        if (mode === prevMode) return;
+
+        let savedImageContent = getState().savedImageContent;
+        if (prev.content.kind === "image") {
+          savedImageContent = prev.content;
+        }
+
+        let next = prev;
+        let nextLeftTab = getState().leftTab;
+
+        if (mode === "post") {
+          const basePost: PostContent =
+            prev.content.kind === "post" ? prev.content : { ...DEFAULT_POST_CONTENT };
+          next = applyStylePatch(setLayout(prev, "single"), POST_STYLE_PRESETS[0]!.patch, "post-sherbet");
+          next = {
+            ...next,
+            content: {
+              ...basePost,
+              theme: POST_STYLE_PRESETS[0]!.themeId,
+              accent: POST_STYLE_PRESETS[0]!.accent,
+            },
+          };
+          nextLeftTab = "design";
+        } else if (mode === "code") {
+          const baseCode: CodeContent =
+            prev.content.kind === "code" ? prev.content : { ...DEFAULT_CODE_CONTENT };
+          next = applyStylePatch(setLayout(prev, "single"), CODE_STYLE_PRESETS[0]!.patch, "code-candy");
+          next = {
+            ...next,
+            content: {
+              ...baseCode,
+              theme: CODE_STYLE_PRESETS[0]!.themeId,
+            },
+          };
+          nextLeftTab = "design";
+        } else {
+          // Restore prior screenshot when returning from Post or Code modes
+          const imageContent: ImageContent =
+            prev.content.kind === "image"
+              ? prev.content
+              : savedImageContent ?? { kind: "image", assetId: null };
+          next = { ...prev, content: imageContent };
+
+          if (mode === "multi") {
+            if (!activeLayout(next)) {
+              next = setLayout(next, "side-by-side");
+            }
+            nextLeftTab = "design";
+          } else {
+            next = setLayout(next, "single");
+            if (mode === "browser" && next.card.frame.id !== "browser" && next.card.frame.id !== "macos") {
+              next = {
+                ...next,
+                card: { ...next.card, frame: { ...next.card.frame, id: "browser", theme: "auto" } },
+              };
+            } else if (
+              mode === "device" &&
+              next.card.frame.id !== "phone" &&
+              next.card.frame.id !== "tablet" &&
+              next.card.frame.id !== "laptop" &&
+              !next.card.frame.id.startsWith("hw:")
+            ) {
+              next = {
+                ...next,
+                card: {
+                  ...next.card,
+                  frame: { ...next.card.frame, id: "hw:iphone-17-pro-front", theme: "auto" },
+                },
+              };
+              void getState().preloadHardwareAssets("hw:iphone-17-pro-front");
+            }
+          }
+        }
+
+        setState({
+          mode,
+          scene: next,
+          savedImageContent,
+          leftTab: nextLeftTab,
+          selection: null,
+          editingTextId: null,
         });
+        schedulePersistDraft(next, mode);
+      },
+
+      updatePostContent: (patch, coalesceKey) => {
+        getState().updateScene(
+          (prev) => {
+            if (prev.content.kind !== "post") return prev;
+            return { ...prev, content: { ...prev.content, ...patch } };
+          },
+          coalesceKey ? { coalesce: coalesceKey, coalesceMs: 500 } : undefined,
+        );
+      },
+
+      updateCodeContent: (patch, coalesceKey) => {
+        getState().updateScene(
+          (prev) => {
+            if (prev.content.kind !== "code") return prev;
+            return { ...prev, content: { ...prev.content, ...patch } };
+          },
+          coalesceKey ? { coalesce: coalesceKey, coalesceMs: 500 } : undefined,
+        );
+      },
+
+      setGroupLayout: (id) => {
+        getState().updateScene((prev) => setLayout(prev, id));
+        setState((s) => ({
+          mode: id === "single" ? "screenshot" : "multi",
+          savedImageContent:
+            s.scene.content.kind === "image" ? s.scene.content : s.savedImageContent,
+        }));
+      },
+
+      setGroupCount: (count) => {
+        getState().updateScene((prev) => setScreenCount(prev, count));
+      },
+
+      setGroupParam: (key, value) => {
+        getState().updateScene((prev) => setLayoutParam(prev, key, value), {
+          coalesce: `group:${key}`,
+          coalesceMs: 350,
+        });
+      },
+
+      fillGroupSlot: async (index, file) => {
+        setState({ importing: true });
+        try {
+          const name = file instanceof File ? file.name : `screen-${index + 1}.png`;
+          const loaded = await ingestBlobAsset(file, name);
+          getState().updateScene((prev) => fillSlot(prev, index, loaded.id, name));
+          setState((s) => ({
+            assetsVersion: s.assetsVersion + 1,
+            importing: false,
+            dragActive: false,
+          }));
+          getState().pushToast(`Added screen ${index + 1} (${loaded.width} × ${loaded.height})`, "success");
+        } catch (err) {
+          setState({ importing: false, dragActive: false });
+          getState().pushToast(
+            err instanceof Error ? err.message : "Could not load screen image.",
+            "danger",
+          );
+        }
+      },
+
+      swapGroupSlots: (a, b) => {
+        getState().updateScene((prev) => swapSlots(prev, a, b));
+      },
+
+      clearGroupSlot: (index) => {
+        getState().updateScene((prev) => clearSlot(prev, index));
       },
 
       setLeftTab: (leftTab) => setState({ leftTab }),
@@ -408,28 +589,59 @@ export const useStudioStore = create<StudioState>()(
       },
 
       importFiles: async (files, sourceName) => {
-        const first = files[0];
-        if (!first) return;
+        const list = Array.from(files);
+        if (!list.length) return;
         setState({ importing: true });
         try {
-          const name = first instanceof File ? first.name : sourceName ?? "pasted-screenshot.png";
-          const loaded = await ingestBlobAsset(first, name);
-          getState().updateScene((prev) => ({
-            ...prev,
-            content: { kind: "image", assetId: loaded.id },
-            meta: { ...prev.meta, name: name.replace(/\.[^.]+$/, "") || "Screenshot" },
-          }));
+          const loadedList: { assetId: string; name: string; width: number; height: number }[] = [];
+          for (const f of list) {
+            const name = f instanceof File ? f.name : sourceName ?? "pasted-screenshot.png";
+            const loaded = await ingestBlobAsset(f, name);
+            loadedList.push({
+              assetId: loaded.id,
+              name: name.replace(/\.[^.]+$/, "") || "Screenshot",
+              width: loaded.width,
+              height: loaded.height,
+            });
+          }
+
+          let switchedToMulti = false;
+          getState().updateScene((prev) => {
+            if (loadedList.length > 1 || activeLayout(prev)) {
+              let next = prev;
+              if (!activeLayout(next)) {
+                next = setLayout(next, loadedList.length >= 4 ? "grid" : "side-by-side");
+                switchedToMulti = true;
+              }
+              return fillEmptySlots(
+                next,
+                loadedList.map((it) => ({ assetId: it.assetId, name: it.name })),
+              );
+            }
+            const first = loadedList[0]!;
+            return {
+              ...prev,
+              content: { kind: "image", assetId: first.assetId },
+              meta: { ...prev.meta, name: first.name },
+            };
+          });
+
           setState((s) => ({
             assetsVersion: s.assetsVersion + 1,
             importing: false,
             dragActive: false,
             activeSampleId: null,
+            mode: switchedToMulti ? "multi" : s.mode,
             zoom: "fit",
             panX: 0,
             panY: 0,
           }));
+
+          const first = loadedList[0]!;
           getState().pushToast(
-            `Loaded ${loaded.width} × ${loaded.height} image locally`,
+            loadedList.length > 1
+              ? `Loaded ${loadedList.length} screens locally`
+              : `Loaded ${first.width} × ${first.height} image locally`,
             "success",
           );
         } catch (err) {
@@ -506,6 +718,12 @@ export const useStudioStore = create<StudioState>()(
           if (!draft?.scene) return;
           if (draft.scene.content.kind === "image" && draft.scene.content.assetId) {
             await hydrateStoredAsset(draft.scene.content.assetId);
+          }
+          if (draft.scene.content.kind === "post" && draft.scene.content.avatarAssetId) {
+            await hydrateStoredAsset(draft.scene.content.avatarAssetId);
+          }
+          for (const sl of draft.scene.slots ?? []) {
+            if (sl.assetId) await hydrateStoredAsset(sl.assetId);
           }
           if (draft.scene.background.fill.kind === "image") {
             await ensureBuiltinBackgroundAsset(draft.scene.background.fill.assetId);

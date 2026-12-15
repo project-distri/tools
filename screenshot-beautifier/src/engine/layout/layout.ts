@@ -27,6 +27,8 @@ import {
   translation,
 } from "../math/matrix";
 import { resolveShadowLayers } from "../presets/shadows";
+import type { AssetResolver } from "../assets/types";
+import { getContentRenderer } from "../render/content";
 import type { CanvasAnchor, CropRect, ImageContent, Scene } from "../scene/types";
 import { type CaptionLayout, captionActive, captionLayout } from "./caption";
 
@@ -229,9 +231,15 @@ export function cardGeometryForUnits(scene: Scene, c: Size): CardGeometry {
   };
 }
 
-export function contentPixelSize(scene: Scene, assetSize: Size | null): Size {
+const EMPTY_ASSETS: AssetResolver = { get: () => undefined };
+
+export function contentPixelSize(scene: Scene, assetSize: Size | null, assets?: AssetResolver): Size {
   const content = scene.content;
-  if (content.kind !== "image") return assetSize ?? { width: 1600, height: 1000 };
+  if (content.kind !== "image") {
+    const renderer = getContentRenderer(content.kind);
+    if (renderer) return renderer.naturalSize(content, assets ?? EMPTY_ASSETS, scene.card.frame.id);
+    return assetSize ?? { width: 800, height: 500 };
+  }
   const base = assetSize ?? { width: 1600, height: 1000 };
   const crop = effectiveCrop(content, assetSize, scene.card.frame.id).crop;
   if (crop === FULL_CROP) return base;
@@ -252,6 +260,10 @@ const ANCHORS: Record<CanvasAnchor, [number, number]> = {
   "bottom-left": [-1, 1],
   "bottom-right": [1, 1],
 };
+
+export function anchorVector(anchor: CanvasAnchor | undefined): [number, number] {
+  return ANCHORS[anchor ?? "center"] ?? [0, 0];
+}
 
 export interface Composition {
   width: number;
@@ -279,7 +291,13 @@ export function upscaleFactor(scene: Scene, contentPx: Size): number {
 const AUTO_BAND = 0.22;
 const AUTO_GROW_MAX = 1.5;
 
-export function compose(scene: Scene, bw: number, bh: number, drop = 0): Composition {
+export function compose(
+  scene: Scene,
+  bw: number,
+  bh: number,
+  drop = 0,
+  options: { croppable?: boolean } = {},
+): Composition {
   const p = scene.canvas.padding;
   const [ax0, ay0] = ANCHORS[scene.canvas.anchor ?? "center"] ?? [0, 0];
   const bleed = Math.min(0.7, Math.max(0, scene.canvas.bleed ?? 0));
@@ -325,7 +343,8 @@ export function compose(scene: Scene, bw: number, bh: number, drop = 0): Composi
     const gTight = tightBled ? Ct / (0.5 * bt + p) : Ct / (bt + p);
     let g = Math.min(gLoose, gTight, cap);
     const bandAfter = (Cl / g - (looseX ? dW : dH)) / (Cl / g);
-    const croppable = scene.content.kind === "image" && (scene.card.frame.id === "none" || fit === "fill");
+    const croppable =
+      options.croppable ?? (scene.content.kind === "image" && (scene.card.frame.id === "none" || fit === "fill"));
     if (croppable && !tightBled && (fit === "fill" || bandAfter > 0.22 || looseBled)) {
       const minVisible = fit === "fill" ? 0.45 : 0.7;
       const gBleedMin = Ct / (0.9 * bt + p);
@@ -368,30 +387,32 @@ export function compose(scene: Scene, bw: number, bh: number, drop = 0): Composi
   };
 }
 
-export function computeLayout(scene: Scene, assetSize: Size | null): SceneLayout {
-  if (!captionActive(scene)) return computeLayoutBase(scene, assetSize);
+export interface CaptionedLayout {
+  canvas: Size;
+  caption?: CaptionLayout;
+}
+
+export function withCaption<L extends CaptionedLayout>(
+  scene: Scene,
+  layoutOf: (s: Scene) => L,
+  shift: (layout: L, dy: number) => L,
+  ySpan: (layout: L) => [number, number],
+): L {
+  if (!captionActive(scene)) return layoutOf(scene);
   const { caption: spec, ...rest } = scene;
   const plain: Scene = rest;
-  const first0 = computeLayoutBase(plain, assetSize);
+  const first0 = layoutOf(plain);
   const W = first0.canvas.width;
   const H0 = first0.canvas.height;
   const cap = captionLayout(spec!, W, H0);
   const top = Math.round(cap.height);
 
-  const shiftLayout = (l: SceneLayout, canvasSize: Size, dy: number, c: CaptionLayout): SceneLayout => {
-    const cardToCanvas = multiply(translation(0, dy), l.cardToCanvas);
-    return {
-      ...l,
-      canvas: canvasSize,
-      cardToCanvas,
-      canvasToCard: invert(cardToCanvas),
-      cardQuad: l.cardQuad.map((p) => ({ x: p.x, y: p.y + dy })) as SceneLayout["cardQuad"],
-      caption: c,
-    };
-  };
-
   if (plain.canvas.size.kind === "auto") {
-    return shiftLayout(first0, { width: W, height: H0 + top }, top, cap);
+    return {
+      ...shift(first0, top),
+      canvas: { width: W, height: H0 + top },
+      caption: cap,
+    };
   }
 
   const regionH = Math.max(1, H0 - top);
@@ -399,10 +420,8 @@ export function computeLayout(scene: Scene, assetSize: Size | null): SceneLayout
     ...plain,
     canvas: { ...plain.canvas, size: { kind: "fixed", width: W, height: regionH } },
   };
-  const inner = computeLayoutBase(region, assetSize);
-  const ys = inner.cardQuad.map((p) => p.y);
-  const t0 = Math.min(...ys);
-  const b0 = Math.max(...ys);
+  const inner = layoutOf(region);
+  const [t0, b0] = ySpan(inner);
   const first = cap.blocks[0];
   const last = cap.blocks[cap.blocks.length - 1];
   const centred = (plain.canvas.anchor ?? "center") === "center";
@@ -422,14 +441,49 @@ export function computeLayout(scene: Scene, assetSize: Size | null): SceneLayout
           lines: bl.lines.map((ln) => ({ ...ln, y: ln.y + dd })),
         })),
       };
-      return shiftLayout(inner, { width: W, height: H0 }, top - Math.round(e), moved);
+      return {
+        ...shift(inner, top - Math.round(e)),
+        canvas: { width: W, height: H0 },
+        caption: moved,
+      };
     }
   }
-  return shiftLayout(inner, { width: W, height: H0 }, top, cap);
+  return {
+    ...shift(inner, top),
+    canvas: { width: W, height: H0 },
+    caption: cap,
+  };
 }
 
-function computeLayoutBase(scene: Scene, assetSize: Size | null): SceneLayout {
-  const contentPx = contentPixelSize(scene, assetSize);
+export function shiftSceneLayout(l: SceneLayout, dy: number): SceneLayout {
+  if (dy === 0) return l;
+  const cardToCanvas = multiply(translation(0, dy), l.cardToCanvas);
+  return {
+    ...l,
+    cardToCanvas,
+    canvasToCard: invert(cardToCanvas),
+    cardQuad: l.cardQuad.map((p) => ({ x: p.x, y: p.y + dy })) as SceneLayout["cardQuad"],
+  };
+}
+
+export function computeLayout(
+  scene: Scene,
+  assetSize: Size | null,
+  assets?: AssetResolver,
+): SceneLayout {
+  return withCaption(
+    scene,
+    (s) => computeLayoutBase(s, assetSize, assets),
+    (l, dy) => shiftSceneLayout(l, dy),
+    (l) => {
+      const ys = l.cardQuad.map((p) => p.y);
+      return [Math.min(...ys), Math.max(...ys)];
+    },
+  );
+}
+
+function computeLayoutBase(scene: Scene, assetSize: Size | null, assets?: AssetResolver): SceneLayout {
+  const contentPx = contentPixelSize(scene, assetSize, assets);
   const card = computeCardGeometry(scene, contentPx);
   const { tilt, transform } = scene.card;
 

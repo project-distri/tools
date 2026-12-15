@@ -31,8 +31,12 @@ import { CandySlider, SectionTray, Segmented } from "../ui/Controls";
 import { StyleThumb } from "../ui/StyleThumb";
 import { TiltJoystick, TransformPreview } from "../ui/TiltJoystick";
 import { TransformsGallery } from "../ui/TransformsGallery";
+import { activeLayout } from "../../engine/scene/layouts";
 import { AnnotationInspectorTray, CaptionTray } from "./AnnotationInspector";
+import { CodeInspector } from "./CodeInspector";
 import { openFilesPicker } from "./EmptyState";
+import { PostInspector } from "./PostInspector";
+import { ScreensTray } from "./ScreensTray";
 
 const TAB_OPTIONS: { id: LeftRailTab; label: string; icon: React.ReactNode }[] = [
   { id: "design", label: "Design", icon: <Sparkles size={12} /> },
@@ -129,74 +133,84 @@ export function LeftRailContent() {
 
           {leftTab === "design" && (
             <>
-              <SectionTray
-                title="Screenshot Source"
-                right={
-                  <button
-                    type="button"
-                    className="text-xs font-semibold inline-flex items-center gap-1"
-                    style={{ color: "var(--sc-accent-text)" }}
-                    onClick={() => openFilesPicker((files) => void importFiles(files))}
-                  >
-                    <ImagePlus size={13} />
-                    {hasImage ? "Replace" : "Upload"}
-                  </button>
-                }
-              >
-                <p className="text-xs truncate" style={{ color: "var(--sc-ink-2)" }}>
-                  {hasImage
-                    ? scene.meta.name
-                    : "Drop, paste (⌘/Ctrl+V), or upload any screenshot."}
-                </p>
-              </SectionTray>
-
-              {/* 1-Click Contrast-Guarded OKLCH Auto-Beautify */}
-              <SectionTray
-                title="Auto-Beautify Looks"
-                right={
-                  activePalette && (
-                    <span className="flex items-center gap-1" title="Extracted screenshot palette">
-                      {[activePalette.vibrant, activePalette.dominant, activePalette.muted].map((hex, i) => (
-                        <span
-                          key={i}
-                          className="w-2.5 h-2.5 rounded-full border"
-                          style={{ background: hex, borderColor: "var(--sc-line-strong)" }}
-                        />
-                      ))}
-                    </span>
-                  )
-                }
-              >
-                <div className="grid grid-cols-3 gap-1.5">
-                  {autoLooks.map((look) => (
-                    <button
-                      key={look.id}
-                      type="button"
-                      onClick={() => {
-                        applyStyle(look.patch, `auto:${look.id}`);
-                        pushToast(`Applied "${look.name}" OKLCH look`, "info");
-                      }}
-                      className="rounded-lg overflow-hidden text-left transition-transform hover:-translate-y-0.5 border"
-                      style={{
-                        background: "var(--sc-well)",
-                        borderColor:
-                          scene.meta.stylePresetId === `auto:${look.id}`
-                            ? "var(--sc-accent)"
-                            : "var(--sc-line)",
-                      }}
-                      title={`${look.name} (OKLab contrast-guarded)`}
-                    >
-                      <div className="h-7 w-full" style={{ background: look.previewCss }} />
-                      <div
-                        className="px-1.5 py-1 text-[10px] font-semibold truncate"
-                        style={{ color: "var(--sc-ink-2)" }}
+              {scene.content.kind === "post" ? (
+                <PostInspector />
+              ) : scene.content.kind === "code" ? (
+                <CodeInspector />
+              ) : activeLayout(scene) ? (
+                <ScreensTray />
+              ) : (
+                <>
+                  <SectionTray
+                    title="Screenshot Source"
+                    right={
+                      <button
+                        type="button"
+                        className="text-xs font-semibold inline-flex items-center gap-1"
+                        style={{ color: "var(--sc-accent-text)" }}
+                        onClick={() => openFilesPicker((files) => void importFiles(files))}
                       >
-                        {look.name}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </SectionTray>
+                        <ImagePlus size={13} />
+                        {hasImage ? "Replace" : "Upload"}
+                      </button>
+                    }
+                  >
+                    <p className="text-xs truncate" style={{ color: "var(--sc-ink-2)" }}>
+                      {hasImage
+                        ? scene.meta.name
+                        : "Drop, paste (⌘/Ctrl+V), or upload any screenshot."}
+                    </p>
+                  </SectionTray>
+
+                  {/* 1-Click Contrast-Guarded OKLCH Auto-Beautify */}
+                  <SectionTray
+                    title="Auto-Beautify Looks"
+                    right={
+                      activePalette && (
+                        <span className="flex items-center gap-1" title="Extracted screenshot palette">
+                          {[activePalette.vibrant, activePalette.dominant, activePalette.muted].map((hex, i) => (
+                            <span
+                              key={i}
+                              className="w-2.5 h-2.5 rounded-full border"
+                              style={{ background: hex, borderColor: "var(--sc-line-strong)" }}
+                            />
+                          ))}
+                        </span>
+                      )
+                    }
+                  >
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {autoLooks.map((look) => (
+                        <button
+                          key={look.id}
+                          type="button"
+                          onClick={() => {
+                            applyStyle(look.patch, `auto:${look.id}`);
+                            pushToast(`Applied "${look.name}" OKLCH look`, "info");
+                          }}
+                          className="rounded-lg overflow-hidden text-left transition-transform hover:-translate-y-0.5 border"
+                          style={{
+                            background: "var(--sc-well)",
+                            borderColor:
+                              scene.meta.stylePresetId === `auto:${look.id}`
+                                ? "var(--sc-accent)"
+                                : "var(--sc-line)",
+                          }}
+                          title={`${look.name} (OKLab contrast-guarded)`}
+                        >
+                          <div className="h-7 w-full" style={{ background: look.previewCss }} />
+                          <div
+                            className="px-1.5 py-1 text-[10px] font-semibold truncate"
+                            style={{ color: "var(--sc-ink-2)" }}
+                          >
+                            {look.name}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </SectionTray>
+                </>
+              )}
 
               {/* Live Asynchronous Worker Style Strip + Candy Jar Trigger */}
               <SectionTray

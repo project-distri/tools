@@ -252,6 +252,17 @@ export interface ImageContent {
   tall?: "auto" | "full" | "top";
   cap?: number | "off";
   fade?: number;
+  sampling?: "auto" | "pixel" | "smooth";
+}
+
+/**
+ * Compact syntax token payload produced by Shiki: `[text, categoryIndex]` pairs per line.
+ * Keeping tokens directly on `CodeContent` makes rendering synchronous and zero-cost.
+ */
+export interface CodeTokens {
+  key: string;
+  language: string;
+  lines: [string, number][][];
 }
 
 export interface CodeContent {
@@ -259,25 +270,72 @@ export interface CodeContent {
   code: string;
   language: string;
   theme: string;
-  fontSize: number;
+  chrome: "mac" | "minimal" | "none";
+  title: string;
   lineNumbers: boolean;
-  highlightLines: number[];
-  title?: string;
+  highlight: number[];
+  fontSize: number;
+  padding: number;
+  width?: number;
+  tokens?: CodeTokens;
 }
 
 export interface PostContent {
   kind: "post";
-  preset: "tweet" | "testimonial" | "quote";
-  authorName: string;
-  authorHandle: string;
-  verified: boolean;
+  variant: "social" | "testimonial";
+  name: string;
+  handle: string;
+  avatarAssetId?: string | null;
   text: string;
-  theme: "light" | "dark" | "glass";
-  rating?: number;
-  timestamp?: string;
+  date: string;
+  theme: string;
+  accent: string;
+  rating: number;
+  verified?: boolean;
+  metrics: {
+    replies: string;
+    reposts: string;
+    likes: string;
+  };
+  width: number;
 }
 
 export type SceneContent = ImageContent | CodeContent | PostContent;
+
+export type LayoutId =
+  | "single"
+  | "side-by-side"
+  | "overlap"
+  | "hero"
+  | "cascade"
+  | "fan"
+  | "grid";
+
+export type LayoutParamKey =
+  | "spacing"
+  | "tilt"
+  | "overlap"
+  | "angle"
+  | "size"
+  | "step"
+  | "spread"
+  | "gap";
+
+export interface LayoutSpec {
+  id: LayoutId;
+  count: number;
+  params?: Partial<Record<LayoutParamKey, number>>;
+}
+
+export interface ScreenSlot {
+  assetId: string | null;
+  crop?: CropRect;
+  tall?: "auto" | "full" | "top";
+  fade?: number;
+  sampling?: "auto" | "pixel" | "smooth";
+  name?: string;
+  annotations?: Annotation[];
+}
 
 export type ToolId = "select" | "text" | "arrow" | "rect" | "redact" | "step" | "loupe";
 
@@ -406,6 +464,10 @@ export interface Scene {
   overlays: OpticalOverlaySpec[];
   annotations: Annotation[];
   meta: SceneMeta;
+  /** Optional multi-screen group layout; omitted or `"single"` means one screen. */
+  layout?: LayoutSpec;
+  /** Slots for screens 1..n-1 when `layout` is active (slot 0 comes from `content`). */
+  slots?: ScreenSlot[];
 }
 
 /** Patch object applied by style presets (never mutates user content or size). */

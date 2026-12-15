@@ -9,8 +9,10 @@ import {
   type BackgroundSpec,
   type CanvasSize,
   type CardStyle,
+  type CodeContent,
   type ImageFilters,
   type LoupeAnnotation,
+  type PostContent,
   type RectAnnotation,
   type RedactAnnotation,
   SCENE_VERSION,
@@ -252,6 +254,54 @@ export const SIZE_PRESETS: readonly SizePresetOption[] = [
     size: { kind: "fixed", width: 1280, height: 800, presetId: "chrome-store" },
   },
 ];
+
+export const DEFAULT_POST_CONTENT: PostContent = {
+  kind: "post",
+  variant: "testimonial",
+  name: "Maya Lin",
+  handle: "@mayalin_builds",
+  avatarAssetId: null,
+  text: "Turned every changelog screenshot on X into tracked trial signups inside DistriDash. Ten minutes to ship, zero guesswork on which post actually converted.",
+  date: "Dec 15, 2026",
+  theme: "candy",
+  accent: "#ff5c8a",
+  rating: 5,
+  verified: true,
+  metrics: {
+    replies: "24",
+    reposts: "68",
+    likes: "512",
+  },
+  width: 680,
+};
+
+export const SAMPLE_CODE_SNIPPET = `import { trackAttribution } from "@distridash/sdk";
+
+export async function recordSignup(req: Request) {
+  const utm = new URL(req.url).searchParams.get("utm_campaign");
+
+  // Bridge launch screenshots directly to recurring MRR
+  return trackAttribution({
+    source: "x-launch-card",
+    campaign: utm ?? "v2-release",
+    plan: "pro-monthly",
+    mrrCents: 4900,
+  });
+}`;
+
+export const DEFAULT_CODE_CONTENT: CodeContent = {
+  kind: "code",
+  code: SAMPLE_CODE_SNIPPET,
+  language: "typescript",
+  theme: "midnight-candy",
+  chrome: "mac",
+  title: "attribution.ts",
+  lineNumbers: true,
+  highlight: [6, 7],
+  fontSize: 15,
+  padding: 28,
+  width: 0,
+};
 
 export function formatSizeLabel(size: CanvasSize): string {
   if (size.kind === "auto") return "Auto";

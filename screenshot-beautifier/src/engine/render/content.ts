@@ -6,11 +6,11 @@
 import { DARK_TOP_THRESHOLD, topBandLightness } from "../analysis/tone";
 import { type AssetResolver, pickImage } from "../assets/types";
 import { effectiveCrop } from "../layout/layout";
-import type { Rect } from "../math/geometry";
+import type { Point, Radii, Rect, Size } from "../math/geometry";
 import { gaussianBlurRGBA, pixelateRGBA } from "../math/blur";
 import { parseColor, toCss } from "../math/color";
 import { stableStringify } from "../math/random";
-import type { ImageFilters, RedactAnnotation, Scene } from "../scene/types";
+import type { ImageContent, ImageFilters, RedactAnnotation, Scene, SceneContent } from "../scene/types";
 import { type Ctx2D, type ImageLike, type RenderEnvironment, get2d } from "./env";
 import type { RenderCache } from "./cache";
 
@@ -307,7 +307,13 @@ export function drawImageContent(
   }
 
   const drawPxW = Math.max(1, Math.round(drawRect.width * pixelRatio));
-  if (crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1 && sw > drawPxW * 2) {
+  const pixelArt =
+    scene.content.kind === "image" && scene.content.sampling === "pixel" && drawPxW >= sw * 1.1;
+  if (pixelArt) {
+    ctx.imageSmoothingEnabled = false;
+  }
+
+  if (!pixelArt && crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1 && sw > drawPxW * 2) {
     const stepped = stepDown(deps.env, img.image, img.width, img.height, drawPxW);
     ctx.drawImage(
       stepped.image,
@@ -326,3 +332,57 @@ export function drawImageContent(
 
   ctx.restore();
 }
+
+export interface ContentDrawContext {
+  scene: Scene;
+  rect: Rect;
+  scale: number;
+  pixelRatio: number;
+  env: RenderEnvironment;
+  cache: RenderCache;
+  assets: AssetResolver;
+  fit?: "stretch" | "cover" | "contain";
+}
+
+export interface ContentRenderer<T extends SceneContent = SceneContent> {
+  naturalSize(content: T, assets: AssetResolver, frameId?: string): Size;
+  draw(ctx: Ctx2D, content: T, dc: ContentDrawContext): void;
+}
+
+const REGISTRY = new Map<SceneContent["kind"], ContentRenderer<never>>();
+
+export function registerContentRenderer<T extends SceneContent>(
+  kind: T["kind"],
+  renderer: ContentRenderer<T>,
+): void {
+  REGISTRY.set(kind, renderer as ContentRenderer<never>);
+}
+
+export function getContentRenderer(kind: SceneContent["kind"]): ContentRenderer | undefined {
+  return REGISTRY.get(kind) as ContentRenderer | undefined;
+}
+
+registerContentRenderer<ImageContent>("image", {
+  naturalSize(c, assets, frameId = "none") {
+    const src = c.assetId ? assets.get(c.assetId) : undefined;
+    const base = src ? { width: src.width, height: src.height } : { width: 1600, height: 1000 };
+    const { crop } = effectiveCrop(c, src ?? null, frameId);
+    if (crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1) return base;
+    return {
+      width: Math.max(1, base.width * crop.width),
+      height: Math.max(1, base.height * crop.height),
+    };
+  },
+  draw(ctx, _c, dc) {
+    drawImageContent(
+      ctx,
+      dc.scene,
+      dc.rect,
+      dc.pixelRatio,
+      { env: dc.env, cache: dc.cache, assets: dc.assets },
+      dc.fit ?? "stretch",
+    );
+  },
+});
+
+export type { Point, Radii };

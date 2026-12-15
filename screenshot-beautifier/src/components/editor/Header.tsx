@@ -31,6 +31,9 @@ import {
   exportSceneBlob,
   triggerBlobDownload,
 } from "../../engine/export/export";
+import { exportCodeSvg } from "../../engine/code/svg";
+import { activeLayout } from "../../engine/scene/layouts";
+import { shownScreens } from "../../engine/scene/slots";
 import { formatSizeLabel, SIZE_PRESETS } from "../../engine/scene/defaults";
 import type { StudioMode, ThemePreference } from "../../engine/scene/types";
 import { isEmbedMode } from "../../lib/embed";
@@ -122,7 +125,10 @@ export function Header() {
   const sizeRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
 
-  const hasContent = scene.content.kind !== "image" || Boolean(scene.content.assetId);
+  const hasContent =
+    scene.content.kind !== "image" ||
+    Boolean(scene.content.assetId) ||
+    (Boolean(activeLayout(scene)) && shownScreens(scene).some((s) => Boolean(s.assetId)));
 
   useEffect(() => {
     if (!sizeOpen && !exportOpen) return;
@@ -175,6 +181,16 @@ export function Header() {
     } finally {
       setBusyExport(false);
     }
+  };
+
+  const handleDownloadSvg = () => {
+    if (scene.content.kind !== "code") return;
+    setExportOpen(false);
+    const svg = exportCodeSvg(scene);
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const base = (scene.content.title || "code-snippet").replace(/\.[^.]+$/, "");
+    triggerBlobDownload(blob, `${base}.svg`);
+    pushToast(`Exported crisp vector SVG (${base}.svg)`, "success");
   };
 
   const ThemeIcon = theme === "light" ? Sun : theme === "dark" ? Moon : SunMoon;
@@ -395,6 +411,17 @@ export function Header() {
                   </span>
                 </button>
               ))}
+              {scene.content.kind === "code" && (
+                <button
+                  type="button"
+                  onClick={handleDownloadSvg}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold hover:bg-black/5"
+                  style={{ color: "var(--sc-accent-text)" }}
+                >
+                  <span>Download SVG</span>
+                  <span className="mono text-[10px]">Vector</span>
+                </button>
+              )}
             </div>
           </div>
         )}

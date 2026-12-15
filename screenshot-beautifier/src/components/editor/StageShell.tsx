@@ -5,13 +5,17 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
+import { codeTokensCacheKey } from "../../engine/code/render";
 import { RenderCache } from "../../engine/render/cache";
-import { layoutScene, renderScene } from "../../engine/render/render";
+import { layoutAny, renderScene } from "../../engine/render/render";
+import { activeLayout } from "../../engine/scene/layouts";
+import { highlightCode, prewarmHighlighter } from "../../lib/code/highlight";
 import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { ActionDock } from "./ActionDock";
 import { AnnotationLayer } from "./AnnotationLayer";
 import { EmptyState } from "./EmptyState";
+import { ScreensLayer } from "./ScreensLayer";
 
 export function StageShell() {
   const scene = useStudioStore((s) => s.scene);
@@ -29,6 +33,7 @@ export function StageShell() {
   const activeTool = useStudioStore((s) => s.activeTool);
   const setSelection = useStudioStore((s) => s.setSelection);
   const setEditingTextId = useStudioStore((s) => s.setEditingTextId);
+  const updateScene = useStudioStore((s) => s.updateScene);
 
   const stageRef = useRef<HTMLElement>(null);
   const stageBoxRef = useRef<HTMLDivElement>(null);
@@ -41,8 +46,39 @@ export function StageShell() {
   const panStart = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
 
   const hasContent =
-    (scene.content.kind === "image" && Boolean(scene.content.assetId)) ||
-    scene.content.kind !== "image";
+    scene.content.kind !== "image" ||
+    Boolean(scene.content.assetId) ||
+    Boolean(activeLayout(scene));
+
+  // Prewarm Shiki JavaScript regex highlighter on mount so Code Studio opens instantaneously
+  useEffect(() => {
+    void prewarmHighlighter("typescript");
+  }, []);
+
+  // Re-tokenize code snippet cleanly via transient state update whenever code/language changes
+  const codeSource = scene.content.kind === "code" ? scene.content.code : null;
+  const codeLang = scene.content.kind === "code" ? scene.content.language : null;
+  const codeTokenKey = scene.content.kind === "code" ? scene.content.tokens?.key : null;
+  useEffect(() => {
+    if (scene.content.kind !== "code" || codeSource === null || codeLang === null) return;
+    const expected = codeTokensCacheKey(scene.content);
+    if (codeTokenKey === expected) return;
+    let cancelled = false;
+    void highlightCode(codeSource, codeLang).then((tokens) => {
+      if (cancelled) return;
+      updateScene(
+        (prev) => {
+          if (prev.content.kind !== "code") return prev;
+          if (codeTokensCacheKey(prev.content) !== tokens.key) return prev;
+          return { ...prev, content: { ...prev.content, tokens } };
+        },
+        { transient: true },
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [scene.content, codeSource, codeLang, codeTokenKey, updateScene]);
 
   // Preload builtin background asset or hardware PNG/mask whenever scene references one
   useEffect(() => {
@@ -79,7 +115,7 @@ export function StageShell() {
   const assets = useMemo(() => getEngineAssetResolver(), [assetsVersion]);
   const layout = useMemo(() => {
     if (!hasContent) return null;
-    return layoutScene(scene, assets);
+    return layoutAny(scene, assets);
   }, [scene, assets, hasContent]);
 
   const fitScale = useMemo(() => {
@@ -115,6 +151,7 @@ export function StageShell() {
     renderScene(ctx, scene, assets, {
       scale: renderScale,
       cache: cacheRef.current ?? undefined,
+      emptySlots: "placeholder",
     });
   }, [scene, assets, layout, hasContent, effectiveZoom, assetsVersion]);
 
@@ -191,6 +228,13 @@ export function StageShell() {
               data-testid="studio-stage-canvas"
               style={{ display: "block", borderRadius: "inherit" }}
             />
+            {layout && (
+              <ScreensLayer
+                scale={effectiveZoom}
+                width={layout.canvas.width * effectiveZoom}
+                height={layout.canvas.height * effectiveZoom}
+              />
+            )}
             {layout && <AnnotationLayer geo={{ layout, zoom: effectiveZoom }} containerRef={stageBoxRef} />}
           </div>
         </div>

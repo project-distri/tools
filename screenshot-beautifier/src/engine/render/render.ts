@@ -7,9 +7,17 @@
  */
 import { themeForLightness, topBandLightness } from "../analysis/tone";
 import { type AssetResolver, type EnginePalette, pickImage } from "../assets/types";
+import "../code/render";
+import "../post/render";
 import { drawCaption, fillTone } from "../layout/caption";
+import {
+  type GroupLayout,
+  type SlotLayout,
+  computeGroupLayout,
+} from "../layout/group";
 import { type SceneLayout, type Shape, computeLayout, effectiveCrop, outputSize } from "../layout/layout";
-import { type Point, boundsOfPoints, coverRect, degToRad, expandRadii, rectCorners } from "../math/geometry";
+import { type Point, type Rect, boundsOfPoints, coverRect, degToRad, expandRadii, rectCorners } from "../math/geometry";
+import { activeLayout, slotToContent } from "../scene/layouts";
 import { OVERLAY_ASSET_PREFIX } from "../presets/overlays";
 import { extractPalette } from "../palette/extract";
 import { drawAnnotation } from "./annotations";
@@ -40,12 +48,22 @@ export interface RenderOptions {
   env?: RenderEnvironment;
   cache?: RenderCache;
   matte?: string | null;
+  emptySlots?: "skip" | "placeholder";
 }
 
 export interface RenderResult {
   layout: SceneLayout;
   width: number;
   height: number;
+}
+
+export interface SlotRect {
+  index: number;
+  empty: boolean;
+  quad: [Point, Point, Point, Point];
+  bounds: Rect;
+  contentQuad: [Point, Point, Point, Point];
+  depth: number;
 }
 
 let sharedCache: RenderCache | null = null;
@@ -62,7 +80,15 @@ export function layoutScene(scene: Scene, assets: AssetResolver): SceneLayout {
   return computeLayout(
     scene,
     natural ? { width: natural.width, height: natural.height } : null,
+    assets,
   );
+}
+
+/** Primary card layout for any scene — single screen or the first slot of a multi-screen group. */
+export function layoutAny(scene: Scene, assets: AssetResolver): SceneLayout {
+  const group = activeLayout(scene) ? computeGroupLayout(scene, assets) : null;
+  if (group && group.slots[0]) return group.slots[0];
+  return layoutScene(scene, assets);
 }
 
 function silhouetteShapes(layout: SceneLayout): Shape[] {
@@ -346,36 +372,12 @@ function drawCardPass(
   }
 }
 
-export function renderScene(
-  ctx: Ctx2D,
-  sceneInput: Scene,
+function extractScenePalette(
+  scene: Scene,
   assets: AssetResolver,
-  options: RenderOptions = {},
-): RenderResult {
-  const scale = options.scale ?? 1;
-  const env = options.env ?? defaultEnvironment();
-  const cache = options.cache ?? defaultCache();
-  const scene = resolveAutoFrameTheme(sceneInput, assets, env, cache);
-  const layout = layoutScene(scene, assets);
-  const { width: W, height: H } = outputSize(layout, scale);
-  const unit = layout.k * scale;
-  const deps = { env, cache, assets };
-
-  beginFrame(ctx, W, H, options.matte);
-
-  const outerRadius = (scene.canvas.borderRadius ?? 0) * scale;
-  if (outerRadius > 0) {
-    ctx.beginPath();
-    tracePath(ctx, roundedRectPath({ x: 0, y: 0, width: W, height: H }, outerRadius, 0.6));
-    ctx.clip();
-  }
-
-  const quad = layout.cardQuad;
-  const focus: Point = {
-    x: ((quad[0].x + quad[1].x + quad[2].x + quad[3].x) / 4) * scale,
-    y: ((quad[0].y + quad[1].y + quad[2].y + quad[3].y) / 4) * scale,
-  };
-
+  env: RenderEnvironment,
+  cache: RenderCache,
+): EnginePalette | null {
   const c = scene.content;
   const contentSrc = c.kind === "image" && c.assetId ? assets.get(c.assetId) : undefined;
   let activePalette: EnginePalette | null = contentSrc?.palette ?? null;
@@ -394,31 +396,18 @@ export function renderScene(
       });
     }
   }
+  return activePalette;
+}
 
-  drawBackground(
-    ctx,
-    scene.background.fill,
-    scene.background.grain,
-    W,
-    H,
-    { env, cache, assets, unit, scale, palette: activePalette },
-    {
-      blur: scene.background.blur,
-      texture: scene.background.texture,
-      vignette: scene.background.vignette,
-      pattern: scene.background.pattern,
-      focus,
-    },
-  );
-
-  if (layout.caption && scene.caption) {
-    const tone = fillTone(scene.background.fill, activePalette, assets);
-    drawCaption(ctx, scene.caption, layout.caption, scale, W / scale, tone);
-  }
-
-  drawCardPass(ctx, scene, layout, scale, W, H, deps);
-
-  // Canvas-anchored annotations (titles, arrows, callouts outside the tilted card)
+function drawForegroundAccents(
+  ctx: Ctx2D,
+  scene: Scene,
+  _scale: number,
+  unit: number,
+  W: number,
+  H: number,
+  assets: AssetResolver,
+): void {
   const canvasAnns = scene.annotations.filter((a) => a.anchor === "canvas" && a.kind !== "redact");
   if (canvasAnns.length > 0) {
     const box = { rect: { x: 0, y: 0, width: W, height: H }, unit };
@@ -427,7 +416,6 @@ export function renderScene(
     }
   }
 
-  // Optical Sunlight & Foliage Shadow Overlay (drawn cleanly over backdrop + card)
   const overlay = scene.background.overlay;
   if (overlay && overlay.opacity > 0) {
     const overlaySrc = assets.get(`${OVERLAY_ASSET_PREFIX}${overlay.id}`);
@@ -452,7 +440,6 @@ export function renderScene(
     }
   }
 
-  // Optional corner badge ONLY when explicitly enabled by the user
   const wm = scene.canvas.watermark;
   if (wm?.enabled && wm.text.trim()) {
     ctx.save();
@@ -470,6 +457,189 @@ export function renderScene(
     ctx.fillText(wm.text, x, y);
     ctx.restore();
   }
+}
+
+function drawEmptySlot(
+  ctx: Ctx2D,
+  slot: SlotLayout,
+  D: Mat3,
+  scale: number,
+  darkBackdrop: boolean,
+): void {
+  const { card } = slot;
+  const affine = !slot.perspective;
+  const toDevice = through(D);
+  const outline = card.outline.flatMap((sh) => toDevice(shapePath(sh)));
+  const ink = darkBackdrop ? "255, 255, 255" : "24, 24, 27";
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.beginPath();
+  tracePath(ctx, outline);
+  ctx.fillStyle = `rgba(${ink}, ${darkBackdrop ? 0.08 : 0.05})`;
+  ctx.fill();
+  const dash = Math.max(6, Math.round(12 * slot.k * scale));
+  ctx.setLineDash([dash, Math.round(dash * 0.7)]);
+  ctx.lineWidth = Math.max(1.5, 2 * scale);
+  ctx.strokeStyle = `rgba(${ink}, ${darkBackdrop ? 0.35 : 0.24})`;
+  ctx.stroke();
+
+  if (affine || true) {
+    const mid = applyMat3(D, { x: card.size.width / 2, y: card.size.height / 2 });
+    const arm = Math.max(12, Math.min(28, Math.min(card.size.width, card.size.height) * slot.k * scale * 0.07));
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(mid.x - arm, mid.y);
+    ctx.lineTo(mid.x + arm, mid.y);
+    ctx.moveTo(mid.x, mid.y - arm);
+    ctx.lineTo(mid.x, mid.y + arm);
+    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(2, arm * 0.16);
+    ctx.strokeStyle = `rgba(${ink}, ${darkBackdrop ? 0.65 : 0.42})`;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderGroup(
+  ctx: Ctx2D,
+  sceneInput: Scene,
+  assets: AssetResolver,
+  options: RenderOptions,
+): RenderResult {
+  const scale = options.scale ?? 1;
+  const env = options.env ?? defaultEnvironment();
+  const cache = options.cache ?? defaultCache();
+  const group: GroupLayout = computeGroupLayout(sceneInput, assets);
+  const W = Math.max(1, Math.round(group.canvas.width * scale));
+  const H = Math.max(1, Math.round(group.canvas.height * scale));
+  const unit = group.k * scale;
+  const deps = { env, cache, assets };
+
+  beginFrame(ctx, W, H, options.matte);
+
+  const outerRadius = (sceneInput.canvas.borderRadius ?? 0) * scale;
+  if (outerRadius > 0) {
+    ctx.beginPath();
+    tracePath(ctx, roundedRectPath({ x: 0, y: 0, width: W, height: H }, outerRadius, 0.6));
+    ctx.clip();
+  }
+
+  const primary = group.slots[0];
+  const pts = primary ? primary.cardQuad : [{ x: W / 2 / scale, y: H / 2 / scale }];
+  const focus: Point = {
+    x: (pts.reduce((s, p) => s + p.x, 0) / pts.length) * scale,
+    y: (pts.reduce((s, p) => s + p.y, 0) / pts.length) * scale,
+  };
+  const activePalette = extractScenePalette(sceneInput, assets, env, cache);
+
+  drawBackground(
+    ctx,
+    sceneInput.background.fill,
+    sceneInput.background.grain,
+    W,
+    H,
+    { env, cache, assets, unit, scale, palette: activePalette },
+    {
+      blur: sceneInput.background.blur,
+      texture: sceneInput.background.texture,
+      vignette: sceneInput.background.vignette,
+      pattern: sceneInput.background.pattern,
+      focus,
+    },
+  );
+
+  const tone = fillTone(sceneInput.background.fill, activePalette, assets);
+  if (group.caption && sceneInput.caption) {
+    drawCaption(ctx, sceneInput.caption, group.caption, scale, W / scale, tone);
+  }
+
+  for (const idx of group.order) {
+    const slot = group.slots.find((s) => s.index === idx);
+    if (!slot) continue;
+    const slotRaw: Scene = {
+      ...sceneInput,
+      content: slotToContent(sceneInput, idx),
+    };
+    const slotResolved = resolveAutoFrameTheme(slotRaw, assets, env, cache);
+    if (slot.empty) {
+      if (options.emptySlots === "placeholder") {
+        const D: Mat3 = multiply([scale, 0, 0, 0, scale, 0, 0, 0, 1], slot.cardToCanvas);
+        drawEmptySlot(ctx, slot, D, scale, tone === "dark");
+      }
+      continue;
+    }
+    drawCardPass(ctx, slotResolved, slot, scale, W, H, deps);
+  }
+
+  drawForegroundAccents(ctx, sceneInput, scale, unit, W, H, assets);
+
+  ctx.restore();
+  cache.trim();
+  return {
+    layout: group.slots[0] ?? layoutScene(sceneInput, assets),
+    width: W,
+    height: H,
+  };
+}
+
+export function renderScene(
+  ctx: Ctx2D,
+  sceneInput: Scene,
+  assets: AssetResolver,
+  options: RenderOptions = {},
+): RenderResult {
+  if (activeLayout(sceneInput)) {
+    return renderGroup(ctx, sceneInput, assets, options);
+  }
+  const scale = options.scale ?? 1;
+  const env = options.env ?? defaultEnvironment();
+  const cache = options.cache ?? defaultCache();
+  const scene = resolveAutoFrameTheme(sceneInput, assets, env, cache);
+  const layout = layoutScene(scene, assets);
+  const { width: W, height: H } = outputSize(layout, scale);
+  const unit = layout.k * scale;
+  const deps = { env, cache, assets };
+
+  beginFrame(ctx, W, H, options.matte);
+
+  const outerRadius = (scene.canvas.borderRadius ?? 0) * scale;
+  if (outerRadius > 0) {
+    ctx.beginPath();
+    tracePath(ctx, roundedRectPath({ x: 0, y: 0, width: W, height: H }, outerRadius, 0.6));
+    ctx.clip();
+  }
+
+  const quad = layout.cardQuad;
+  const focus: Point = {
+    x: ((quad[0].x + quad[1].x + quad[2].x + quad[3].x) / 4) * scale,
+    y: ((quad[0].y + quad[1].y + quad[2].y + quad[3].y) / 4) * scale,
+  };
+  const activePalette = extractScenePalette(scene, assets, env, cache);
+
+  drawBackground(
+    ctx,
+    scene.background.fill,
+    scene.background.grain,
+    W,
+    H,
+    { env, cache, assets, unit, scale, palette: activePalette },
+    {
+      blur: scene.background.blur,
+      texture: scene.background.texture,
+      vignette: scene.background.vignette,
+      pattern: scene.background.pattern,
+      focus,
+    },
+  );
+
+  if (layout.caption && scene.caption) {
+    const tone = fillTone(scene.background.fill, activePalette, assets);
+    drawCaption(ctx, scene.caption, layout.caption, scale, W / scale, tone);
+  }
+
+  drawCardPass(ctx, scene, layout, scale, W, H, deps);
+  drawForegroundAccents(ctx, scene, scale, unit, W, H, assets);
 
   ctx.restore();
   cache.trim();
@@ -482,7 +652,7 @@ export function renderToCanvas(
   options: RenderOptions = {},
 ): RenderResult & { canvas: CanvasLike } {
   const env = options.env ?? defaultEnvironment();
-  const layout = layoutScene(scene, assets);
+  const layout = layoutAny(scene, assets);
   const size = outputSize(layout, options.scale ?? 1);
   const canvas = env.createCanvas(size.width, size.height);
   const ctx = get2d(canvas);
@@ -490,7 +660,57 @@ export function renderToCanvas(
   return { ...result, canvas };
 }
 
+function insideQuad(q: readonly Point[], x: number, y: number): boolean {
+  let sign = 0;
+  for (let i = 0; i < q.length; i++) {
+    const a = q[i]!;
+    const b = q[(i + 1) % q.length]!;
+    const cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+    if (Math.abs(cross) < 1e-9) continue;
+    const s = Math.sign(cross);
+    if (sign === 0) sign = s;
+    else if (s !== sign) return false;
+  }
+  return true;
+}
+
+export function slotRects(scene: Scene, assets: AssetResolver): SlotRect[] {
+  const group = activeLayout(scene) ? computeGroupLayout(scene, assets) : null;
+  const list: { index: number; empty: boolean; layout: SceneLayout }[] = group
+    ? group.slots.map((s) => ({ index: s.index, empty: s.empty, layout: s }))
+    : [
+        {
+          index: 0,
+          empty: scene.content.kind === "image" && !scene.content.assetId,
+          layout: layoutScene(scene, assets),
+        },
+      ];
+  return list.map(({ index, empty, layout }) => {
+    const c = layout.card.content;
+    return {
+      index,
+      empty,
+      quad: layout.cardQuad,
+      bounds: boundsOfPoints(layout.cardQuad),
+      contentQuad: rectCorners(c).map((p) =>
+        applyMat3(layout.cardToCanvas, p),
+      ) as SlotRect["quad"],
+      depth: group ? group.order.indexOf(index) : 0,
+    };
+  });
+}
+
+export function slotAt(scene: Scene, assets: AssetResolver, x: number, y: number): number | null {
+  const hits = slotRects(scene, assets).filter((r) => insideQuad(r.quad, x, y));
+  if (!hits.length) return null;
+  return hits.reduce((a, b) => (b.depth > a.depth ? b : a)).index;
+}
+
 export function hitCardBounds(layout: SceneLayout): { width: number; height: number } {
-  const b = boundsOfPoints(rectCorners({ x: 0, y: 0, width: layout.canvas.width, height: layout.canvas.height }).map((p) => applyMat3([1,0,0,0,1,0,0,0,1], p)));
+  const b = boundsOfPoints(
+    rectCorners({ x: 0, y: 0, width: layout.canvas.width, height: layout.canvas.height }).map((p) =>
+      applyMat3([1, 0, 0, 0, 1, 0, 0, 0, 1], p),
+    ),
+  );
   return { width: b.width, height: b.height };
 }
