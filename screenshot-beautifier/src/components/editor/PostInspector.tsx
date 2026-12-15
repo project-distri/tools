@@ -56,7 +56,7 @@ export function PostInspector() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-          <MessageSquareQuote className="h-3.5 w-3.5 text-rose-500" />
+          <MessageSquareQuote className="h-3.5 w-3.5 text-indigo-500" />
           Card Layout
         </div>
         <button
@@ -71,7 +71,7 @@ export function PostInspector() {
               rating: 5,
             })
           }
-          className="text-[11px] font-medium text-rose-600 hover:text-rose-500 dark:text-rose-400"
+          className="text-[11px] font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
         >
           Load Example
         </button>
@@ -114,7 +114,7 @@ export function PostInspector() {
                 applyStyle(preset.patch, preset.id);
                 setPost({ theme: preset.themeId, accent: preset.accent });
               }}
-              className="group flex flex-col items-center gap-1 rounded-lg border border-zinc-200 p-1.5 text-[10px] font-medium text-zinc-700 transition hover:border-rose-400 dark:border-zinc-800 dark:text-zinc-300"
+              className="group flex flex-col items-center gap-1 rounded-lg border border-zinc-200 p-1.5 text-[10px] font-medium text-zinc-700 transition hover:border-indigo-400 dark:border-zinc-800 dark:text-zinc-300"
             >
               <span
                 className="h-5 w-full rounded"
@@ -140,7 +140,7 @@ export function PostInspector() {
               title={t.name}
               className={`flex flex-col items-center gap-1 rounded-lg border p-1 transition ${
                 post.theme === t.id
-                  ? "border-rose-500 ring-1 ring-rose-500/30"
+                  ? "border-indigo-500 ring-1 ring-indigo-500/30"
                   : "border-zinc-200 hover:border-zinc-300 dark:border-zinc-800"
               }`}
             >
@@ -169,7 +169,7 @@ export function PostInspector() {
               onClick={() => setPost({ accent: hex })}
               className={`h-5 w-5 rounded-full border transition ${
                 post.accent === hex
-                  ? "scale-110 border-zinc-900 ring-2 ring-rose-500/30 dark:border-white"
+                  ? "scale-110 border-zinc-900 ring-2 ring-indigo-500/30 dark:border-white"
                   : "border-black/15"
               }`}
               style={{ backgroundColor: hex }}
@@ -195,7 +195,7 @@ export function PostInspector() {
               <button
                 type="button"
                 onClick={() => setPost({ avatarAssetId: null })}
-                className="rounded-lg p-1 text-zinc-400 hover:text-rose-500"
+                className="rounded-lg p-1 text-zinc-400 hover:text-indigo-500"
                 title="Remove avatar image"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -235,7 +235,7 @@ export function PostInspector() {
               type="text"
               value={post.name}
               onChange={(e) => setPost({ name: e.target.value })}
-              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-rose-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
             />
           </label>
           <label className="block space-y-1">
@@ -244,7 +244,7 @@ export function PostInspector() {
               type="text"
               value={post.handle}
               onChange={(e) => setPost({ handle: e.target.value })}
-              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-rose-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
             />
           </label>
         </div>
@@ -257,7 +257,7 @@ export function PostInspector() {
             rows={4}
             value={post.text}
             onChange={(e) => setPost({ text: e.target.value })}
-            className="w-full resize-y rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs leading-relaxed text-zinc-900 outline-none focus:border-rose-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            className="w-full resize-y rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs leading-relaxed text-zinc-900 outline-none focus:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
           />
         </label>
 
@@ -268,7 +268,7 @@ export function PostInspector() {
             value={post.date}
             onChange={(e) => setPost({ date: e.target.value })}
             placeholder="Dec 15, 2026"
-            className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-rose-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
           />
         </label>
 
@@ -285,7 +285,7 @@ export function PostInspector() {
                   onClick={() => setPost({ rating: n })}
                   className={`rounded-md px-1.5 py-1 text-[11px] font-medium transition ${
                     post.rating === n
-                      ? "bg-rose-500 text-white"
+                      ? "bg-indigo-500 text-white"
                       : "bg-white text-zinc-600 hover:bg-zinc-100 dark:bg-zinc-800 dark:text-zinc-300"
                   }`}
                 >

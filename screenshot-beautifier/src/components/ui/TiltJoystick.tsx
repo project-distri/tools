@@ -415,7 +415,7 @@ export function TransformPreview({
           }}
         >
           <div className="flex gap-0.5">
-            <span className="w-1 h-1 rounded-full bg-rose-400" />
+            <span className="w-1 h-1 rounded-full bg-indigo-400" />
             <span className="w-1 h-1 rounded-full bg-amber-400" />
             <span className="w-1 h-1 rounded-full bg-emerald-400" />
           </div>

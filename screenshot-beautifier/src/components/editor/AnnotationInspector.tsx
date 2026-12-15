@@ -161,7 +161,7 @@ export function AnnotationInspectorTray() {
             <button
               type="button"
               onClick={() => deleteAnnotation(selected.id)}
-              className="p-1 rounded hover:bg-black/5 text-rose-500"
+              className="p-1 rounded hover:bg-black/5 text-indigo-500"
               title="Delete (Del)"
             >
               <Trash2 size={12} />
@@ -575,7 +575,7 @@ export function CaptionTray() {
           checked={isOn}
           onChange={(e) => patchCaption({ enabled: e.target.checked })}
           aria-label="Toggle caption above screenshot"
-          className="accent-rose-500 w-4 h-4 cursor-pointer"
+          className="accent-indigo-500 w-4 h-4 cursor-pointer"
         />
       }
     >

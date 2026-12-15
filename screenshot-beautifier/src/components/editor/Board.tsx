@@ -258,7 +258,7 @@ export function AppStoreBoard() {
                   ],
                 }))
               }
-              className="w-full rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-1.5 text-xs font-semibold transition-colors hover:border-rose-400"
+              className="w-full rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-1.5 text-xs font-semibold transition-colors hover:border-indigo-400"
               style={{
                 height: slideH,
                 borderColor: "var(--sc-line-strong)",

@@ -273,7 +273,7 @@ export function CropModal({ open, onClose }: { open: boolean; onClose: () => voi
                     containerRef.current?.setPointerCapture(e.pointerId);
                     dragRef.current = { mode: corner, sx: e.clientX, sy: e.clientY, orig: crop };
                   }}
-                  className="absolute w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-white shadow"
+                  className="absolute w-3.5 h-3.5 rounded-full bg-indigo-500 border-2 border-white shadow"
                   style={{
                     left: corner.includes("w") ? "-7px" : undefined,
                     right: corner.includes("e") ? "-7px" : undefined,

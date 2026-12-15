@@ -61,13 +61,13 @@ export function ScreensTray() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-          <LayoutGrid className="h-3.5 w-3.5 text-rose-500" />
+          <LayoutGrid className="h-3.5 w-3.5 text-indigo-500" />
           Multi-Screen Layout
         </div>
         <button
           type="button"
           onClick={() => batchInputRef.current?.click()}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 hover:text-rose-500 dark:text-rose-400"
+          className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
         >
           <Upload className="h-3 w-3" />
           Add Screens
@@ -98,7 +98,7 @@ export function ScreensTray() {
               onClick={() => setGroupLayout(id)}
               className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition ${
                 isOn
-                  ? "border-rose-500 bg-rose-50/60 text-rose-900 ring-1 ring-rose-500/25 dark:border-rose-600 dark:bg-rose-950/35 dark:text-rose-200"
+                  ? "border-indigo-500 bg-indigo-50/60 text-indigo-900 ring-1 ring-indigo-500/25 dark:border-indigo-600 dark:bg-indigo-950/35 dark:text-indigo-200"
                   : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
               }`}
             >
@@ -221,7 +221,7 @@ export function ScreensTray() {
                       type="button"
                       title={`Clear screen ${idx + 1}`}
                       onClick={() => clearGroupSlot(idx)}
-                      className="rounded-lg p-1 text-zinc-400 hover:text-rose-500"
+                      className="rounded-lg p-1 text-zinc-400 hover:text-indigo-500"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

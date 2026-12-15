@@ -85,13 +85,13 @@ export function BatchRail() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-          <Layers className="h-3.5 w-3.5 text-rose-500" />
+          <Layers className="h-3.5 w-3.5 text-indigo-500" />
           Batch Queue ({batch.items.length})
         </div>
         <button
           type="button"
           onClick={() => filesRef.current?.click()}
-          className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-500 dark:text-rose-400"
+          className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
         >
           <Upload className="h-3 w-3" />
           Add Images
@@ -178,9 +178,9 @@ export function BatchRail() {
           <button
             type="button"
             onClick={() => filesRef.current?.click()}
-            className="flex w-full flex-col items-center gap-1.5 rounded-xl border border-dashed border-zinc-300 py-6 text-center text-xs text-zinc-500 hover:border-rose-400 dark:border-zinc-700"
+            className="flex w-full flex-col items-center gap-1.5 rounded-xl border border-dashed border-zinc-300 py-6 text-center text-xs text-zinc-500 hover:border-indigo-400 dark:border-zinc-700"
           >
-            <Upload className="h-4 w-4 text-rose-500" />
+            <Upload className="h-4 w-4 text-indigo-500" />
             <span>Drop or select screenshots to batch frame</span>
           </button>
         ) : (
@@ -192,7 +192,7 @@ export function BatchRail() {
                 key={item.id}
                 className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition ${
                   active
-                    ? "border-rose-500 bg-rose-50/50 dark:border-rose-600 dark:bg-rose-950/30"
+                    ? "border-indigo-500 bg-indigo-50/50 dark:border-indigo-600 dark:bg-indigo-950/30"
                     : "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
                 }`}
               >
@@ -202,7 +202,7 @@ export function BatchRail() {
                   className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-zinc-100 text-[10px] font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                    {active ? <Check className="h-3 w-3 text-rose-500" /> : idx + 1}
+                    {active ? <Check className="h-3 w-3 text-indigo-500" /> : idx + 1}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-medium text-zinc-800 dark:text-zinc-200">
@@ -219,7 +219,7 @@ export function BatchRail() {
                   <button
                     type="button"
                     onClick={() => updateBatch((b) => removeBatchItem(b, item.id))}
-                    className="rounded-md p-1 text-zinc-400 hover:text-rose-500"
+                    className="rounded-md p-1 text-zinc-400 hover:text-indigo-500"
                     title="Remove from queue"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -273,7 +273,7 @@ export function BatchRail() {
             type="button"
             disabled={Boolean(exportStatus)}
             onClick={() => void handleExportZip()}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-60"
           >
             <Download className="h-3.5 w-3.5" />
             {exportStatus ?? `Export ${batch.items.length} Screens (.zip)`}

@@ -321,7 +321,7 @@ export function CommandPaletteModal() {
                       setKitName("");
                       pushToast(`Saved Brand Kit "${label}"`, "success");
                     }}
-                    className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                    className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-indigo-500"
                   >
                     <BookmarkPlus className="h-3 w-3" />
                     Save Style
@@ -343,14 +343,14 @@ export function CommandPaletteModal() {
                           setCommandOpen(false);
                           pushToast(`Applied Brand Kit "${kit.name}"`, "info");
                         }}
-                        className="hover:text-rose-500"
+                        className="hover:text-indigo-500"
                       >
                         {kit.name}
                       </button>
                       <button
                         type="button"
                         onClick={() => deleteBrandKit(kit.id)}
-                        className="rounded p-0.5 text-zinc-400 hover:text-rose-500"
+                        className="rounded p-0.5 text-zinc-400 hover:text-indigo-500"
                       >
                         <Trash2 className="h-2.5 w-2.5" />
                       </button>
@@ -365,17 +365,17 @@ export function CommandPaletteModal() {
               <button
                 type="button"
                 onClick={() => void handleSaveProject()}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:border-rose-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
               >
-                <FileDown className="h-3.5 w-3.5 text-rose-500" />
+                <FileDown className="h-3.5 w-3.5 text-indigo-500" />
                 Save `.studio.json`
               </button>
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:border-rose-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
               >
-                <FileUp className="h-3.5 w-3.5 text-rose-500" />
+                <FileUp className="h-3.5 w-3.5 text-indigo-500" />
                 Load `.studio.json`
               </button>
             </div>
@@ -387,13 +387,13 @@ export function CommandPaletteModal() {
                   key={item.id}
                   type="button"
                   onClick={() => void item.run()}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
                 >
                   <span className="flex items-center gap-2 font-medium text-zinc-800 dark:text-zinc-200">
                     {item.id.startsWith("act:shuffle") ? (
-                      <Shuffle className="h-3.5 w-3.5 text-rose-500" />
+                      <Shuffle className="h-3.5 w-3.5 text-indigo-500" />
                     ) : item.id.startsWith("act:gallery") ? (
-                      <Sparkles className="h-3.5 w-3.5 text-rose-500" />
+                      <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
                     ) : (
                       <Command className="h-3.5 w-3.5 text-zinc-400" />
                     )}
@@ -426,7 +426,7 @@ export function CommandPaletteModal() {
           >
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                <Keyboard className="h-4 w-4 text-rose-500" />
+                <Keyboard className="h-4 w-4 text-indigo-500" />
                 Studio Shortcuts
               </div>
               <button

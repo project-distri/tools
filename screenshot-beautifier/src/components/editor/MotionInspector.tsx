@@ -126,7 +126,7 @@ export function MotionInspector() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-          <Film className="h-3.5 w-3.5 text-rose-500" />
+          <Film className="h-3.5 w-3.5 text-indigo-500" />
           Motion Timeline
         </div>
 
@@ -135,8 +135,8 @@ export function MotionInspector() {
           onClick={() => setMotionPlaying(!motionPlaying)}
           className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
             motionPlaying
-              ? "bg-rose-600 text-white shadow-sm"
-              : "border border-zinc-200 bg-white text-zinc-800 hover:border-rose-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+              ? "bg-indigo-600 text-white shadow-sm"
+              : "border border-zinc-200 bg-white text-zinc-800 hover:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
           }`}
         >
           {motionPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
@@ -152,13 +152,13 @@ export function MotionInspector() {
         >
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200">
-              <Scissors className="h-3.5 w-3.5 text-rose-500" />
+              <Scissors className="h-3.5 w-3.5 text-indigo-500" />
               Video Trim · {formatClipTime(clipLength(clip))}
             </span>
             <button
               type="button"
               onClick={() => openFilesPicker((files) => void importFiles(files), videoAccept)}
-              className="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400"
+              className="text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
             >
               Replace Video
             </button>
@@ -207,7 +207,7 @@ export function MotionInspector() {
         <button
           type="button"
           onClick={() => openFilesPicker((files) => void importFiles(files), videoAccept)}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-white/70 px-3 py-2 text-xs font-semibold text-zinc-700 transition hover:border-rose-400 hover:text-rose-600 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-200"
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-white/70 px-3 py-2 text-xs font-semibold text-zinc-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-200"
         >
           <Upload className="h-3.5 w-3.5" />
           Import Screen Recording (.mp4 / .mov / .webm)
@@ -229,7 +229,7 @@ export function MotionInspector() {
               title={p.description}
               className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition ${
                 on
-                  ? "border-rose-500 bg-rose-50/60 text-rose-900 ring-1 ring-rose-500/25 dark:border-rose-600 dark:bg-rose-950/35 dark:text-rose-200"
+                  ? "border-indigo-500 bg-indigo-50/60 text-indigo-900 ring-1 ring-indigo-500/25 dark:border-indigo-600 dark:bg-indigo-950/35 dark:text-indigo-200"
                   : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
               }`}
             >
@@ -335,7 +335,7 @@ export function MotionInspector() {
             onClick={() => updateAnimation({ ...anim, annotations: !anim.annotations })}
             className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
               anim.annotations
-                ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
+                ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
                 : "border-zinc-200 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400"
             }`}
           >
@@ -419,7 +419,7 @@ export function MotionInspector() {
           type="button"
           disabled={Boolean(progress)}
           onClick={() => void handleExport()}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-60"
         >
           <Download className="h-3.5 w-3.5" />
           {progress ?? `Export ${format.toUpperCase()}`}

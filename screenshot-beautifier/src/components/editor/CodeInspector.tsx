@@ -63,7 +63,7 @@ export function CodeInspector() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-          <Code2 className="h-3.5 w-3.5 text-rose-500" />
+          <Code2 className="h-3.5 w-3.5 text-indigo-500" />
           Code Studio
         </div>
         <button
@@ -76,7 +76,7 @@ export function CodeInspector() {
               highlight: [6, 7],
             })
           }
-          className="text-[11px] font-medium text-rose-600 hover:text-rose-500 dark:text-rose-400"
+          className="text-[11px] font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
         >
           Load Example
         </button>
@@ -92,7 +92,7 @@ export function CodeInspector() {
               applyStyle(preset.patch, preset.id);
               setCode({ theme: preset.themeId });
             }}
-            className="flex flex-col items-center gap-1 rounded-lg border border-zinc-200 p-1.5 text-[10px] font-medium text-zinc-700 transition hover:border-rose-400 dark:border-zinc-800 dark:text-zinc-300"
+            className="flex flex-col items-center gap-1 rounded-lg border border-zinc-200 p-1.5 text-[10px] font-medium text-zinc-700 transition hover:border-indigo-400 dark:border-zinc-800 dark:text-zinc-300"
           >
             <span className="h-5 w-full rounded" style={{ background: preset.swatch }} />
             <span className="truncate">{preset.label}</span>
@@ -107,7 +107,7 @@ export function CodeInspector() {
           <select
             value={code.language}
             onChange={(e) => setCode({ language: e.target.value })}
-            className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs text-zinc-900 outline-none focus:border-rose-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
           >
             <option value="auto">Auto ({detectedLang})</option>
             {CODE_LANGUAGES.map((l) => (
@@ -125,7 +125,7 @@ export function CodeInspector() {
             value={code.title}
             onChange={(e) => setCode({ title: e.target.value })}
             placeholder="index.ts"
-            className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-rose-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
           />
         </label>
       </div>
@@ -143,7 +143,7 @@ export function CodeInspector() {
               onClick={() => setCode({ theme: t.id })}
               className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition ${
                 code.theme === t.id
-                  ? "border-rose-500 bg-rose-50/50 font-medium text-rose-700 dark:bg-rose-950/30 dark:text-rose-300"
+                  ? "border-indigo-500 bg-indigo-50/50 font-medium text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-300"
                   : "border-zinc-200 text-zinc-700 hover:border-zinc-300 dark:border-zinc-800 dark:text-zinc-300"
               }`}
             >
@@ -185,7 +185,7 @@ export function CodeInspector() {
             onClick={() => setCode({ lineNumbers: !code.lineNumbers })}
             className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
               code.lineNumbers
-                ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
                 : "border-zinc-200 bg-white text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400"
             }`}
           >
@@ -205,7 +205,7 @@ export function CodeInspector() {
               setCode({ highlight: parseLineList(v) });
             }}
             placeholder="6, 7"
-            className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-mono text-zinc-900 outline-none focus:border-rose-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-mono text-zinc-900 outline-none focus:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
           />
         </label>
 
@@ -216,7 +216,7 @@ export function CodeInspector() {
             spellCheck={false}
             value={code.code}
             onChange={(e) => setCode({ code: e.target.value })}
-            className="w-full resize-y rounded-lg border border-zinc-200 bg-white p-2 font-mono text-[11px] leading-relaxed text-zinc-900 outline-none focus:border-rose-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            className="w-full resize-y rounded-lg border border-zinc-200 bg-white p-2 font-mono text-[11px] leading-relaxed text-zinc-900 outline-none focus:border-indigo-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
           />
         </label>
       </div>
@@ -256,7 +256,7 @@ export function CodeInspector() {
       <button
         type="button"
         onClick={handleDownloadSvg}
-        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-800 transition hover:border-rose-400 hover:bg-rose-50 hover:text-rose-700 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:hover:border-rose-700 dark:hover:bg-rose-950/40 dark:hover:text-rose-300"
+        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-800 transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
       >
         <Download className="h-3.5 w-3.5" />
         Export Crisp Vector SVG

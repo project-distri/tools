@@ -506,7 +506,7 @@ export function LeftRailContent() {
                             : null,
                         )
                       }
-                      className="accent-rose-500 w-4 h-4"
+                      className="accent-indigo-500 w-4 h-4"
                     />
                   </label>
                   {scene.card.stack && (
@@ -536,7 +536,7 @@ export function LeftRailContent() {
                           e.target.checked ? { opacity: 0.34, height: 0.42, gap: 6 } : null,
                         )
                       }
-                      className="accent-rose-500 w-4 h-4"
+                      className="accent-indigo-500 w-4 h-4"
                     />
                   </label>
                   {scene.card.reflection && (
@@ -737,7 +737,7 @@ export function LeftRailContent() {
                                 },
                               }));
                             }}
-                            className="accent-rose-500 w-4 h-4"
+                            className="accent-indigo-500 w-4 h-4"
                           />
                         </label>
 
@@ -812,7 +812,7 @@ export function LeftRailContent() {
                             onChange={(e) =>
                               setSceneField(["card", "frame", "camera"], e.target.checked)
                             }
-                            className="accent-rose-500 w-4 h-4"
+                            className="accent-indigo-500 w-4 h-4"
                           />
                         </label>
                       </div>
@@ -853,7 +853,7 @@ export function LeftRailContent() {
                             onChange={(e) =>
                               setSceneField(["card", "frame", "sizeTag"], e.target.checked)
                             }
-                            className="accent-rose-500 w-4 h-4"
+                            className="accent-indigo-500 w-4 h-4"
                           />
                         </label>
                       </div>
@@ -1136,7 +1136,7 @@ export function LeftRailContent() {
                         }
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors hover:border-rose-400"
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors hover:border-indigo-400"
                     style={{
                       background: "var(--sc-well)",
                       borderColor: "var(--sc-line-strong)",
@@ -1599,7 +1599,7 @@ export function LeftRailContent() {
                       onChange={(e) =>
                         setSceneField(["canvas", "watermark", "enabled"], e.target.checked)
                       }
-                      className="accent-rose-500 w-4 h-4"
+                      className="accent-indigo-500 w-4 h-4"
                     />
                   </label>
 

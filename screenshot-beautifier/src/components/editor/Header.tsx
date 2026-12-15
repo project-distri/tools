@@ -26,6 +26,7 @@ import {
   Command,
   Copy,
   Download,
+  ExternalLink,
   Film,
   Image as ImageIcon,
   Layers,
@@ -260,6 +261,20 @@ export function Header() {
           <Sparkles size={16} strokeWidth={2.4} />
         </div>
         <span className="word hidden lg:inline">Screenshot Beautifier</span>
+        <a
+          href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screenshot_beautifier"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="hidden sm:inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition hover:opacity-85"
+          style={{
+            borderColor: "var(--sc-line-strong)",
+            background: "var(--sc-well)",
+            color: "var(--sc-ink-2)",
+          }}
+        >
+          <span>by DistriDash</span>
+          <ExternalLink size={10} />
+        </a>
       </div>
 
       <div className="header-sep" />
