@@ -1,0 +1,346 @@
+/* ==========================================================================
+   DistriDash Screenshot Beautifier Design Tokens
+   Defines the DistriDash Crisp Zinc + Indigo (Light) and Obsidian Zinc (Dark)
+   color systems, semantic surface hierarchy, subtle SaaS shadows, Inter/SF Pro
+   typography scale, spacing, corner radii, layout metrics, and z-index layers.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* ---- Brand Indigo & Semantic Accents ----------------------------------- */
+  --sc-candy-50: #eef2ff;
+  --sc-candy-100: #e0e7ff;
+  --sc-candy-200: #c7d2fe;
+  --sc-candy-300: #a5b4fc;
+  --sc-candy-400: #818cf8;
+  --sc-candy-500: #6366f1;
+  --sc-candy-600: #4f46e5;
+  --sc-candy-700: #4338ca;
+  --sc-candy-800: #3730a3;
+
+  --sc-tangerine-200: #fef3c7;
+  --sc-tangerine-300: #fde68a;
+  --sc-tangerine-500: #f59e0b;
+  --sc-tangerine-700: #b45309;
+
+  --sc-mint-200: #d1fae5;
+  --sc-mint-300: #a7f3d0;
+  --sc-mint-500: #10b981;
+  --sc-mint-700: #047857;
+
+  --sc-lemon-200: #fef9c3;
+  --sc-lemon-300: #fef08a;
+  --sc-lemon-500: #eab308;
+  --sc-lemon-700: #a16207;
+
+  --sc-grape-200: #ede9fe;
+  --sc-grape-300: #ddd6fe;
+  --sc-grape-500: #8b5cf6;
+  --sc-grape-700: #6d28d9;
+
+  --sc-blueberry-300: #93c5fd;
+  --sc-blueberry-500: #3b82f6;
+  --sc-blueberry-700: #1d4ed8;
+
+  /* ---- Dark Obsidian & Crisp Light Zinc Neutrals ------------------------- */
+  --sc-cocoa-900: #09090b;
+  --sc-cocoa-800: #0f0f13;
+  --sc-cocoa-700: #131316;
+  --sc-cocoa-600: #1c1c21;
+  --sc-cocoa-500: #27272a;
+  --sc-cocoa-400: #3f3f46;
+
+  --sc-cream-50: #ffffff;
+  --sc-cream-100: #fafafa;
+  --sc-cream-200: #f4f4f5;
+  --sc-cream-300: #f1f2f5;
+  --sc-cream-400: #e4e4e7;
+  --sc-cream-500: #e4e4e7;
+  --sc-cream-600: #d4d4d8;
+
+  /* ---- Semantic Colour: LIGHT (Crisp Zinc & Indigo) ---------------------- */
+  --sc-paper: var(--sc-cream-100);
+  --sc-stage: var(--sc-cream-300);
+  --sc-surface: var(--sc-cream-50);
+  --sc-well: var(--sc-cream-200);
+  --sc-well-hover: var(--sc-cream-400);
+  --sc-line: var(--sc-cream-500);
+  --sc-line-strong: var(--sc-cream-600);
+  --sc-dots: rgba(113, 113, 122, 0.16);
+
+  --sc-ink: #09090b;
+  --sc-ink-2: #52525b;
+  --sc-ink-3: #71717a;
+  --sc-ink-4: #a1a1aa;
+  --sc-on-ink: #ffffff;
+  --sc-on-ink-accent: var(--sc-candy-300);
+
+  --sc-accent: var(--sc-candy-600);
+  --sc-accent-text: var(--sc-candy-700);
+  --sc-accent-fill: var(--sc-candy-600);
+  --sc-accent-soft: var(--sc-candy-50);
+  --sc-accent-ring: var(--sc-candy-500);
+  --sc-on-accent: #ffffff;
+
+  --sc-success: var(--sc-mint-700);
+  --sc-success-soft: var(--sc-mint-200);
+  --sc-warning: var(--sc-tangerine-700);
+  --sc-warning-soft: var(--sc-tangerine-200);
+  --sc-danger: #dc2626;
+  --sc-danger-soft: #fee2e2;
+
+  --sc-selection: rgba(79, 70, 229, 0.18);
+  --sc-scrim: rgba(9, 9, 11, 0.45);
+
+  --sc-grad-candy: linear-gradient(180deg, #6366f1 0%, #4f46e5 55%, #4338ca 100%);
+  --sc-grad-candy-hover: linear-gradient(180deg, #818cf8 0%, #6366f1 55%, #4f46e5 100%);
+  --sc-grad-knob: linear-gradient(180deg, #ffffff 0%, #f4f4f5 100%);
+  --sc-grad-fill: linear-gradient(90deg, var(--sc-candy-400) 0%, var(--sc-candy-600) 100%);
+  --sc-grad-auto: conic-gradient(
+    from 200deg,
+    #6366f1,
+    #8b5cf6,
+    #ec4899,
+    #f59e0b,
+    #10b981,
+    #3b82f6,
+    #6366f1
+  );
+
+  /* ---- Elevation (Light) ------------------------------------------------- */
+  --sc-shadow-tray:
+    0 1px 2px rgba(9, 9, 11, 0.04),
+    0 6px 20px -10px rgba(9, 9, 11, 0.08);
+  --sc-shadow-raised:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(9, 9, 11, 0.06);
+  --sc-shadow-raised-hover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 10px -3px rgba(9, 9, 11, 0.12);
+  --sc-shadow-pressed: inset 0 1px 2px rgba(9, 9, 11, 0.1);
+  --sc-shadow-well: inset 0 1px 2px rgba(9, 9, 11, 0.05);
+  --sc-shadow-float:
+    0 4px 12px rgba(9, 9, 11, 0.08),
+    0 18px 40px -12px rgba(9, 9, 11, 0.18);
+  --sc-shadow-modal: 0 4px 16px rgba(9, 9, 11, 0.1), 0 36px 80px -20px rgba(9, 9, 11, 0.28);
+  --sc-shadow-knob:
+    0 0 0 1px rgba(9, 9, 11, 0.08),
+    0 2px 5px rgba(9, 9, 11, 0.18);
+  --sc-shadow-candy:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 12px -4px rgba(79, 70, 229, 0.45);
+  --sc-shadow-candy-pressed:
+    inset 0 2px 4px rgba(30, 27, 75, 0.25),
+    0 2px 6px -3px rgba(79, 70, 229, 0.4);
+  --sc-shadow-swatch:
+    inset 0 0 0 1px rgba(9, 9, 11, 0.08),
+    0 1px 3px rgba(9, 9, 11, 0.1);
+  --sc-focus-ring: 0 0 0 2px var(--sc-paper), 0 0 0 4px var(--sc-accent);
+  --sc-selected-ring: 0 0 0 2px var(--sc-surface), 0 0 0 4px var(--sc-accent);
+
+  /* ---- Typography -------------------------------------------------------- */
+  --sc-font-display: "Inter", "SF Pro Display", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --sc-font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --sc-font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --sc-text-2xs: 10.5px;
+  --sc-leading-2xs: 14px;
+  --sc-text-xs: 11.5px;
+  --sc-leading-xs: 16px;
+  --sc-text-sm: 12.5px;
+  --sc-leading-sm: 18px;
+  --sc-text-base: 13.5px;
+  --sc-leading-base: 20px;
+  --sc-text-md: 15px;
+  --sc-leading-md: 22px;
+  --sc-text-lg: 17px;
+  --sc-leading-lg: 26px;
+  --sc-text-xl: 21px;
+  --sc-leading-xl: 28px;
+  --sc-text-2xl: 28px;
+  --sc-leading-2xl: 34px;
+
+  --sc-weight-regular: 400;
+  --sc-weight-medium: 500;
+  --sc-weight-semibold: 600;
+  --sc-weight-bold: 700;
+  --sc-weight-black: 800;
+
+  /* ---- Spacing & Radii --------------------------------------------------- */
+  --sc-space-1: 4px;
+  --sc-space-1-5: 6px;
+  --sc-space-2: 8px;
+  --sc-space-2-5: 10px;
+  --sc-space-3: 12px;
+  --sc-space-4: 16px;
+  --sc-space-5: 20px;
+  --sc-space-6: 24px;
+  --sc-space-8: 32px;
+
+  --sc-radius-xs: 4px;
+  --sc-radius-sm: 8px;
+  --sc-radius-md: 10px;
+  --sc-radius-lg: 12px;
+  --sc-radius-xl: 16px;
+  --sc-radius-2xl: 22px;
+  --sc-radius-pill: 999px;
+
+  /* ---- Left-Control-Rail Workspace Layout Metrics ------------------------ */
+  --sc-header-h: 60px;
+  --sc-inspector-w: 336px;
+  --sc-inspector-w-compact: 300px;
+  --sc-dock-h: 52px;
+  --sc-control-h-sm: 28px;
+  --sc-control-h: 36px;
+  --sc-control-h-lg: 42px;
+
+  /* ---- Motion & Z-Index -------------------------------------------------- */
+  --sc-dur-instant: 80ms;
+  --sc-dur-fast: 140ms;
+  --sc-dur-base: 220ms;
+  --sc-dur-slow: 360ms;
+  --sc-dur-toast: 2800ms;
+
+  --sc-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --sc-ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --sc-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --sc-ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  --sc-z-stage: 0;
+  --sc-z-handles: 10;
+  --sc-z-dock: 20;
+  --sc-z-header: 30;
+  --sc-z-popover: 40;
+  --sc-z-sheet: 50;
+  --sc-z-modal: 60;
+  --sc-z-toast: 70;
+  --sc-z-drag-overlay: 80;
+}
+
+/* ---- Responsive Compact Rail Width (Tablet Breakpoint) ----------------- */
+@media (min-width: 768px) and (max-width: 1279px) {
+  :root {
+    --sc-inspector-w: var(--sc-inspector-w-compact);
+  }
+}
+
+/* ---- Dark Theme (Obsidian Zinc via System Preference) ------------------ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --sc-paper: var(--sc-cocoa-900);
+    --sc-stage: var(--sc-cocoa-800);
+    --sc-surface: var(--sc-cocoa-700);
+    --sc-well: var(--sc-cocoa-600);
+    --sc-well-hover: var(--sc-cocoa-500);
+    --sc-line: var(--sc-cocoa-500);
+    --sc-line-strong: var(--sc-cocoa-400);
+    --sc-dots: rgba(255, 255, 255, 0.08);
+    --sc-ink: #fafafa;
+    --sc-ink-2: #a1a1aa;
+    --sc-ink-3: #71717a;
+    --sc-ink-4: #52525b;
+    --sc-on-ink: var(--sc-cocoa-900);
+    --sc-on-ink-accent: var(--sc-candy-300);
+    --sc-accent: var(--sc-candy-500);
+    --sc-accent-text: var(--sc-candy-300);
+    --sc-accent-fill: var(--sc-candy-600);
+    --sc-accent-soft: rgba(99, 102, 241, 0.16);
+    --sc-accent-ring: var(--sc-candy-400);
+    --sc-success: var(--sc-mint-500);
+    --sc-success-soft: rgba(16, 185, 129, 0.14);
+    --sc-warning: var(--sc-tangerine-500);
+    --sc-warning-soft: rgba(245, 158, 11, 0.14);
+    --sc-danger: #f87171;
+    --sc-danger-soft: rgba(248, 113, 113, 0.14);
+    --sc-scrim: rgba(0, 0, 0, 0.65);
+    --sc-grad-knob: linear-gradient(180deg, #fafafa 0%, #e4e4e7 100%);
+    --sc-shadow-tray:
+      0 1px 2px rgba(0, 0, 0, 0.4),
+      0 10px 28px -12px rgba(0, 0, 0, 0.55);
+    --sc-shadow-raised:
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      0 1px 2px rgba(0, 0, 0, 0.35);
+    --sc-shadow-raised-hover:
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 4px 10px -2px rgba(0, 0, 0, 0.45);
+    --sc-shadow-pressed: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+    --sc-shadow-well: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+    --sc-shadow-float:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 6px rgba(0, 0, 0, 0.35),
+      0 18px 44px -12px rgba(0, 0, 0, 0.65);
+    --sc-shadow-modal: 0 4px 12px rgba(0, 0, 0, 0.4), 0 40px 90px -20px rgba(0, 0, 0, 0.75);
+    --sc-shadow-knob:
+      0 0 0 1px rgba(0, 0, 0, 0.25),
+      0 2px 6px rgba(0, 0, 0, 0.5);
+    --sc-shadow-swatch:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+      0 2px 4px rgba(0, 0, 0, 0.35);
+  }
+}
+
+/* ---- Dark Theme (Obsidian Zinc Explicit Attribute Override) ------------ */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --sc-paper: var(--sc-cocoa-900);
+  --sc-stage: var(--sc-cocoa-800);
+  --sc-surface: var(--sc-cocoa-700);
+  --sc-well: var(--sc-cocoa-600);
+  --sc-well-hover: var(--sc-cocoa-500);
+  --sc-line: var(--sc-cocoa-500);
+  --sc-line-strong: var(--sc-cocoa-400);
+  --sc-dots: rgba(255, 255, 255, 0.08);
+  --sc-ink: #fafafa;
+  --sc-ink-2: #a1a1aa;
+  --sc-ink-3: #71717a;
+  --sc-ink-4: #52525b;
+  --sc-on-ink: var(--sc-cocoa-900);
+  --sc-on-ink-accent: var(--sc-candy-300);
+  --sc-accent: var(--sc-candy-500);
+  --sc-accent-text: var(--sc-candy-300);
+  --sc-accent-fill: var(--sc-candy-600);
+  --sc-accent-soft: rgba(99, 102, 241, 0.16);
+  --sc-accent-ring: var(--sc-candy-400);
+  --sc-success: var(--sc-mint-500);
+  --sc-success-soft: rgba(16, 185, 129, 0.14);
+  --sc-warning: var(--sc-tangerine-500);
+  --sc-warning-soft: rgba(245, 158, 11, 0.14);
+  --sc-danger: #f87171;
+  --sc-danger-soft: rgba(248, 113, 113, 0.14);
+  --sc-scrim: rgba(0, 0, 0, 0.65);
+  --sc-grad-knob: linear-gradient(180deg, #fafafa 0%, #e4e4e7 100%);
+  --sc-shadow-tray:
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 10px 28px -12px rgba(0, 0, 0, 0.55);
+  --sc-shadow-raised:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+  --sc-shadow-raised-hover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 10px -2px rgba(0, 0, 0, 0.45);
+  --sc-shadow-pressed: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+  --sc-shadow-well: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  --sc-shadow-float:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 6px rgba(0, 0, 0, 0.35),
+    0 18px 44px -12px rgba(0, 0, 0, 0.65);
+  --sc-shadow-modal: 0 4px 12px rgba(0, 0, 0, 0.4), 0 40px 90px -20px rgba(0, 0, 0, 0.75);
+  --sc-shadow-knob:
+    0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 2px 6px rgba(0, 0, 0, 0.5);
+  --sc-shadow-swatch:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 2px 4px rgba(0, 0, 0, 0.35);
+}
+
+/* ---- Reduced Motion & Text Selection Overrides ------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --sc-dur-slow: 160ms;
+    --sc-ease-pop: var(--sc-ease-out);
+  }
+}
+
+::selection {
+  background: var(--sc-selection);
+}
