@@ -279,12 +279,16 @@ export interface PostContent {
 
 export type SceneContent = ImageContent | CodeContent | PostContent;
 
+export type ToolId = "select" | "text" | "arrow" | "rect" | "redact" | "step" | "loupe";
+
 export interface CaptionSpec {
   enabled: boolean;
   headline: string;
   subhead: string;
   align: "center" | "left";
   color: string;
+  font?: string;
+  size?: number;
   fontSize?: number;
 }
 
@@ -319,7 +323,7 @@ export interface ArrowAnnotation extends BaseAnnotation {
   color: string;
   width: number;
   curve: number;
-  head: "triangle" | "open" | "dot";
+  head: "triangle" | "open" | "dot" | "none";
 }
 
 export interface RectAnnotation extends BaseAnnotation {

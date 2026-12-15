@@ -11,6 +11,7 @@ import { type SceneLayout, contentFade, effectiveCrop } from "../layout/layout";
 import { toCss } from "../math/color";
 import { roundedRectPath } from "../math/path";
 import type { Scene } from "../scene/types";
+import { drawAnnotation } from "./annotations";
 import type { RenderCache } from "./cache";
 import { drawImageContent } from "./content";
 import { clipPath, fillPath, fillRoundedRect, shapePath, withState } from "./draw";
@@ -176,5 +177,25 @@ export function drawCard(ctx: Ctx2D, scene: Scene, layout: SceneLayout, deps: Ca
       ctx.translate(card.frame!.origin.x, card.frame!.origin.y);
       frame.kind.drawFront!(ctx, frame.spec, frameInput);
     });
+  }
+
+  // 6. Content-anchored vector annotations (text, arrows, highlights/spotlights, step badges, zoom loupes)
+  const contentAnns = scene.annotations.filter((a) => a.anchor === "content" && a.kind !== "redact");
+  if (contentAnns.length > 0) {
+    const c = scene.content;
+    const src = c.kind === "image" && c.assetId ? deps.assets.get(c.assetId) : undefined;
+    const crop =
+      c.kind === "image" && src
+        ? effectiveCrop(c, { width: src.width, height: src.height }, style.frame.id).crop
+        : { x: 0, y: 0, width: 1, height: 1 };
+    const box = {
+      rect: card.content,
+      unit: 1,
+      clip: { rect: card.content, radii: card.contentRadii, smoothing: card.smoothing },
+      ...(src ? { loupeSource: { src, crop, pixelRatio: deps.pixelRatio } } : {}),
+    };
+    for (const ann of contentAnns) {
+      drawAnnotation(ctx, ann, box);
+    }
   }
 }

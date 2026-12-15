@@ -6,14 +6,16 @@
 import { create } from "zustand";
 import { temporal } from "zundo";
 import { del, get, set } from "idb-keyval";
-import { createScene } from "../engine/scene/defaults";
+import { createAnnotation, createScene } from "../engine/scene/defaults";
 import { applyStylePatch, setIn } from "../engine/scene/patch";
 import type {
+  Annotation,
   LeftRailTab,
   Scene,
   StudioMode,
   StylePatch,
   ThemePreference,
+  ToolId,
 } from "../engine/scene/types";
 import { shuffleScene } from "../engine/palette/beautify";
 import { ALL_BACKGROUNDS } from "../engine/presets/backgrounds";
@@ -48,6 +50,8 @@ interface StudioHistorySlice {
 
 export interface StudioState extends StudioHistorySlice {
   leftTab: LeftRailTab;
+  activeTool: ToolId;
+  editingTextId: string | null;
   zoom: number | "fit";
   panX: number;
   panY: number;
@@ -64,6 +68,17 @@ export interface StudioState extends StudioHistorySlice {
   setMode: (mode: StudioMode) => void;
   setLeftTab: (tab: LeftRailTab) => void;
   setSelection: (id: string | null) => void;
+  setActiveTool: (tool: ToolId) => void;
+  setEditingTextId: (id: string | null) => void;
+  addAnnotation: (
+    kind: Annotation["kind"],
+    overrides?: Partial<Annotation>,
+    opts?: UpdateOpts,
+  ) => string;
+  updateAnnotation: (id: string, patch: Partial<Annotation>, coalesceKey?: string) => void;
+  deleteAnnotation: (id: string) => void;
+  duplicateAnnotation: (id: string) => void;
+  reorderAnnotation: (id: string, dir: "front" | "back") => void;
   setZoom: (zoom: number | "fit") => void;
   stepZoom: (delta: number, currentEffectiveScale?: number) => void;
   setPan: (x: number, y: number) => void;
@@ -147,6 +162,8 @@ export const useStudioStore = create<StudioState>()(
       mode: "screenshot",
       selection: null,
       leftTab: "design",
+      activeTool: "select",
+      editingTextId: null,
       zoom: "fit",
       panX: 0,
       panY: 0,
@@ -170,6 +187,98 @@ export const useStudioStore = create<StudioState>()(
 
       setLeftTab: (leftTab) => setState({ leftTab }),
       setSelection: (selection) => setState({ selection }),
+      setActiveTool: (activeTool) => setState({ activeTool, editingTextId: null }),
+      setEditingTextId: (editingTextId) => setState({ editingTextId }),
+
+      addAnnotation: (kind, overrides = {}, opts) => {
+        const id = `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        getState().updateScene((prev) => {
+          const base = createAnnotation(kind, id);
+          let nextAnn = { ...base, ...overrides } as Annotation;
+          if (nextAnn.kind === "step" && overrides.kind === undefined && !("number" in overrides)) {
+            const maxStep = prev.annotations
+              .filter((a) => a.kind === "step")
+              .reduce((m, a) => Math.max(m, a.kind === "step" ? a.number : 0), 0);
+            nextAnn = { ...nextAnn, number: maxStep + 1 };
+          }
+          return { ...prev, annotations: [...prev.annotations, nextAnn] };
+        }, opts);
+        setState({ selection: id });
+        return id;
+      },
+
+      updateAnnotation: (id, patch, coalesceKey) => {
+        getState().updateScene(
+          (prev) => ({
+            ...prev,
+            annotations: prev.annotations.map((a) =>
+              a.id === id ? ({ ...a, ...patch } as Annotation) : a,
+            ),
+          }),
+          coalesceKey ? { coalesce: coalesceKey } : undefined,
+        );
+      },
+
+      deleteAnnotation: (id) => {
+        getState().updateScene((prev) => ({
+          ...prev,
+          annotations: prev.annotations.filter((a) => a.id !== id),
+        }));
+        setState((s) => ({
+          selection: s.selection === id ? null : s.selection,
+          editingTextId: s.editingTextId === id ? null : s.editingTextId,
+        }));
+      },
+
+      duplicateAnnotation: (id) => {
+        const existing = getState().scene.annotations.find((a) => a.id === id);
+        if (!existing) return;
+        const copyId = `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        let copy: Annotation;
+        if (existing.kind === "arrow") {
+          copy = {
+            ...existing,
+            id: copyId,
+            x1: existing.x1 + 0.03,
+            y1: existing.y1 + 0.03,
+            x2: existing.x2 + 0.03,
+            y2: existing.y2 + 0.03,
+          };
+        } else if (existing.kind === "step") {
+          copy = {
+            ...existing,
+            id: copyId,
+            x: Math.min(0.95, existing.x + 0.04),
+            y: Math.min(0.95, existing.y + 0.04),
+            number: existing.number + 1,
+          };
+        } else {
+          copy = {
+            ...existing,
+            id: copyId,
+            x: Math.min(0.92, existing.x + 0.03),
+            y: Math.min(0.92, existing.y + 0.03),
+          };
+        }
+        getState().updateScene((prev) => ({
+          ...prev,
+          annotations: [...prev.annotations, copy],
+        }));
+        setState({ selection: copyId });
+      },
+
+      reorderAnnotation: (id, dir) => {
+        getState().updateScene((prev) => {
+          const idx = prev.annotations.findIndex((a) => a.id === id);
+          if (idx < 0) return prev;
+          const next = [...prev.annotations];
+          const [item] = next.splice(idx, 1);
+          if (!item) return prev;
+          if (dir === "front") next.push(item);
+          else next.unshift(item);
+          return { ...prev, annotations: next };
+        });
+      },
       setZoom: (zoom) => setState({ zoom }),
 
       stepZoom: (delta, currentEffectiveScale = 1) => {

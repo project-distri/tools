@@ -7,10 +7,12 @@
  */
 import { themeForLightness, topBandLightness } from "../analysis/tone";
 import { type AssetResolver, type EnginePalette, pickImage } from "../assets/types";
+import { drawCaption, fillTone } from "../layout/caption";
 import { type SceneLayout, type Shape, computeLayout, effectiveCrop, outputSize } from "../layout/layout";
 import { type Point, boundsOfPoints, coverRect, degToRad, expandRadii, rectCorners } from "../math/geometry";
 import { OVERLAY_ASSET_PREFIX } from "../presets/overlays";
 import { extractPalette } from "../palette/extract";
+import { drawAnnotation } from "./annotations";
 import {
   type Mat3,
   applyMat3,
@@ -409,7 +411,21 @@ export function renderScene(
     },
   );
 
+  if (layout.caption && scene.caption) {
+    const tone = fillTone(scene.background.fill, activePalette, assets);
+    drawCaption(ctx, scene.caption, layout.caption, scale, W / scale, tone);
+  }
+
   drawCardPass(ctx, scene, layout, scale, W, H, deps);
+
+  // Canvas-anchored annotations (titles, arrows, callouts outside the tilted card)
+  const canvasAnns = scene.annotations.filter((a) => a.anchor === "canvas" && a.kind !== "redact");
+  if (canvasAnns.length > 0) {
+    const box = { rect: { x: 0, y: 0, width: W, height: H }, unit };
+    for (const ann of canvasAnns) {
+      drawAnnotation(ctx, ann, box);
+    }
+  }
 
   // Optical Sunlight & Foliage Shadow Overlay (drawn cleanly over backdrop + card)
   const overlay = scene.background.overlay;

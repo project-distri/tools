@@ -9,6 +9,8 @@ import { RenderCache } from "../../engine/render/cache";
 import { layoutScene, renderScene } from "../../engine/render/render";
 import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
+import { ActionDock } from "./ActionDock";
+import { AnnotationLayer } from "./AnnotationLayer";
 import { EmptyState } from "./EmptyState";
 
 export function StageShell() {
@@ -24,8 +26,12 @@ export function StageShell() {
   const preloadBackgroundAsset = useStudioStore((s) => s.preloadBackgroundAsset);
   const preloadHardwareAssets = useStudioStore((s) => s.preloadHardwareAssets);
   const preloadOverlayAsset = useStudioStore((s) => s.preloadOverlayAsset);
+  const activeTool = useStudioStore((s) => s.activeTool);
+  const setSelection = useStudioStore((s) => s.setSelection);
+  const setEditingTextId = useStudioStore((s) => s.setEditingTextId);
 
   const stageRef = useRef<HTMLElement>(null);
+  const stageBoxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cacheRef = useRef<RenderCache | null>(null);
   if (!cacheRef.current) cacheRef.current = new RenderCache(96 * 1024 * 1024);
@@ -163,9 +169,17 @@ export function StageShell() {
         <div
           className="w-full h-full flex items-center justify-center overflow-hidden select-none"
           style={{ cursor: panning ? "grabbing" : "default" }}
+          onPointerDown={(e) => {
+            if (e.button === 0 && !e.altKey && activeTool === "select") {
+              setSelection(null);
+              setEditingTextId(null);
+            }
+          }}
         >
           <div
+            ref={stageBoxRef}
             style={{
+              position: "relative",
               transform: `translate(${panX}px, ${panY}px)`,
               borderRadius: `${(scene.canvas.borderRadius ?? 0) * effectiveZoom}px`,
               boxShadow: "0 20px 60px -18px rgba(42, 20, 8, 0.25)",
@@ -177,9 +191,12 @@ export function StageShell() {
               data-testid="studio-stage-canvas"
               style={{ display: "block", borderRadius: "inherit" }}
             />
+            {layout && <AnnotationLayer geo={{ layout, zoom: effectiveZoom }} containerRef={stageBoxRef} />}
           </div>
         </div>
       )}
+
+      {hasContent && <ActionDock />}
 
       {/* Output Resolution Pill (Bottom-Left of Stage) */}
       {hasContent && layout && (

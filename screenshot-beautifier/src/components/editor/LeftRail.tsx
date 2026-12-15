@@ -31,6 +31,7 @@ import { CandySlider, SectionTray, Segmented } from "../ui/Controls";
 import { StyleThumb } from "../ui/StyleThumb";
 import { TiltJoystick, TransformPreview } from "../ui/TiltJoystick";
 import { TransformsGallery } from "../ui/TransformsGallery";
+import { AnnotationInspectorTray, CaptionTray } from "./AnnotationInspector";
 import { openFilesPicker } from "./EmptyState";
 
 const TAB_OPTIONS: { id: LeftRailTab; label: string; icon: React.ReactNode }[] = [
@@ -124,6 +125,8 @@ export function LeftRailContent() {
 
       <div className="left-rail-scroll">
         <div key={leftTab} className="left-rail-pane">
+          <AnnotationInspectorTray />
+
           {leftTab === "design" && (
             <>
               <SectionTray
@@ -250,6 +253,8 @@ export function LeftRailContent() {
                   })}
                 </div>
               </SectionTray>
+
+              <CaptionTray />
 
               <SectionTray title="Spacing & Corners">
                 <div className="space-y-1">

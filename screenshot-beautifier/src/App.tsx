@@ -65,13 +65,46 @@ export function App() {
       }
       const mod = e.metaKey || e.ctrlKey;
       const lower = e.key.toLowerCase();
+      const st = useStudioStore.getState();
+
       if (!mod) {
         if (lower === "g") {
           e.preventDefault();
-          setGalleryOpen(!useStudioStore.getState().galleryOpen);
-        } else if (lower === "s" && !useStudioStore.getState().galleryOpen) {
+          setGalleryOpen(!st.galleryOpen);
+          return;
+        }
+        if (lower === "s" && !st.galleryOpen) {
           e.preventDefault();
           shuffleComposition();
+          return;
+        }
+        if (lower === "escape") {
+          if (st.editingTextId) st.setEditingTextId(null);
+          else if (st.activeTool !== "select") st.setActiveTool("select");
+          else if (st.selection) st.setSelection(null);
+          return;
+        }
+        if ((e.key === "Delete" || e.key === "Backspace") && st.selection && !st.editingTextId) {
+          e.preventDefault();
+          st.deleteAnnotation(st.selection);
+          return;
+        }
+        if (!st.galleryOpen && !st.editingTextId) {
+          const toolKeys: Record<string, "select" | "text" | "arrow" | "rect" | "redact" | "step" | "loupe"> = {
+            v: "select",
+            t: "text",
+            a: "arrow",
+            h: "rect",
+            r: "redact",
+            n: "step",
+            z: "loupe",
+          };
+          const mapped = toolKeys[lower];
+          if (mapped) {
+            e.preventDefault();
+            st.setActiveTool(mapped);
+            return;
+          }
         }
         return;
       }

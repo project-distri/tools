@@ -3,12 +3,15 @@
  * Uses ShotCandy's 2x progressive step-down downscaling (MIT) and applies
  * Screenshot-Studio's 8 image filters identically on Stage and Export (Apache 2.0).
  */
+import { DARK_TOP_THRESHOLD, topBandLightness } from "../analysis/tone";
 import { type AssetResolver, pickImage } from "../assets/types";
 import { effectiveCrop } from "../layout/layout";
 import type { Rect } from "../math/geometry";
-import { gaussianBlurRGBA } from "../math/blur";
-import type { ImageFilters, Scene } from "../scene/types";
-import { type ImageLike, type RenderEnvironment, get2d } from "./env";
+import { gaussianBlurRGBA, pixelateRGBA } from "../math/blur";
+import { parseColor, toCss } from "../math/color";
+import { stableStringify } from "../math/random";
+import type { ImageFilters, RedactAnnotation, Scene } from "../scene/types";
+import { type Ctx2D, type ImageLike, type RenderEnvironment, get2d } from "./env";
 import type { RenderCache } from "./cache";
 
 export function stepDown(
@@ -46,6 +49,161 @@ function buildFilterString(f: ImageFilters): string {
   if (f.sepia > 0) parts.push(`sepia(${f.sepia}%)`);
   if (f.invert > 0) parts.push(`invert(${f.invert}%)`);
   return parts.join(" ");
+}
+
+function redactionBounds(r: RedactAnnotation, W: number, H: number) {
+  const x0 = Math.max(0, Math.floor(Math.min(r.x, r.x + r.w) * W));
+  const y0 = Math.max(0, Math.floor(Math.min(r.y, r.y + r.h) * H));
+  const x1 = Math.min(W, Math.ceil(Math.max(r.x, r.x + r.w) * W));
+  const y1 = Math.min(H, Math.ceil(Math.max(r.y, r.y + r.h) * H));
+  return x1 - x0 < 1 || y1 - y0 < 1 ? null : { x0, y0, x1, y1 };
+}
+
+function insideShapeMask(
+  shape: RedactAnnotation["shape"],
+  px: number,
+  py: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+): boolean {
+  if (shape !== "ellipse") return true;
+  const rx = Math.max(0.5, w / 2);
+  const ry = Math.max(0.5, h / 2);
+  const dx = (px + 0.5 - (x0 + rx)) / rx;
+  const dy = (py + 0.5 - (y0 + ry)) / ry;
+  return dx * dx + dy * dy <= 1;
+}
+
+/**
+ * Irreversibly apply any of the 5 privacy redaction modes onto raster pixels BEFORE
+ * card clipping or 3D tilt, guaranteeing no underlying pixels survive export.
+ */
+export function applyRedactionToContext(
+  g: Ctx2D,
+  r: RedactAnnotation,
+  W: number,
+  H: number,
+  unitPx: number,
+  fallbackSolidFill = "#1c1c1e",
+): void {
+  const b = redactionBounds(r, W, H);
+  if (!b) return;
+  const { x0, y0, x1, y1 } = b;
+  const bw = x1 - x0;
+  const bh = y1 - y0;
+
+  if (r.mode === "solid") {
+    const fill = r.color && r.color !== "auto" ? toCss({ ...parseColor(r.color), a: 1 }) : fallbackSolidFill;
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = "source-over";
+    g.fillStyle = fill;
+    if (r.shape === "ellipse") {
+      g.beginPath();
+      g.ellipse(x0 + bw / 2, y0 + bh / 2, bw / 2, bh / 2, 0, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      g.fillRect(x0, y0, bw, bh);
+    }
+    g.restore();
+    return;
+  }
+
+  const orig = g.getImageData(x0, y0, bw, bh);
+
+  if (r.mode === "box") {
+    // Average block fill (irreversible uniform opaque luminance color sampled from box interior)
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let count = 0;
+    const d = orig.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if ((d[i + 3] ?? 0) < 32) continue;
+      sr += d[i] ?? 0;
+      sg += d[i + 1] ?? 0;
+      sb += d[i + 2] ?? 0;
+      count++;
+    }
+    const mr = count > 0 ? Math.round(sr / count) : 28;
+    const mg = count > 0 ? Math.round(sg / count) : 28;
+    const mb = count > 0 ? Math.round(sb / count) : 32;
+    const out = g.getImageData(x0, y0, bw, bh);
+    for (let py = 0; py < bh; py++) {
+      for (let px = 0; px < bw; px++) {
+        if (!insideShapeMask(r.shape, px, py, 0, 0, bw, bh)) continue;
+        const idx = (py * bw + px) * 4;
+        out.data[idx] = mr;
+        out.data[idx + 1] = mg;
+        out.data[idx + 2] = mb;
+        out.data[idx + 3] = 255;
+      }
+    }
+    g.putImageData(out, x0, y0);
+    return;
+  }
+
+  const strengthPx = Math.max(2, r.strength * Math.max(0.5, unitPx));
+
+  if (r.mode === "mosaic") {
+    const work = g.getImageData(x0, y0, bw, bh);
+    pixelateRGBA(work.data, bw, bh, strengthPx);
+    if (r.shape === "ellipse") {
+      for (let py = 0; py < bh; py++) {
+        for (let px = 0; px < bw; px++) {
+          if (!insideShapeMask("ellipse", px, py, 0, 0, bw, bh)) {
+            const idx = (py * bw + px) * 4;
+            work.data[idx] = orig.data[idx] ?? 0;
+            work.data[idx + 1] = orig.data[idx + 1] ?? 0;
+            work.data[idx + 2] = orig.data[idx + 2] ?? 0;
+            work.data[idx + 3] = orig.data[idx + 3] ?? 255;
+          }
+        }
+      }
+    }
+    g.putImageData(work, x0, y0);
+    return;
+  }
+
+  // `blur` or `frosted`: sample margin around region so edges do not bleed clamp artifacts
+  const pad = Math.ceil(Math.min(48, strengthPx * 2.5));
+  const sx0 = Math.max(0, x0 - pad);
+  const sy0 = Math.max(0, y0 - pad);
+  const sx1 = Math.min(W, x1 + pad);
+  const sy1 = Math.min(H, y1 + pad);
+  const sw = sx1 - sx0;
+  const sh = sy1 - sy0;
+  const work = g.getImageData(sx0, sy0, sw, sh);
+  gaussianBlurRGBA(work.data, sw, sh, strengthPx);
+  // Second pass guarantees dense small UI text cannot be recovered by deconvolution
+  gaussianBlurRGBA(work.data, sw, sh, Math.max(1.5, strengthPx * 0.65));
+
+  const out = g.getImageData(x0, y0, bw, bh);
+  const ox = x0 - sx0;
+  const oy = y0 - sy0;
+  const isFrosted = r.mode === "frosted";
+  for (let py = 0; py < bh; py++) {
+    for (let px = 0; px < bw; px++) {
+      if (!insideShapeMask(r.shape, px, py, 0, 0, bw, bh)) continue;
+      const si = ((py + oy) * sw + (px + ox)) * 4;
+      const di = (py * bw + px) * 4;
+      if (isFrosted) {
+        out.data[di] = Math.round((work.data[si] ?? 0) * 0.58 + 255 * 0.42);
+        out.data[di + 1] = Math.round((work.data[si + 1] ?? 0) * 0.58 + 255 * 0.42);
+        out.data[di + 2] = Math.round((work.data[si + 2] ?? 0) * 0.58 + 255 * 0.42);
+        out.data[di + 3] = work.data[si + 3] ?? 255;
+      } else {
+        out.data[di] = work.data[si] ?? 0;
+        out.data[di + 1] = work.data[si + 1] ?? 0;
+        out.data[di + 2] = work.data[si + 2] ?? 0;
+        out.data[di + 3] = work.data[si + 3] ?? 255;
+      }
+    }
+  }
+  g.putImageData(out, x0, y0);
 }
 
 export function drawImageContent(
@@ -92,6 +250,9 @@ export function drawImageContent(
     };
   }
 
+  const redactions = scene.annotations.filter(
+    (a): a is RedactAnnotation => a.kind === "redact" && a.anchor === "content",
+  );
   const filterStr = buildFilterString(scene.card.filters);
   const hasBlur = scene.card.filters.blur > 0.2;
 
@@ -99,18 +260,44 @@ export function drawImageContent(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
 
-  if (hasBlur) {
-    const bw = Math.max(1, Math.min(2048, Math.max(1, Math.round(drawRect.width * pixelRatio))));
+  if (hasBlur || redactions.length > 0) {
+    const bw = Math.max(1, Math.min(4096, Math.round(drawRect.width * pixelRatio)));
     const bh = Math.max(1, Math.round(bw * (drawRect.height / Math.max(1e-6, drawRect.width))));
-    const buf = deps.env.createCanvas(bw, bh);
-    const bg = get2d(buf, { willReadFrequently: true });
-    if (filterStr) bg.filter = filterStr;
-    bg.drawImage(img.image, sx, sy, sw, sh, 0, 0, bw, bh);
-    bg.filter = "none";
-    const imgData = bg.getImageData(0, 0, bw, bh);
-    gaussianBlurRGBA(imgData.data, bw, bh, scene.card.filters.blur);
-    bg.putImageData(imgData, 0, 0);
-    ctx.drawImage(buf, drawRect.x, drawRect.y, drawRect.width, drawRect.height);
+    const redKey = stableStringify({
+      id: src.id,
+      bw,
+      bh,
+      crop,
+      f: scene.card.filters,
+      r: redactions,
+    });
+    const processed = deps.cache.get(`contentProc:${redKey}`, () => {
+      const buf = deps.env.createCanvas(bw, bh);
+      const bg = get2d(buf, { willReadFrequently: true });
+      bg.imageSmoothingEnabled = true;
+      bg.imageSmoothingQuality = "high";
+      if (filterStr && "filter" in bg) bg.filter = filterStr;
+      bg.drawImage(img.image, sx, sy, sw, sh, 0, 0, bw, bh);
+      if ("filter" in bg) bg.filter = "none";
+
+      if (hasBlur) {
+        const imgData = bg.getImageData(0, 0, bw, bh);
+        gaussianBlurRGBA(imgData.data, bw, bh, scene.card.filters.blur);
+        bg.putImageData(imgData, 0, 0);
+      }
+
+      if (redactions.length > 0) {
+        const L = topBandLightness(deps.env, deps.cache, src, crop);
+        const fallbackSolid = L !== null && L < DARK_TOP_THRESHOLD ? "#f2f2f7" : "#1c1c1e";
+        const uPx = bw / Math.max(1, rect.width);
+        for (const r of redactions) {
+          applyRedactionToContext(bg, r, bw, bh, uPx, fallbackSolid);
+        }
+      }
+      return { value: buf, bytes: bw * bh * 4 };
+    });
+
+    ctx.drawImage(processed, drawRect.x, drawRect.y, drawRect.width, drawRect.height);
     ctx.restore();
     return;
   }

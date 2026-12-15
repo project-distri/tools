@@ -28,6 +28,7 @@ import {
 } from "../math/matrix";
 import { resolveShadowLayers } from "../presets/shadows";
 import type { CanvasAnchor, CropRect, ImageContent, Scene } from "../scene/types";
+import { type CaptionLayout, captionActive, captionLayout } from "./caption";
 
 export const CONTENT_UNITS = 1000;
 export const REFERENCE_ASPECT_CAP = 1.8;
@@ -59,6 +60,7 @@ export interface SceneLayout {
   perspective: boolean;
   cardQuad: [Point, Point, Point, Point];
   contentPixels: Size;
+  caption?: CaptionLayout;
 }
 
 export function referenceSide(px: Size): number {
@@ -367,6 +369,66 @@ export function compose(scene: Scene, bw: number, bh: number, drop = 0): Composi
 }
 
 export function computeLayout(scene: Scene, assetSize: Size | null): SceneLayout {
+  if (!captionActive(scene)) return computeLayoutBase(scene, assetSize);
+  const { caption: spec, ...rest } = scene;
+  const plain: Scene = rest;
+  const first0 = computeLayoutBase(plain, assetSize);
+  const W = first0.canvas.width;
+  const H0 = first0.canvas.height;
+  const cap = captionLayout(spec!, W, H0);
+  const top = Math.round(cap.height);
+
+  const shiftLayout = (l: SceneLayout, canvasSize: Size, dy: number, c: CaptionLayout): SceneLayout => {
+    const cardToCanvas = multiply(translation(0, dy), l.cardToCanvas);
+    return {
+      ...l,
+      canvas: canvasSize,
+      cardToCanvas,
+      canvasToCard: invert(cardToCanvas),
+      cardQuad: l.cardQuad.map((p) => ({ x: p.x, y: p.y + dy })) as SceneLayout["cardQuad"],
+      caption: c,
+    };
+  };
+
+  if (plain.canvas.size.kind === "auto") {
+    return shiftLayout(first0, { width: W, height: H0 + top }, top, cap);
+  }
+
+  const regionH = Math.max(1, H0 - top);
+  const region: Scene = {
+    ...plain,
+    canvas: { ...plain.canvas, size: { kind: "fixed", width: W, height: regionH } },
+  };
+  const inner = computeLayoutBase(region, assetSize);
+  const ys = inner.cardQuad.map((p) => p.y);
+  const t0 = Math.min(...ys);
+  const b0 = Math.max(...ys);
+  const first = cap.blocks[0];
+  const last = cap.blocks[cap.blocks.length - 1];
+  const centred = (plain.canvas.anchor ?? "center") === "center";
+  if (centred && first && last && t0 >= 0 && b0 <= regionH) {
+    const y0 = first.box.y;
+    const tb = last.box.y + last.box.height;
+    const mg = Math.min(W, H0) * 0.07;
+    const e = (2 * top + t0 + b0 - tb - H0 + y0 - mg) / 2;
+    const d = H0 - top - b0 + e - y0;
+    if (d > 0 && top - e + b0 <= H0 && top - e + t0 >= tb + d) {
+      const dd = Math.round(d);
+      const moved: CaptionLayout = {
+        ...cap,
+        blocks: cap.blocks.map((bl) => ({
+          ...bl,
+          box: { ...bl.box, y: bl.box.y + dd },
+          lines: bl.lines.map((ln) => ({ ...ln, y: ln.y + dd })),
+        })),
+      };
+      return shiftLayout(inner, { width: W, height: H0 }, top - Math.round(e), moved);
+    }
+  }
+  return shiftLayout(inner, { width: W, height: H0 }, top, cap);
+}
+
+function computeLayoutBase(scene: Scene, assetSize: Size | null): SceneLayout {
   const contentPx = contentPixelSize(scene, assetSize);
   const card = computeCardGeometry(scene, contentPx);
   const { tilt, transform } = scene.card;
