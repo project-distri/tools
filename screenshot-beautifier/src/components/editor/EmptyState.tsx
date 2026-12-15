@@ -1,0 +1,130 @@
+/**
+ * Warm Fanned EmptyState & File Pickers
+ * Ported closely from ShotCandy's EmptyState (MIT License, Copyright 2026 Bilal Tahir).
+ */
+import { useEffect, useState } from "react";
+import { Code2, ImagePlus, MessageSquareQuote, ShieldCheck, Smartphone } from "lucide-react";
+import { ACCEPT_ATTRIBUTE, ACCEPT_IMAGES } from "../../engine/input/input";
+import { useStudioStore } from "../../state/store";
+
+export function openFilesPicker(onFiles: (files: File[]) => void, accept = ACCEPT_IMAGES): void {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = accept;
+  input.multiple = true;
+  input.onchange = () => {
+    const list = Array.from(input.files ?? []);
+    if (list.length) onFiles(list);
+  };
+  input.click();
+}
+
+const SAMPLES: readonly {
+  id: "sample-dashboard-light" | "sample-mobile-habits" | "sample-terminal-code";
+  label: string;
+}[] = [
+  { id: "sample-dashboard-light", label: "Try dashboard sample" },
+  { id: "sample-mobile-habits", label: "Try mobile sample" },
+  { id: "sample-terminal-code", label: "Try terminal sample" },
+];
+
+export function EmptyState() {
+  const importFiles = useStudioStore((s) => s.importFiles);
+  const loadSample = useStudioStore((s) => s.loadSample);
+  const setMode = useStudioStore((s) => s.setMode);
+  const dragActive = useStudioStore((s) => s.dragActive);
+  const importing = useStudioStore((s) => s.importing);
+
+  const [isMac, setIsMac] = useState(true);
+  useEffect(() => {
+    setIsMac(typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform));
+  }, []);
+
+  return (
+    <div className="empty-wrap">
+      <div
+        className="paste-card"
+        style={{
+          opacity: dragActive ? 0.28 : 1,
+          transform: dragActive ? "scale(0.97)" : "scale(1)",
+          transition: "opacity 160ms, transform 160ms",
+        }}
+      >
+        <div className="fan" aria-hidden="true">
+          <div className="f f1">
+            <img src="./empty/fan-mint.webp" alt="" width={170} height={117} />
+          </div>
+          <div className="f f3">
+            <img src="./empty/fan-midnight.webp" alt="" width={170} height={117} />
+          </div>
+          <div className="f f2">
+            <img src="./empty/fan-phone.webp" alt="" width={170} height={117} />
+          </div>
+        </div>
+
+        <h1>Drop a screenshot here</h1>
+        <p className="lede">
+          Frame, tilt in 3D, redact secrets, and export 4K graphics in seconds.
+        </p>
+
+        <div className="keys">
+          <kbd className="kbd-lg">{isMac ? "⌘" : "Ctrl"}</kbd>
+          <span className="text-lg font-bold" style={{ color: "var(--sc-ink-3)" }}>
+            +
+          </span>
+          <kbd className="kbd-lg">V</kbd>
+          <span className="or">
+            Paste right from
+            <br />
+            your clipboard
+          </span>
+        </div>
+
+        <div className="row">
+          <button
+            type="button"
+            className="btn btn-primary btn-lg"
+            disabled={importing}
+            onClick={() => openFilesPicker((files) => void importFiles(files), ACCEPT_ATTRIBUTE)}
+          >
+            <ImagePlus size={16} />
+            {importing ? "Loading..." : "Choose image"}
+          </button>
+
+          <span className="text-xs font-semibold ml-1" style={{ color: "var(--sc-ink-3)" }}>
+            or try:
+          </span>
+
+          {SAMPLES.map((sample) => (
+            <button
+              key={sample.id}
+              type="button"
+              className="sample-thumb"
+              title={sample.label}
+              aria-label={sample.label}
+              style={{ backgroundImage: `url(./samples/thumbs/${sample.id}.webp)` }}
+              onClick={() => void loadSample(sample.id)}
+            />
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
+          <button type="button" className="chip soft" onClick={() => setMode("code")}>
+            <Code2 size={13} /> Code image
+          </button>
+          <button type="button" className="chip soft" onClick={() => setMode("post")}>
+            <MessageSquareQuote size={13} /> Post card
+          </button>
+          <button type="button" className="chip soft" onClick={() => setMode("appstore")}>
+            <Smartphone size={13} /> App Store set
+          </button>
+        </div>
+
+        <div className="privacy-pill">
+          <ShieldCheck size={14} style={{ color: "var(--sc-success)" }} />
+          <span>100% private — your screenshots never leave your browser.</span>
+        </div>
+      </div>
+    </div>
+  );
+}
