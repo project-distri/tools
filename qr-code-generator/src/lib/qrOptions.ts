@@ -1,6 +1,7 @@
 import type { Options } from 'qr-code-styling';
 import type { MarginPreset, QrStyleConfig } from '../types/qr';
 import { createSampleCenterLogoDataUrl } from './logoLoader';
+import { resolveEffectiveEcLevel } from './matrixAnalyzer';
 
 export function getMarginPixels(preset: MarginPreset, sizePx: number): number {
   const ratio = preset === 'compact' ? 0.025 : preset === 'print' ? 0.075 : 0.045;
@@ -24,7 +25,7 @@ export function buildQrStylingOptions(
     centerImage = createSampleCenterLogoDataUrl(style.fgColor);
   }
 
-  const hasLogo = Boolean(centerImage);
+  const resolvedEc = resolveEffectiveEcLevel(style.ecLevel, style);
   const gradient = style.fgGradientEnabled
     ? {
         type: 'linear' as const,
@@ -44,7 +45,7 @@ export function buildQrStylingOptions(
     data: encodedData,
     image: centerImage,
     qrOptions: {
-      errorCorrectionLevel: hasLogo ? 'H' : 'M',
+      errorCorrectionLevel: resolvedEc,
     },
     imageOptions: {
       hideBackgroundDots: true,

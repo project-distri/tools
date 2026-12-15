@@ -1,4 +1,16 @@
+/**
+ * @module types/qr
+ * Domain Type Definitions for Never-Expiring Static QR & Photo QR Studio.
+ */
 import type { CornerDotType, CornerSquareType, DotType } from 'qr-code-styling';
+
+export type QrRenderMode = 'classic' | 'photo';
+
+export type QrErrorCorrectionSetting = 'auto' | 'L' | 'M' | 'Q' | 'H';
+
+export type ResolvedEcLevel = 'L' | 'M' | 'Q' | 'H';
+
+export type HalftoneDotShape = 'dot' | 'rounded' | 'square';
 
 export type LogoMode = 'none' | 'sample' | 'uploaded';
 
@@ -19,6 +31,8 @@ export interface UtmConfig {
 }
 
 export interface QrStyleConfig {
+  renderMode: QrRenderMode;
+  ecLevel: QrErrorCorrectionSetting;
   fgColor: string;
   fgGradientEnabled: boolean;
   fgColor2: string;
@@ -28,8 +42,16 @@ export interface QrStyleConfig {
   cornerDotType: CornerDotType;
   logoMode: LogoMode;
   uploadedLogoDataUrl: string;
-  logoScale: number; // 0.22 to 0.4
+  logoScale: number; // 0.20 to 0.40
   marginPreset: MarginPreset;
+  // Photo / Image QR (3x3 Submodule Halftoning) controls
+  photoPresetId: string;
+  photoDataUrl: string;
+  photoOpacity: number; // 0.35 to 1.0
+  halftoneDotScale: number; // 0.36 to 0.70
+  halftoneShape: HalftoneDotShape;
+  photoDarkTint: string;
+  photoLightTint: string;
 }
 
 export interface QrToolState {
@@ -47,6 +69,15 @@ export interface ColorPreset {
   fgGradientEnabled: boolean;
   fgColor2: string;
   bgColor: string;
+}
+
+export interface PhotoArtBackdropPreset {
+  id: string;
+  name: string;
+  tagline: string;
+  palette: [string, string, string];
+  suggestedDarkTint: string;
+  suggestedLightTint: string;
 }
 
 export interface UtmSurfacePreset {

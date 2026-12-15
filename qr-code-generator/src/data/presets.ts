@@ -1,5 +1,53 @@
 import type { CornerDotType, CornerSquareType, DotType } from 'qr-code-styling';
-import type { ColorPreset, QrToolState, UtmSurfacePreset } from '../types/qr';
+import type {
+  ColorPreset,
+  PhotoArtBackdropPreset,
+  QrToolState,
+  UtmSurfacePreset,
+} from '../types/qr';
+
+export const PHOTO_ART_BACKDROPS: PhotoArtBackdropPreset[] = [
+  {
+    id: 'nordic-aurora',
+    name: 'Nordic Aurora',
+    tagline: 'Cobalt twilight & glacier teal glow',
+    palette: ['#0f172a', '#1e3a8a', '#0d9488'],
+    suggestedDarkTint: '#09090b',
+    suggestedLightTint: '#ffffff',
+  },
+  {
+    id: 'sunset-dune',
+    name: 'Sunset Dune',
+    tagline: 'Plum horizon & amber desert light',
+    palette: ['#4c1d95', '#be185d', '#fb923c'],
+    suggestedDarkTint: '#1e1b4b',
+    suggestedLightTint: '#fffbeb',
+  },
+  {
+    id: 'emerald-canopy',
+    name: 'Emerald Canopy',
+    tagline: 'Botanical forest depth & mint highlights',
+    palette: ['#022c22', '#065f46', '#6ee7b7'],
+    suggestedDarkTint: '#022c22',
+    suggestedLightTint: '#f0fdf4',
+  },
+  {
+    id: 'cyber-horizon',
+    name: 'Cyber Horizon',
+    tagline: 'Electric sky & neon magenta beam',
+    palette: ['#09090b', '#1e1b4b', '#db2777'],
+    suggestedDarkTint: '#09090b',
+    suggestedLightTint: '#f8fafc',
+  },
+  {
+    id: 'cherry-blossom',
+    name: 'Blossom Wash',
+    tagline: 'Soft rose petals & pastel warmth',
+    palette: ['#fff1f2', '#fbcfe8', '#f472b6'],
+    suggestedDarkTint: '#4c0519',
+    suggestedLightTint: '#ffffff',
+  },
+];
 
 export const UTM_SURFACE_PRESETS: UtmSurfacePreset[] = [
   {
@@ -131,6 +179,8 @@ export function createInitialToolState(): QrToolState {
       content: '',
     },
     style: {
+      renderMode: 'classic',
+      ecLevel: 'auto',
       fgColor: '#09090b',
       fgGradientEnabled: false,
       fgColor2: '#4f46e5',
@@ -140,8 +190,15 @@ export function createInitialToolState(): QrToolState {
       cornerDotType: 'dot',
       logoMode: 'none',
       uploadedLogoDataUrl: '',
-      logoScale: 0.32,
+      logoScale: 0.3,
       marginPreset: 'standard',
+      photoPresetId: 'nordic-aurora',
+      photoDataUrl: '',
+      photoOpacity: 0.84,
+      halftoneDotScale: 0.6,
+      halftoneShape: 'rounded',
+      photoDarkTint: '#09090b',
+      photoLightTint: '#ffffff',
     },
     exportSize: 1024,
     downloadFilename: 'qr-code',
@@ -159,6 +216,8 @@ export function createExampleToolState(): QrToolState {
       content: 'qr_slide',
     },
     style: {
+      renderMode: 'classic',
+      ecLevel: 'auto',
       fgColor: '#4f46e5',
       fgGradientEnabled: true,
       fgColor2: '#7c3aed',
@@ -168,8 +227,15 @@ export function createExampleToolState(): QrToolState {
       cornerDotType: 'dot',
       logoMode: 'sample',
       uploadedLogoDataUrl: '',
-      logoScale: 0.32,
+      logoScale: 0.3,
       marginPreset: 'standard',
+      photoPresetId: 'nordic-aurora',
+      photoDataUrl: '',
+      photoOpacity: 0.84,
+      halftoneDotScale: 0.6,
+      halftoneShape: 'rounded',
+      photoDarkTint: '#09090b',
+      photoLightTint: '#ffffff',
     },
     exportSize: 1024,
     downloadFilename: 'distridash-slide-qr',
