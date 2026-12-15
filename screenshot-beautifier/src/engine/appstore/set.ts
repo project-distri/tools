@@ -291,6 +291,14 @@ export function reservedTextHeight(set: AppStoreSet): number {
   return Math.max(0, ...set.slides.map((sl) => textBlocks(set, sl, W, H).height));
 }
 
+export function orientationMismatch(
+  set: Pick<AppStoreSet, "landscape">,
+  size: { width: number; height: number },
+): boolean {
+  if (!size.width || !size.height || size.width === size.height) return false;
+  return size.width > size.height !== set.landscape;
+}
+
 export function deviceCrop(set: AppStoreSet, size: { width: number; height: number }): CropRect {
   const tablet = isTabletSet(set.sizePresetId);
   const ratio = (tablet ? 2732 / 2048 : 2796 / 1290) ** (set.landscape ? -1 : 1);

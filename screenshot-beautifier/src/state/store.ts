@@ -66,8 +66,11 @@ import {
   getLoadedAsset,
   hydrateStoredAsset,
   ingestBlobAsset,
+  ingestVideoAsset,
   loadSampleImageAsset,
 } from "./assets";
+import { looksLikeVideo } from "../engine/input/input";
+import { STILL_MOTION_ID } from "../engine/video/clip";
 
 export interface ToastItem {
   id: string;
@@ -784,6 +787,7 @@ export const useStudioStore = create<StudioState>()(
           scene: fresh,
           selection: null,
           activeSampleId: null,
+          motionPlaying: false,
           zoom: "fit",
           panX: 0,
           panY: 0,
@@ -800,6 +804,39 @@ export const useStudioStore = create<StudioState>()(
         if (!list.length) return;
         setState({ importing: true });
         try {
+          if (list.length === 1) {
+            const single = list[0]!;
+            const singleName = single instanceof File ? single.name : sourceName;
+            if (looksLikeVideo({ type: single.type, name: singleName })) {
+              const displayName =
+                (singleName ?? "Screen Recording").replace(/\.[^.]+$/, "") || "Screen Recording";
+              const loaded = await ingestVideoAsset(single, displayName);
+              const clip = loaded.clip!;
+              getState().updateScene((prev) => ({
+                ...prev,
+                content: { kind: "image", assetId: loaded.id, clip },
+                meta: { ...prev.meta, name: displayName },
+                animation: createAnimation(STILL_MOTION_ID, { duration: clip.duration }),
+              }));
+              setState((s) => ({
+                assetsVersion: s.assetsVersion + 1,
+                importing: false,
+                dragActive: false,
+                activeSampleId: null,
+                mode: "motion",
+                motionPlaying: true,
+                zoom: "fit",
+                panX: 0,
+                panY: 0,
+              }));
+              getState().pushToast(
+                `Loaded ${clip.duration.toFixed(1)}s screen recording locally`,
+                "success",
+              );
+              return;
+            }
+          }
+
           const loadedList: { assetId: string; name: string; width: number; height: number }[] = [];
           for (const f of list) {
             const name = f instanceof File ? f.name : sourceName ?? "pasted-screenshot.png";

@@ -10,6 +10,8 @@ import { resolveHardwareAssetUrl, resolveHardwareFrame } from "../engine/frames/
 import { extractPalette } from "../engine/palette/extract";
 import { resolveBuiltinBackgroundUrl } from "../engine/presets/backgrounds";
 import { resolveOverlayAssetUrl } from "../engine/presets/overlays";
+import type { VideoClip } from "../engine/scene/types";
+import { importVideoFile } from "../engine/video/import";
 
 export interface StoredAssetRecord {
   id: string;
@@ -18,6 +20,8 @@ export interface StoredAssetRecord {
   height: number;
   name: string;
   blob: Blob;
+  posterBlob?: Blob;
+  clip?: VideoClip;
   createdAt: number;
 }
 
@@ -26,6 +30,7 @@ export interface LoadedAsset extends StoredAssetRecord {
   bitmap: ImageBitmap | null;
   imgElement: HTMLImageElement | null;
   palette?: EnginePalette;
+  videoBlob?: Blob;
 }
 
 const ASSET_KEY_PREFIX = "distri-studio:asset:";
@@ -45,6 +50,11 @@ function revokeAssetUrl(entry: LoadedAsset | undefined): void {
 export function getLoadedAsset(id: string | null | undefined): LoadedAsset | undefined {
   if (!id) return undefined;
   return registry.get(id);
+}
+
+export function getVideoBlob(id: string | null | undefined): Blob | undefined {
+  if (!id) return undefined;
+  return registry.get(id)?.videoBlob;
 }
 
 export function clearMemoryAssets(): void {
@@ -170,6 +180,61 @@ export async function ingestBlobAsset(
 }
 
 /** Restore an asset previously saved by id from IndexedDB into memory. */
+/**
+ * Probe and ingest an `.mp4`, `.mov`, or `.webm` screen recording via `mediabunny`,
+ * cache its decoded poster image + `VideoClip` bounds, and persist to IndexedDB.
+ */
+export async function ingestVideoAsset(
+  input: Blob,
+  name = "Screen Recording",
+): Promise<LoadedAsset> {
+  const meta = await importVideoFile(input);
+  const existing = registry.get(meta.id);
+  if (existing) return existing;
+
+  const { width, height, bitmap, imgElement } = await decodeDimensions(meta.posterBlob);
+  const objectUrl = URL.createObjectURL(meta.posterBlob);
+  const palette = extractPaletteFromImage(bitmap ?? imgElement, width, height);
+  const record: LoadedAsset = {
+    id: meta.id,
+    mime: meta.mime,
+    width: meta.width || width,
+    height: meta.height || height,
+    name,
+    blob: meta.blob,
+    posterBlob: meta.posterBlob,
+    clip: meta.clip,
+    videoBlob: meta.blob,
+    createdAt: Date.now(),
+    objectUrl,
+    bitmap,
+    imgElement,
+    palette,
+  };
+
+  registry.set(meta.id, record);
+
+  if (typeof indexedDB !== "undefined") {
+    try {
+      await set(`${ASSET_KEY_PREFIX}${meta.id}`, {
+        id: record.id,
+        mime: record.mime,
+        width: record.width,
+        height: record.height,
+        name: record.name,
+        blob: record.blob,
+        posterBlob: record.posterBlob,
+        clip: record.clip,
+        createdAt: record.createdAt,
+      } satisfies StoredAssetRecord);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  return record;
+}
+
 export async function hydrateStoredAsset(id: string): Promise<LoadedAsset | undefined> {
   const mem = registry.get(id);
   if (mem) return mem;
@@ -178,15 +243,18 @@ export async function hydrateStoredAsset(id: string): Promise<LoadedAsset | unde
   try {
     const rec = await get<StoredAssetRecord>(`${ASSET_KEY_PREFIX}${id}`);
     if (!rec?.blob) return undefined;
-    const { width, height, bitmap, imgElement } = await decodeDimensions(rec.blob);
+    const isVideo = Boolean(rec.posterBlob);
+    const visualBlob = rec.posterBlob ?? rec.blob;
+    const { width, height, bitmap, imgElement } = await decodeDimensions(visualBlob);
     const loaded: LoadedAsset = {
       ...rec,
-      width,
-      height,
-      objectUrl: URL.createObjectURL(rec.blob),
+      width: isVideo ? rec.width || width : width,
+      height: isVideo ? rec.height || height : height,
+      objectUrl: URL.createObjectURL(visualBlob),
       bitmap,
       imgElement,
       palette: extractPaletteFromImage(bitmap ?? imgElement, width, height),
+      ...(isVideo ? { videoBlob: rec.blob } : {}),
     };
     registry.set(id, loaded);
     return loaded;
@@ -272,6 +340,7 @@ export function getEngineAssetResolver(): AssetResolver {
         height: user.height,
         images: [{ image: img, width: user.width, height: user.height }],
         palette: user.palette,
+        ...(user.videoBlob ? { video: { blob: user.videoBlob } } : {}),
       };
     },
   };

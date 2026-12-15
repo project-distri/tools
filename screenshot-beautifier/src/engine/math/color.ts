@@ -92,6 +92,10 @@ export function toHex(c: RGBA): string {
   return a === 255 ? base : `${base}${a.toString(16).padStart(2, "0")}`;
 }
 
+export function normalizeColor(input: string): string {
+  return toHex(parseColor(input));
+}
+
 export function toCss(color: string | RGBA, alpha = 1): string {
   const c = typeof color === "string" ? parseColor(color) : color;
   const a = clamp01(c.a * alpha);

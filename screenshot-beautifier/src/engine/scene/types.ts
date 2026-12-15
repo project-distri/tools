@@ -245,6 +245,19 @@ export interface CropRect {
   height: number;
 }
 
+export interface VideoClip {
+  /** Total source video duration in seconds. */
+  duration: number;
+  /** Trim in-point in seconds. */
+  start: number;
+  /** Trim out-point in seconds. */
+  end: number;
+  /** Whether the source video contains an audio track. */
+  audio: boolean;
+  /** User mute toggle during playback and MP4/WebM export. */
+  muted: boolean;
+}
+
 export interface ImageContent {
   kind: "image";
   assetId: string | null;
@@ -255,6 +268,8 @@ export interface ImageContent {
   sampling?: "auto" | "pixel" | "smooth";
   widthHint?: number;
   heightHint?: number;
+  /** Present when `assetId` backs an imported screen recording (.mp4/.mov/.webm). */
+  clip?: VideoClip;
 }
 
 /**

@@ -6,6 +6,7 @@
  */
 import { useState } from "react";
 import {
+  Crop,
   ExternalLink,
   ImagePlus,
   Layers,
@@ -17,6 +18,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { HARDWARE_MOCKUPS, isHardwareFrameId } from "../../engine/frames/hardware";
+import { ACCEPT_ATTRIBUTE } from "../../engine/input/input";
 import { generateBeautifyLooks } from "../../engine/palette/beautify";
 import { NEUTRAL_PALETTE, suggestMixed } from "../../engine/palette/suggest";
 import { ALL_BACKGROUNDS, type BackgroundCategory } from "../../engine/presets/backgrounds";
@@ -25,7 +27,7 @@ import { SHADOW_PRESETS } from "../../engine/presets/shadows";
 import { STYLE_PRESETS } from "../../engine/presets/styles";
 import { DEFAULT_FILTERS, DEFAULT_PATTERN } from "../../engine/scene/defaults";
 import type { CanvasAnchor, CanvasFit, FrameTheme, LeftRailTab } from "../../engine/scene/types";
-import { getEngineAssetResolver } from "../../state/assets";
+import { getEngineAssetResolver, ingestBlobAsset } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { CandySlider, SectionTray, Segmented } from "../ui/Controls";
 import { StyleThumb } from "../ui/StyleThumb";
@@ -36,7 +38,9 @@ import { AnnotationInspectorTray, CaptionTray } from "./AnnotationInspector";
 import { AppStoreInspector } from "./AppStoreInspector";
 import { BatchRail } from "./BatchRail";
 import { CodeInspector } from "./CodeInspector";
+import { CropModal } from "./CropModal";
 import { openFilesPicker } from "./EmptyState";
+import { GradientEditor } from "./GradientEditor";
 import { MotionInspector } from "./MotionInspector";
 import { PostInspector } from "./PostInspector";
 import { ScreensTray } from "./ScreensTray";
@@ -100,6 +104,7 @@ export function LeftRailContent() {
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const [bgCat, setBgCat] = useState<BackgroundCategory>("gradient");
+  const [cropOpen, setCropOpen] = useState(false);
   const [frameGroup, setFrameGroup] = useState<FrameGroup>(() => {
     const id = scene.card.frame.id;
     if (isHardwareFrameId(id)) return "hardware";
@@ -154,15 +159,29 @@ export function LeftRailContent() {
                   <SectionTray
                     title="Screenshot Source"
                     right={
-                      <button
-                        type="button"
-                        className="text-xs font-semibold inline-flex items-center gap-1"
-                        style={{ color: "var(--sc-accent-text)" }}
-                        onClick={() => openFilesPicker((files) => void importFiles(files))}
-                      >
-                        <ImagePlus size={13} />
-                        {hasImage ? "Replace" : "Upload"}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {hasImage && (
+                          <button
+                            type="button"
+                            className="text-xs font-semibold inline-flex items-center gap-1"
+                            style={{ color: "var(--sc-ink-2)" }}
+                            onClick={() => setCropOpen(true)}
+                            title="Crop screenshot manually"
+                          >
+                            <Crop size={12} />
+                            Crop
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="text-xs font-semibold inline-flex items-center gap-1"
+                          style={{ color: "var(--sc-accent-text)" }}
+                          onClick={() => openFilesPicker((files) => void importFiles(files), ACCEPT_ATTRIBUTE)}
+                        >
+                          <ImagePlus size={13} />
+                          {hasImage ? "Replace" : "Upload"}
+                        </button>
+                      </div>
                     }
                   >
                     <p className="text-xs truncate" style={{ color: "var(--sc-ink-2)" }}>
@@ -1032,6 +1051,69 @@ export function LeftRailContent() {
                     );
                   })}
                 </div>
+
+                {/* Custom Background Image Wallpaper Upload */}
+                <div className="mt-3 pt-2.5 border-t flex items-center justify-between gap-2" style={{ borderColor: "var(--sc-line)" }}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openFilesPicker(async (files) => {
+                        const f = files[0];
+                        if (!f) return;
+                        try {
+                          const loaded = await ingestBlobAsset(f, f.name);
+                          setSceneField(["background", "fill"], {
+                            kind: "image",
+                            assetId: loaded.id,
+                            fit: "cover",
+                          });
+                          useStudioStore.setState((s) => ({ assetsVersion: s.assetsVersion + 1 }));
+                          pushToast("Applied custom background image", "success");
+                        } catch (err) {
+                          pushToast(
+                            err instanceof Error ? err.message : "Could not load wallpaper image.",
+                            "danger",
+                          );
+                        }
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors hover:border-rose-400"
+                    style={{
+                      background: "var(--sc-well)",
+                      borderColor: "var(--sc-line-strong)",
+                      color: "var(--sc-ink)",
+                    }}
+                  >
+                    <ImagePlus size={12} />
+                    Custom Wallpaper…
+                  </button>
+                  {scene.background.fill.kind === "image" && (
+                    <div className="flex items-center gap-1">
+                      {(["cover", "contain"] as const).map((fitMode) => {
+                        const curFit =
+                          scene.background.fill.kind === "image" ? scene.background.fill.fit ?? "cover" : "cover";
+                        return (
+                          <button
+                            key={fitMode}
+                            type="button"
+                            onClick={() => setSceneField(["background", "fill", "fit"], fitMode)}
+                            className="px-2 py-1 rounded-md text-[10px] font-semibold capitalize"
+                            style={{
+                              background: curFit === fitMode ? "var(--sc-ink)" : "var(--sc-well)",
+                              color: curFit === fitMode ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                            }}
+                          >
+                            {fitMode}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </SectionTray>
+
+              <SectionTray title="Custom Gradient & Mesh" defaultOpen={false}>
+                <GradientEditor fill={scene.background.fill} palette={activePalette} />
               </SectionTray>
 
               <SectionTray title="Grain, Texture & Pattern">
@@ -1439,17 +1521,93 @@ export function LeftRailContent() {
               </SectionTray>
 
               <SectionTray title="Export Credit">
-                <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
-                  <span style={{ color: "var(--sc-ink-2)" }}>Show subtle corner link</span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(scene.canvas.watermark?.enabled)}
-                    onChange={(e) =>
-                      setSceneField(["canvas", "watermark", "enabled"], e.target.checked)
-                    }
-                    className="accent-rose-500 w-4 h-4"
-                  />
-                </label>
+                <div className="space-y-2.5">
+                  <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
+                    <span style={{ color: "var(--sc-ink-2)" }}>Show subtle corner link</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(scene.canvas.watermark?.enabled)}
+                      onChange={(e) =>
+                        setSceneField(["canvas", "watermark", "enabled"], e.target.checked)
+                      }
+                      className="accent-rose-500 w-4 h-4"
+                    />
+                  </label>
+
+                  {scene.canvas.watermark?.enabled && (
+                    <div className="space-y-2 pt-1.5 border-t" style={{ borderColor: "var(--sc-line)" }}>
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-medium" style={{ color: "var(--sc-ink-3)" }}>
+                          Corner Label
+                        </span>
+                        <input
+                          type="text"
+                          value={scene.canvas.watermark.text ?? "distridash.com/tools"}
+                          onChange={(e) =>
+                            setSceneField(["canvas", "watermark", "text"], e.target.value, {
+                              coalesce: "wm-text",
+                            })
+                          }
+                          placeholder="distridash.com"
+                          className="w-full rounded-lg border px-2.5 py-1 text-xs"
+                          style={{
+                            background: "var(--sc-well)",
+                            borderColor: "var(--sc-line)",
+                            color: "var(--sc-ink)",
+                          }}
+                        />
+                      </label>
+
+                      <div>
+                        <div className="text-[10px] font-medium mb-1" style={{ color: "var(--sc-ink-3)" }}>
+                          Corner Position
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              { id: "top-left", label: "Top Left" },
+                              { id: "top-right", label: "Top Right" },
+                              { id: "bottom-left", label: "Bottom Left" },
+                              { id: "bottom-right", label: "Bottom Right" },
+                            ] as const
+                          ).map((pos) => {
+                            const active = (scene.canvas.watermark?.position ?? "bottom-right") === pos.id;
+                            return (
+                              <button
+                                key={pos.id}
+                                type="button"
+                                onClick={() =>
+                                  setSceneField(["canvas", "watermark", "position"], pos.id)
+                                }
+                                className="py-1 px-2 rounded-md text-[10.5px] font-semibold"
+                                style={{
+                                  background: active ? "var(--sc-ink)" : "var(--sc-well)",
+                                  color: active ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                                }}
+                              >
+                                {pos.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <CandySlider
+                        label="Opacity"
+                        value={Math.round((scene.canvas.watermark.opacity ?? 0.65) * 100)}
+                        min={15}
+                        max={100}
+                        step={5}
+                        unit="%"
+                        onChange={(v) =>
+                          setSceneField(["canvas", "watermark", "opacity"], v / 100, {
+                            coalesce: "wm-opacity",
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
               </SectionTray>
             </>
           )}
@@ -1457,6 +1615,7 @@ export function LeftRailContent() {
       </div>
 
       {/* Permanent Left-Rail Footer: DistriDash Attribution Card */}
+      <CropModal open={cropOpen} onClose={() => setCropOpen(false)} />
       <div className="left-rail-footer">
         <a
           href="https://distridash.com/?utm_source=tools&utm_medium=screenshot_studio&utm_campaign=left_rail"

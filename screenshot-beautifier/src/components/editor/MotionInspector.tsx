@@ -4,7 +4,7 @@
  * Backdrop Drift, Draw-On Annotation Reveal, or Flip & Settle, scrub/play live
  * on Stage via requestAnimationFrame, and export crisp GIF / MP4 / WebM.
  */
-import { Download, Film, Pause, Play, Sparkles } from "lucide-react";
+import { Download, Film, Pause, Play, Scissors, Sparkles, Upload, Volume2, VolumeX } from "lucide-react";
 import { useState } from "react";
 import {
   type AnimationFormat,
@@ -17,9 +17,17 @@ import { listMotionPresets } from "../../engine/animation/presets";
 import { createAnimation } from "../../engine/animation/timeline";
 import { supportsVideoEncoding } from "../../engine/animation/video";
 import { triggerBlobDownload } from "../../engine/export/export";
+import { ACCEPTED_VIDEO_MIME } from "../../engine/input/input";
+import {
+  clipLength,
+  formatClipTime,
+  sceneClip,
+  trimClip,
+} from "../../engine/video/clip";
 import type { MotionEasing, MotionLoop } from "../../engine/scene/types";
 import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
+import { openFilesPicker } from "./EmptyState";
 import { CandySlider } from "../ui/Controls";
 
 function formatBytes(bytes: number): string {
@@ -32,6 +40,8 @@ export function MotionInspector() {
   const motionPlaying = useStudioStore((s) => s.motionPlaying);
   const setMotionPlaying = useStudioStore((s) => s.setMotionPlaying);
   const updateAnimation = useStudioStore((s) => s.updateAnimation);
+  const setSceneField = useStudioStore((s) => s.setSceneField);
+  const importFiles = useStudioStore((s) => s.importFiles);
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const [format, setFormat] = useState<AnimationFormat>("gif");
@@ -42,6 +52,8 @@ export function MotionInspector() {
   const presets = listMotionPresets();
   const anim = scene.animation ?? createAnimation("reveal");
   const activePreset = presets.find((p) => p.id === anim.preset) ?? presets[0]!;
+  const clip = sceneClip(scene);
+  const videoAccept = [...ACCEPTED_VIDEO_MIME, ".mov", ".mp4", ".webm"].join(",");
   const assets = getEngineAssetResolver();
   const plan = planAnimation(
     { ...scene, animation: anim },
@@ -102,6 +114,76 @@ export function MotionInspector() {
         </button>
       </div>
 
+      {/* Screen Recording Upload & Non-Destructive Trim */}
+      {clip ? (
+        <div
+          className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/50"
+          data-testid="video-trim-panel"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200">
+              <Scissors className="h-3.5 w-3.5 text-rose-500" />
+              Video Trim · {formatClipTime(clipLength(clip))}
+            </span>
+            <button
+              type="button"
+              onClick={() => openFilesPicker((files) => void importFiles(files), videoAccept)}
+              className="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400"
+            >
+              Replace Video
+            </button>
+          </div>
+          <CandySlider
+            label="Trim In"
+            value={Math.round(clip.start * 10) / 10}
+            min={0}
+            max={Math.max(0.1, Math.round((clip.end - 0.2) * 10) / 10)}
+            step={0.1}
+            unit="s"
+            onChange={(v) =>
+              setSceneField(["content", "clip"], trimClip(clip, { start: v }), {
+                coalesce: "video:trim",
+              })
+            }
+          />
+          <CandySlider
+            label="Trim Out"
+            value={Math.round(clip.end * 10) / 10}
+            min={Math.min(clip.duration, Math.round((clip.start + 0.2) * 10) / 10)}
+            max={Math.max(0.2, Math.round(clip.duration * 10) / 10)}
+            step={0.1}
+            unit="s"
+            onChange={(v) =>
+              setSceneField(["content", "clip"], trimClip(clip, { end: v }), {
+                coalesce: "video:trim",
+              })
+            }
+          />
+          {clip.audio && (
+            <button
+              type="button"
+              onClick={() => setSceneField(["content", "clip", "muted"], !clip.muted)}
+              className="flex w-full items-center justify-between rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {clip.muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                {clip.muted ? "Audio Muted" : "Include Audio in MP4/WebM"}
+              </span>
+              <span>{clip.muted ? "Muted" : "On"}</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => openFilesPicker((files) => void importFiles(files), videoAccept)}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-white/70 px-3 py-2 text-xs font-semibold text-zinc-700 transition hover:border-rose-400 hover:text-rose-600 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-200"
+        >
+          <Upload className="h-3.5 w-3.5" />
+          Import Screen Recording (.mp4 / .mov / .webm)
+        </button>
+      )}
+
       {/* Motion Preset Grid */}
       <div className="grid grid-cols-2 gap-1.5">
         {presets.map((p) => {
@@ -129,106 +211,112 @@ export function MotionInspector() {
       </div>
 
       {/* Timing & Easing Controls */}
-      <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/50">
-        <CandySlider
-          label="Duration"
-          value={anim.duration}
-          min={1}
-          max={10}
-          step={0.5}
-          unit="s"
-          onChange={(v) => updateAnimation({ ...anim, duration: v }, "motion:dur")}
-        />
-        <CandySlider
-          label="Intensity"
-          value={anim.intensity}
-          min={0.3}
-          max={1.6}
-          step={0.1}
-          unit="×"
-          onChange={(v) => updateAnimation({ ...anim, intensity: v }, "motion:int")}
-        />
+      {anim.preset === "still" ? (
+        <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 text-[11px] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-400">
+          Timeline locked to trimmed recording length. Pick another motion preset to animate the card entrance.
+        </div>
+      ) : (
+        <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/50">
+          <CandySlider
+            label={clip ? "Intro Motion Duration" : "Duration"}
+            value={anim.duration}
+            min={1}
+            max={10}
+            step={0.5}
+            unit="s"
+            onChange={(v) => updateAnimation({ ...anim, duration: v }, "motion:dur")}
+          />
+          <CandySlider
+            label="Intensity"
+            value={anim.intensity}
+            min={0.3}
+            max={1.6}
+            step={0.1}
+            unit="×"
+            onChange={(v) => updateAnimation({ ...anim, intensity: v }, "motion:int")}
+          />
 
-        {anim.preset === "focus" && (
+          {anim.preset === "focus" && (
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <CandySlider
+                label="Focus X"
+                value={Math.round(anim.focusX * 100)}
+                min={10}
+                max={90}
+                step={2}
+                unit="%"
+                onChange={(v) => updateAnimation({ ...anim, focusX: v / 100 }, "motion:fx")}
+              />
+              <CandySlider
+                label="Focus Y"
+                value={Math.round(anim.focusY * 100)}
+                min={10}
+                max={90}
+                step={2}
+                unit="%"
+                onChange={(v) => updateAnimation({ ...anim, focusY: v / 100 }, "motion:fy")}
+              />
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-2 pt-1">
-            <CandySlider
-              label="Focus X"
-              value={Math.round(anim.focusX * 100)}
-              min={10}
-              max={90}
-              step={2}
-              unit="%"
-              onChange={(v) => updateAnimation({ ...anim, focusX: v / 100 }, "motion:fx")}
-            />
-            <CandySlider
-              label="Focus Y"
-              value={Math.round(anim.focusY * 100)}
-              min={10}
-              max={90}
-              step={2}
-              unit="%"
-              onChange={(v) => updateAnimation({ ...anim, focusY: v / 100 }, "motion:fy")}
-            />
-          </div>
-        )}
+            <label className="block space-y-1">
+              <span className="text-[10px] font-medium text-zinc-500">Easing</span>
+              <select
+                value={anim.easing}
+                disabled={activePreset.periodic}
+                onChange={(e) =>
+                  updateAnimation({ ...anim, easing: e.target.value as MotionEasing })
+                }
+                className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-900 disabled:opacity-50"
+              >
+                {(["smooth", "snappy", "gentle", "bounce", "linear"] as const).map((ez) => (
+                  <option key={ez} value={ez}>
+                    {ez[0]!.toUpperCase() + ez.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-        <div className="grid grid-cols-2 gap-2 pt-1">
-          <label className="block space-y-1">
-            <span className="text-[10px] font-medium text-zinc-500">Easing</span>
-            <select
-              value={anim.easing}
-              disabled={activePreset.periodic}
-              onChange={(e) =>
-                updateAnimation({ ...anim, easing: e.target.value as MotionEasing })
-              }
-              className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-900 disabled:opacity-50"
-            >
-              {(["smooth", "snappy", "gentle", "bounce", "linear"] as const).map((ez) => (
-                <option key={ez} value={ez}>
-                  {ez[0]!.toUpperCase() + ez.slice(1)}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="space-y-1">
-            <span className="text-[10px] font-medium text-zinc-500">Loop Style</span>
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-200/70 p-0.5 dark:bg-zinc-800">
-              {(["once", "boomerang"] as const).map((lp: MotionLoop) => (
-                <button
-                  key={lp}
-                  type="button"
-                  disabled={activePreset.periodic}
-                  onClick={() => updateAnimation({ ...anim, loop: lp })}
-                  className={`rounded-md py-1 text-[10px] font-semibold capitalize disabled:opacity-50 ${
-                    anim.loop === lp
-                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
-                      : "text-zinc-500"
-                  }`}
-                >
-                  {lp === "once" ? "Once" : "Boomerang"}
-                </button>
-              ))}
+            <div className="space-y-1">
+              <span className="text-[10px] font-medium text-zinc-500">Loop Style</span>
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-200/70 p-0.5 dark:bg-zinc-800">
+                {(["once", "boomerang"] as const).map((lp: MotionLoop) => (
+                  <button
+                    key={lp}
+                    type="button"
+                    disabled={activePreset.periodic}
+                    onClick={() => updateAnimation({ ...anim, loop: lp })}
+                    className={`rounded-md py-1 text-[10px] font-semibold capitalize disabled:opacity-50 ${
+                      anim.loop === lp
+                        ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
+                        : "text-zinc-500"
+                    }`}
+                  >
+                    {lp === "once" ? "Once" : "Boomerang"}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={() => updateAnimation({ ...anim, annotations: !anim.annotations })}
-          className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
-            anim.annotations
-              ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
-              : "border-zinc-200 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400"
-          }`}
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5" />
-            Draw-On Annotation Reveal
-          </span>
-          <span>{anim.annotations ? "On" : "Off"}</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => updateAnimation({ ...anim, annotations: !anim.annotations })}
+            className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
+              anim.annotations
+                ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
+                : "border-zinc-200 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400"
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" />
+              Draw-On Annotation Reveal
+            </span>
+            <span>{anim.annotations ? "On" : "Off"}</span>
+          </button>
+        </div>
+      )}
 
       {/* Video / GIF Export Builder */}
       <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/50">

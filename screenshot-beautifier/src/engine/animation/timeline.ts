@@ -9,6 +9,7 @@ import type { Annotation, AnimationSpec, Scene } from "../scene/types";
 import { getEasing, window01 } from "./easing";
 import { getMotionPreset } from "./presets";
 import type { MotionContext, MotionFrame, MotionPreset } from "./types";
+import { isVideoScene, motionTimeInClip } from "../video/clip";
 
 export function createAnimation(presetId: string, prev?: Partial<AnimationSpec>): AnimationSpec {
   const p = getMotionPreset(presetId);
@@ -104,7 +105,8 @@ export function evaluateScene(scene: Scene, t: number, ctx: MotionContext): Scen
   const preset = spec ? getMotionPreset(spec.preset) : undefined;
   if (!spec || !preset) return scene;
   const reference = motionReference(scene, ctx);
-  const frame = motionFrame(spec, preset, t);
+  const tm = isVideoScene(scene) ? motionTimeInClip(spec, preset.periodic, t) : t;
+  const frame = motionFrame(spec, preset, tm);
   let pose = preset.apply(reference, frame, ctx, scene);
   if (spec.annotations && pose.annotations.length) {
     const [a, b] = preset.annotationWindow;

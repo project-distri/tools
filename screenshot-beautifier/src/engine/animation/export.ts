@@ -10,6 +10,8 @@ import type { Scene } from "../scene/types";
 import { type GifColors, PaletteMapper, PaletteSampler } from "./gif";
 import { evaluateFrame, frameCount, gifDelays } from "./timeline";
 import { createVideoSession } from "./video";
+import { isVideoScene, timelineDuration } from "../video/clip";
+import { renderVideoAnimation } from "../video/export";
 import { GIFEncoder } from "gifenc";
 
 export type AnimationFormat = "gif" | "mp4" | "webm";
@@ -54,7 +56,7 @@ export function planAnimation(
   const spec = scene.animation;
   let fps = Math.max(8, Math.min(60, Math.round(options.fps ?? spec?.fps ?? 30)));
   if (options.format === "gif") fps = Math.min(30, fps);
-  const duration = Math.max(0.5, spec?.duration ?? 3.5);
+  const duration = Math.max(0.5, timelineDuration(scene));
   const frames = frameCount(duration, fps);
   const pose0 = evaluateFrame(scene, 0, { assets });
   const rawSize = outputSize(layoutAny(pose0, assets), options.scale);
@@ -89,6 +91,9 @@ export async function exportAnimation(
   assets: AssetResolver,
   options: AnimationExportOptions,
 ): Promise<AnimationExportResult> {
+  if (isVideoScene(scene)) {
+    return renderVideoAnimation(scene, assets, options);
+  }
   const plan = planAnimation(scene, assets, options);
   const env = defaultEnvironment();
   const cache = new RenderCache(64 * 1024 * 1024);

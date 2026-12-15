@@ -110,3 +110,22 @@ export function sampleEdgeColor(
     return { value: hex, bytes: 64 };
   });
 }
+
+export interface SourceAdvice {
+  small: boolean;
+  upscale: number;
+  crisp: boolean;
+  message: string | null;
+}
+
+export function sourceAdvice(size: { width: number; height: number }): SourceAdvice {
+  const long = Math.max(size.width, size.height);
+  if (long >= 1000) return { small: false, upscale: 1, crisp: false, message: null };
+  const upscale = Math.min(8, Math.max(1, Math.ceil(1200 / Math.max(1, long))));
+  return {
+    small: true,
+    upscale,
+    crisp: upscale >= 2,
+    message: `Small image: upscaled ${upscale}× with crisp pixels`,
+  };
+}

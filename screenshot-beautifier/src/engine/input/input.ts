@@ -23,6 +23,7 @@ export type ImportErrorCode =
   | "too-large"
   | "too-long"
   | "decode-failed"
+  | "video-codec"
   | "empty";
 
 export class ImportError extends Error {
@@ -65,6 +66,18 @@ export function sniffImageKind(bytes: Uint8Array): ImageKind {
 }
 
 export type VideoKind = "mp4" | "mov" | "webm";
+
+export const MIME_FOR_VIDEO: Record<VideoKind, string> = {
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+};
+
+export function looksLikeVideo(file: { type?: string; name?: string }): boolean {
+  const mime = (file.type ?? "").toLowerCase();
+  if (mime.startsWith("video/")) return true;
+  return /\.(mp4|mov|m4v|webm)$/i.test(file.name ?? "");
+}
 
 const BMFF_BOXES = ["ftyp", "moov", "mdat", "wide", "free", "skip"];
 

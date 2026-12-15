@@ -10,6 +10,7 @@ import { setIn } from "../scene/patch";
 import type { BackgroundFill, Scene } from "../scene/types";
 import { lerp } from "./easing";
 import type { MotionContext, MotionPreset } from "./types";
+import { STILL_MOTION_ID } from "../video/clip";
 
 const TAU = Math.PI * 2;
 const REGISTRY = new Map<string, MotionPreset>();
@@ -309,4 +310,15 @@ registerMotionPreset({
       shadow: { ...c.shadow, strength: c.shadow.strength * lerp(0.2, 1, Math.min(1, f.u)) },
     }));
   },
+});
+
+registerMotionPreset({
+  id: STILL_MOTION_ID,
+  label: "Static Card",
+  description: "Card holds steady while the trimmed screen recording plays.",
+  periodic: true,
+  annotationWindow: [0, 0.0001],
+  drawsAnnotations: false,
+  defaults: { duration: 3.5, easing: "smooth", loop: "once" },
+  apply: (scene) => scene,
 });

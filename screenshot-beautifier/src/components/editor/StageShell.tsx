@@ -4,20 +4,26 @@
  * so what you see on Stage matches high-DPI PNG/WebP/JPEG exports pixel-for-pixel.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Minus, Plus } from "lucide-react";
+import { Columns3, Maximize2, Minus, Plus } from "lucide-react";
 import { evaluateScene } from "../../engine/animation/timeline";
+import { withVideoFrame } from "../../engine/assets/types";
 import { slideScene } from "../../engine/appstore/set";
 import { codeTokensCacheKey } from "../../engine/code/render";
 import { RenderCache } from "../../engine/render/cache";
 import { layoutAny, renderScene } from "../../engine/render/render";
 import { activeLayout } from "../../engine/scene/layouts";
+import { sceneClip, sourceTime, timelineDuration } from "../../engine/video/clip";
 import { highlightCode, prewarmHighlighter } from "../../lib/code/highlight";
-import { getEngineAssetResolver } from "../../state/assets";
+import { getEngineAssetResolver, getLoadedAsset } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { ActionDock } from "./ActionDock";
 import { AnnotationLayer } from "./AnnotationLayer";
+import { AppStoreBoard } from "./Board";
 import { EmptyState } from "./EmptyState";
 import { ScreensLayer } from "./ScreensLayer";
+import { CodeLineLayer, StageNotes } from "./StageNotes";
+import { StageTimeline } from "./Timeline";
+import { VideoPreviewController } from "./videoPreview";
 
 export function StageShell() {
   const mode = useStudioStore((s) => s.mode);
@@ -38,6 +44,7 @@ export function StageShell() {
   const activeTool = useStudioStore((s) => s.activeTool);
   const setSelection = useStudioStore((s) => s.setSelection);
   const setEditingTextId = useStudioStore((s) => s.setEditingTextId);
+  const setMotionPlaying = useStudioStore((s) => s.setMotionPlaying);
   const updateScene = useStudioStore((s) => s.updateScene);
 
   const stageRef = useRef<HTMLElement>(null);
@@ -49,6 +56,15 @@ export function StageShell() {
   const [boxSize, setBoxSize] = useState({ width: 960, height: 700 });
   const [panning, setPanning] = useState(false);
   const panStart = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const [storeBoardView, setStoreBoardView] = useState(true);
+  const [playTime, setPlayTime] = useState(0);
+  const playTimeRef = useRef(0);
+  const [videoTick, setVideoTick] = useState(0);
+  const [seekTick, setSeekTick] = useState(0);
+  const videoCtrlRef = useRef<VideoPreviewController | null>(null);
+  if (!videoCtrlRef.current && typeof document !== "undefined") {
+    videoCtrlRef.current = new VideoPreviewController(() => setVideoTick((v) => v + 1));
+  }
 
   const hasContent =
     mode === "appstore" ||
@@ -140,10 +156,74 @@ export function StageShell() {
   }, [layout, boxSize]);
 
   const effectiveZoom = zoom === "fit" ? fitScale : zoom;
+  const activeClip = sceneClip(displayScene);
+  const activeVideoAssetId =
+    activeClip && displayScene.content.kind === "image" ? displayScene.content.assetId : null;
+  const totalTimelineDur = timelineDuration(displayScene);
+  const isBoardMode = mode === "appstore" && storeBoardView;
+  const showTimelineBar = hasContent && !isBoardMode && (mode === "motion" || Boolean(activeClip));
+  const shouldAnimate = Boolean(
+    motionPlaying && !isBoardMode && (mode === "motion" || activeClip),
+  );
+
+  // Attach/detach hidden HTML5 <video> element whenever active scene clip changes
+  useEffect(() => {
+    const vc = videoCtrlRef.current;
+    if (!vc) return;
+    if (!activeVideoAssetId || !activeClip) {
+      vc.detach();
+      playTimeRef.current = 0;
+      setPlayTime(0);
+      return;
+    }
+    const rec = getLoadedAsset(activeVideoAssetId);
+    if (!rec?.videoBlob) return;
+    const isNew = vc.currentAssetId !== activeVideoAssetId;
+    vc.attach(activeVideoAssetId, rec.videoBlob, rec.width, rec.height);
+    vc.setMuted(Boolean(activeClip.muted));
+    const maxRel = Math.max(0.2, activeClip.end - activeClip.start);
+    if (isNew || playTimeRef.current > maxRel) {
+      playTimeRef.current = 0;
+      setPlayTime(0);
+    }
+    if (!motionPlaying) {
+      vc.seek(sourceTime(activeClip, playTimeRef.current));
+    }
+  }, [
+    activeVideoAssetId,
+    activeClip,
+    assetsVersion,
+    motionPlaying,
+  ]);
+
+  useEffect(() => {
+    const vc = videoCtrlRef.current;
+    return () => vc?.detach();
+  }, []);
+
+  const handleTimelineSeek = (t: number) => {
+    const clamped = Math.max(0, Math.min(totalTimelineDur, t));
+    playTimeRef.current = clamped;
+    setPlayTime(clamped);
+    setSeekTick((v) => v + 1);
+    if (motionPlaying) setMotionPlaying(false);
+    if (activeClip) {
+      videoCtrlRef.current?.seek(sourceTime(activeClip, clamped));
+    }
+  };
+
+  const handleTogglePlay = () => {
+    if (!motionPlaying && playTimeRef.current >= totalTimelineDur - 0.05) {
+      playTimeRef.current = 0;
+      setPlayTime(0);
+      if (activeClip) videoCtrlRef.current?.seek(sourceTime(activeClip, 0));
+    }
+    setMotionPlaying(!motionPlaying);
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !layout || !hasContent) return;
+    if (!canvas || !layout || !hasContent || isBoardMode) return;
 
     const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
     const cssW = Math.max(1, layout.canvas.width * effectiveZoom);
@@ -161,13 +241,37 @@ export function StageShell() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    if (mode === "motion" && motionPlaying && displayScene.animation) {
+    const frameAssets = (): typeof assets => {
+      if (!activeClip || !activeVideoAssetId || !videoCtrlRef.current) return assets;
+      const vf = videoCtrlRef.current.frame();
+      return vf ? withVideoFrame(assets, activeVideoAssetId, vf, vf.key) : assets;
+    };
+
+    if (shouldAnimate && displayScene.animation) {
       let rafId = 0;
       const startMs = performance.now();
+      const baseT = playTimeRef.current >= totalTimelineDur - 0.02 ? 0 : playTimeRef.current;
+      let lastHudMs = 0;
+      if (activeClip) {
+        videoCtrlRef.current?.play(sourceTime(activeClip, baseT), activeClip.muted);
+      }
+
       const tick = (now: number) => {
-        const t = (now - startMs) / 1000;
-        const pose = evaluateScene(displayScene, t, { assets });
-        renderScene(ctx, pose, assets, {
+        const rawT = baseT + (now - startMs) / 1000;
+        const dur = Math.max(0.2, totalTimelineDur);
+        const loopWrap = rawT >= dur;
+        const t = rawT % dur;
+        if (loopWrap && activeClip) {
+          videoCtrlRef.current?.play(sourceTime(activeClip, 0), activeClip.muted);
+        }
+        playTimeRef.current = t;
+        if (now - lastHudMs > 65) {
+          lastHudMs = now;
+          setPlayTime(t);
+        }
+        const curAssets = frameAssets();
+        const pose = evaluateScene(displayScene, t, { assets: curAssets });
+        renderScene(ctx, pose, curAssets, {
           scale: renderScale,
           cache: cacheRef.current ?? undefined,
           emptySlots: "placeholder",
@@ -175,15 +279,39 @@ export function StageShell() {
         rafId = requestAnimationFrame(tick);
       };
       rafId = requestAnimationFrame(tick);
-      return () => cancelAnimationFrame(rafId);
+      return () => {
+        cancelAnimationFrame(rafId);
+        videoCtrlRef.current?.pause();
+      };
     }
 
-    renderScene(ctx, displayScene, assets, {
+    const pausedAssets = frameAssets();
+    const pausedPose =
+      (mode === "motion" || activeClip) && displayScene.animation && playTimeRef.current > 0
+        ? evaluateScene(displayScene, playTimeRef.current, { assets: pausedAssets })
+        : displayScene;
+    renderScene(ctx, pausedPose, pausedAssets, {
       scale: renderScale,
       cache: cacheRef.current ?? undefined,
       emptySlots: "placeholder",
     });
-  }, [mode, motionPlaying, displayScene, assets, layout, hasContent, effectiveZoom, assetsVersion]);
+  }, [
+    mode,
+    isBoardMode,
+    motionPlaying,
+    shouldAnimate,
+    totalTimelineDur,
+    activeClip,
+    activeVideoAssetId,
+    displayScene,
+    assets,
+    layout,
+    hasContent,
+    effectiveZoom,
+    assetsVersion,
+    seekTick,
+    videoTick,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -226,12 +354,56 @@ export function StageShell() {
     >
       {dragActive && (
         <div className="drop-veil" role="status">
-          <div className="msg">Drop screenshot to frame it</div>
+          <div className="msg">Drop screenshot or screen recording to frame it</div>
+        </div>
+      )}
+
+      <StageNotes />
+
+      {mode === "appstore" && (
+        <div
+          className="pointer-events-auto absolute top-3 right-4 z-25 inline-flex items-center gap-1 rounded-xl border p-1 shadow-md backdrop-blur-md"
+          style={{
+            background: "color-mix(in srgb, var(--sc-surface) 92%, transparent)",
+            borderColor: "var(--sc-line-strong)",
+          }}
+          data-testid="appstore-view-toggle"
+        >
+          <button
+            type="button"
+            onClick={() => setStoreBoardView(true)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+              storeBoardView ? "text-white shadow-sm" : "hover:opacity-80"
+            }`}
+            style={{
+              background: storeBoardView ? "var(--sc-accent)" : "transparent",
+              color: storeBoardView ? "#ffffff" : "var(--sc-ink-2)",
+            }}
+          >
+            <Columns3 size={12} />
+            Panorama Strip
+          </button>
+          <button
+            type="button"
+            onClick={() => setStoreBoardView(false)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+              !storeBoardView ? "text-white shadow-sm" : "hover:opacity-80"
+            }`}
+            style={{
+              background: !storeBoardView ? "var(--sc-accent)" : "transparent",
+              color: !storeBoardView ? "#ffffff" : "var(--sc-ink-2)",
+            }}
+          >
+            <Maximize2 size={12} />
+            Slide #{appStore.activeIndex + 1}
+          </button>
         </div>
       )}
 
       {!hasContent ? (
         <EmptyState />
+      ) : isBoardMode ? (
+        <AppStoreBoard />
       ) : (
         <div
           className="w-full h-full flex items-center justify-center overflow-hidden select-none"
@@ -265,15 +437,26 @@ export function StageShell() {
                 height={layout.canvas.height * effectiveZoom}
               />
             )}
+            {layout && <CodeLineLayer layout={layout} zoom={effectiveZoom} />}
             {layout && <AnnotationLayer geo={{ layout, zoom: effectiveZoom }} containerRef={stageBoxRef} />}
           </div>
         </div>
       )}
 
-      {hasContent && <ActionDock />}
+      {showTimelineBar && (
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-[72px] z-24">
+          <StageTimeline
+            currentTime={playTime}
+            onSeek={handleTimelineSeek}
+            onTogglePlay={handleTogglePlay}
+          />
+        </div>
+      )}
+
+      {hasContent && !isBoardMode && <ActionDock />}
 
       {/* Output Resolution Pill (Bottom-Left of Stage) */}
-      {hasContent && layout && (
+      {hasContent && !isBoardMode && layout && (
         <div
           className="absolute left-4 bottom-4 px-2.5 py-1 rounded-lg mono text-[11px] pointer-events-none"
           style={{
@@ -287,7 +470,7 @@ export function StageShell() {
       )}
 
       {/* Bottom-Right Zoom Pill */}
-      {hasContent && (
+      {hasContent && !isBoardMode && (
         <div className="zoom-pill" aria-label="Canvas zoom controls">
           <button
             type="button"
