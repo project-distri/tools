@@ -451,21 +451,6 @@ export function TopActionBar({
 
         <button
           type="button"
-          onClick={onCopyStyleLink}
-          title="Copy Style Link (#hash presets share cleanly with teammates)"
-          className="studio-focus hidden h-8 items-center gap-1 rounded-md px-2 text-xs font-medium lg:inline-flex"
-          style={{
-            backgroundColor: 'var(--surface-raised)',
-            border: '1px solid var(--border-hairline)',
-            color: styleLinkCopied ? 'var(--status-success)' : 'var(--text-secondary)',
-          }}
-        >
-          <Link2 className="h-3.5 w-3.5" />
-          <span>{styleLinkCopied ? 'Copied!' : 'Style Link'}</span>
-        </button>
-
-        <button
-          type="button"
           disabled={mode === 'batch'}
           onClick={() => {
             setSavePopoverOpen(false);
@@ -737,8 +722,16 @@ export function TopActionBar({
                 </div>
               )}
 
-              <div className="border-t pt-2 text-[11px]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}>
-                Zero watermarks · Posting to X or Reddit?{' '}
+              <div className="flex items-center justify-between border-t pt-2 text-[11px]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}>
+                <button
+                  type="button"
+                  onClick={onCopyStyleLink}
+                  className="inline-flex items-center gap-1 font-medium hover:underline"
+                  style={{ color: styleLinkCopied ? 'var(--status-success)' : 'var(--accent-primary)' }}
+                >
+                  <Link2 className="h-3 w-3" />
+                  <span>{styleLinkCopied ? 'Style Link Copied!' : 'Copy Shareable Style Link'}</span>
+                </button>
                 <a
                   href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screenshot_beautifier"
                   target="_blank"
@@ -746,7 +739,7 @@ export function TopActionBar({
                   className="underline"
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  Track MRR on DistriDash →
+                  Track MRR →
                 </a>
               </div>
             </div>

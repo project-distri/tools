@@ -24,7 +24,7 @@
  *   `-90deg` to align with standard Canvas 2D polar coordinates (`0rad` = rightward).
  */
 import type { BackgroundConfig, VfxOverlayId } from '../types/studio';
-import { hexToRgb } from './analysis';
+import { hexToRgb, relativeLuminance } from './analysis';
 
 /** Module-level singleton noise tile reused across frames to avoid regenerating 65k pixels. */
 let cachedNoiseTile: HTMLCanvasElement | null = null;
@@ -276,9 +276,17 @@ export function drawBackdrop(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Atmospheric stage VFX pass (Light Leak / Spotlight Cone / Horizon Floor Grid / Halftone)
+  // Atmospheric stage VFX pass (adapts smoothly to light vs dark canvas base luminance)
   if (config.vfxOverlay && config.vfxOverlay !== 'none') {
-    drawVfxOverlay(ctx, width, height, config.vfxOverlay, config.vfxIntensity ?? 0.65);
+    const baseHex =
+      config.mode === 'linear'
+        ? config.linearStops[0]?.color ?? config.meshBaseColor
+        : config.mode === 'solid' || config.mode === 'pattern'
+          ? config.solidColor
+          : config.meshBaseColor;
+    const baseRgb = hexToRgb(baseHex);
+    const isLight = relativeLuminance(baseRgb.r, baseRgb.g, baseRgb.b) > 0.44;
+    drawVfxOverlay(ctx, width, height, config.vfxOverlay, config.vfxIntensity ?? 0.65, isLight);
   }
 
   // Anti-banding tileable 256x256 film grain (Section 5.3)
@@ -311,30 +319,31 @@ export function drawVfxOverlay(
   width: number,
   height: number,
   overlay: VfxOverlayId,
-  intensity = 0.65
+  intensity = 0.65,
+  isLightBase = false
 ): void {
   if (overlay === 'none' || intensity <= 0.01) return;
   const k = Math.max(0.05, Math.min(1, intensity));
 
   ctx.save();
   if (overlay === 'light-leak') {
-    ctx.globalCompositeOperation = 'screen';
+    ctx.globalCompositeOperation = isLightBase ? 'multiply' : 'screen';
     const leakA = ctx.createRadialGradient(width * 0.12, height * 0.14, 0, width * 0.12, height * 0.14, width * 0.68);
-    leakA.addColorStop(0, `rgba(251, 146, 60, ${0.42 * k})`);
-    leakA.addColorStop(0.42, `rgba(236, 72, 153, ${0.22 * k})`);
-    leakA.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    leakA.addColorStop(0, isLightBase ? `rgba(253, 186, 116, ${0.22 * k})` : `rgba(251, 146, 60, ${0.42 * k})`);
+    leakA.addColorStop(0.45, isLightBase ? `rgba(244, 114, 182, ${0.1 * k})` : `rgba(236, 72, 153, ${0.2 * k})`);
+    leakA.addColorStop(1, isLightBase ? 'rgba(255, 255, 255, 0)' : 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = leakA;
     ctx.fillRect(0, 0, width, height);
 
     const leakB = ctx.createRadialGradient(width * 0.88, height * 0.82, 0, width * 0.88, height * 0.82, width * 0.56);
-    leakB.addColorStop(0, `rgba(56, 189, 248, ${0.32 * k})`);
-    leakB.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    leakB.addColorStop(0, isLightBase ? `rgba(125, 211, 252, ${0.22 * k})` : `rgba(56, 189, 248, ${0.32 * k})`);
+    leakB.addColorStop(1, isLightBase ? 'rgba(255, 255, 255, 0)' : 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = leakB;
     ctx.fillRect(0, 0, width, height);
   } else if (overlay === 'spotlight-beam') {
-    ctx.globalCompositeOperation = 'screen';
+    ctx.globalCompositeOperation = isLightBase ? 'soft-light' : 'screen';
     const cone = ctx.createLinearGradient(width * 0.25, 0, width * 0.68, height);
-    cone.addColorStop(0, `rgba(255, 255, 255, ${0.34 * k})`);
+    cone.addColorStop(0, isLightBase ? `rgba(255, 255, 255, ${0.65 * k})` : `rgba(255, 255, 255, ${0.28 * k})`);
     cone.addColorStop(0.55, `rgba(186, 230, 253, ${0.14 * k})`);
     cone.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.beginPath();
@@ -352,7 +361,7 @@ export function drawVfxOverlay(
     ctx.rect(0, horizonY, width, height - horizonY);
     ctx.clip();
 
-    ctx.strokeStyle = `rgba(255, 255, 255, ${0.22 * k})`;
+    ctx.strokeStyle = isLightBase ? `rgba(15, 23, 42, ${0.14 * k})` : `rgba(255, 255, 255, ${0.2 * k})`;
     ctx.lineWidth = 1;
     // Perspective radiating depth spokes from vanishing point
     for (let i = -8; i <= 8; i++) {
@@ -372,7 +381,7 @@ export function drawVfxOverlay(
     }
   } else if (overlay === 'halftone') {
     const pitch = Math.max(18, Math.round(Math.min(width, height) * 0.024));
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.22 * k})`;
+    ctx.fillStyle = isLightBase ? `rgba(15, 23, 42, ${0.14 * k})` : `rgba(255, 255, 255, ${0.2 * k})`;
     for (let y = pitch / 2; y < height; y += pitch) {
       for (let x = pitch / 2; x < width; x += pitch) {
         const dx = (x - width / 2) / (width * 0.5);

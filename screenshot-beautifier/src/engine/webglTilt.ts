@@ -71,32 +71,31 @@ uniform vec3 uEdgeColor;
 uniform float uEdgeShade;
 out vec4 outColor;
 
-vec3 acesFilmic(vec3 x) {
-  float a = 2.51;
-  float b = 0.03;
-  float c = 2.43;
-  float d = 0.59;
-  float e = 0.14;
-  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
-
 void main() {
   vec4 texel = texture(uTex, vUv);
-  if (texel.a <= 0.002) {
+  if (texel.a <= 0.004) {
     discard;
   }
   if (uSolidMask > 0.5) {
-    outColor = vec4(uEdgeColor * uEdgeShade, texel.a);
+    // Brushed metallic anisotropic band across X+Y coordinates + slice ambient occlusion
+    float sheenBand = 0.72 + 0.34 * sin((vUv.x * 0.85 + vUv.y * 0.35) * 3.14159 + 0.35);
+    vec3 metal = clamp(uEdgeColor * sheenBand * uEdgeShade, 0.0, 1.0);
+    outColor = vec4(metal * texel.a, texel.a);
     return;
   }
-  vec3 col = texel.rgb;
+  // Un-premultiply color slightly before applying subtle upper-left optical glass glare
+  vec3 col = texel.rgb / max(texel.a, 0.004);
   if (uGlare > 0.001) {
-    float diag = clamp(1.0 - abs((vUv.x * 0.72 + vUv.y * 0.52) - 0.52) * 3.4, 0.0, 1.0);
-    float sheen = pow(diag, 2.2) * uGlare * 0.55;
-    col = mix(col, acesFilmic(col + vec3(sheen)), 0.85);
+    // Crisp soft Fresnel highlight concentrated smoothly in top-left quadrant (preserves deep OLED blacks)
+    float corner = clamp(1.0 - (vUv.x * 0.85 + vUv.y * 1.15), 0.0, 1.0);
+    float spec = pow(corner, 2.1) * (uGlare * 0.24);
+    col = clamp(col + vec3(spec) * (1.0 - col * 0.35), 0.0, 1.0);
   }
-  outColor = vec4(col, texel.a);
+  outColor = vec4(col * texel.a, texel.a);
 }`;
+
+/** Expansion factor around tight subject bounds giving 3D corners full perspective clearance without shrinking the frame. */
+export const WEBGL_TILT_HEADROOM = 1.48;
 
 /**
  * Builds a column-major OpenGL right-handed perspective projection matrix from vertical
@@ -193,19 +192,21 @@ export function renderWebglTiltedQuad(
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
 
-  const w = flatSubjectCanvas.width;
-  const h = flatSubjectCanvas.height;
+  const srcW = Math.max(1, flatSubjectCanvas.width);
+  const srcH = Math.max(1, flatSubjectCanvas.height);
+  const outW = Math.round(srcW * WEBGL_TILT_HEADROOM);
+  const outH = Math.round(srcH * WEBGL_TILT_HEADROOM);
   if (!cachedGlCanvas) {
     cachedGlCanvas = document.createElement('canvas');
   }
-  if (cachedGlCanvas.width !== w || cachedGlCanvas.height !== h) {
-    cachedGlCanvas.width = w;
-    cachedGlCanvas.height = h;
+  if (cachedGlCanvas.width !== outW || cachedGlCanvas.height !== outH) {
+    cachedGlCanvas.width = outW;
+    cachedGlCanvas.height = outH;
   }
 
   const gl = cachedGlCanvas.getContext('webgl2', {
     alpha: true,
-    premultipliedAlpha: false,
+    premultipliedAlpha: true,
     antialias: true,
     preserveDrawingBuffer: true,
   });
@@ -230,14 +231,15 @@ export function renderWebglTiltedQuad(
     cachedProgram = prog;
   }
 
-  gl.viewport(0, 0, w, h);
+  gl.viewport(0, 0, outW, outH);
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT);
   gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  // Premultiplied alpha blending eliminates dark fringe artifacts around curved corners
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-  // Interleaved quad vertices [posX, posY, uvU, uvV] for TRIANGLE_STRIP; Y=+1 maps to UV V=0 (top of canvas)
-  const aspect = w / Math.max(1, h);
+  // Interleaved quad vertices [posX, posY, uvU, uvV] sized to unit half-height * aspect
+  const aspect = srcW / srcH;
   const quadData = new Float32Array([
     -aspect, -1, 0, 1,
      aspect, -1, 1, 1,
@@ -259,8 +261,7 @@ export function renderWebglTiltedQuad(
 
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
-  // Keep straight RGBA alpha so shader discard/blend matches Canvas 2D anti-aliasing
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, flatSubjectCanvas);
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -268,23 +269,21 @@ export function renderWebglTiltedQuad(
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-  // Request anisotropic mip filtering (capped at 8x) so oblique tilted UI text stays legible
+  // Request anisotropic mip filtering (capped at 8x) so oblique tilted UI text stays crisp
   const anisoExt = gl.getExtension('EXT_texture_filter_anisotropic');
   if (anisoExt) {
     const maxAniso = gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number;
     gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, maxAniso || 4));
   }
 
-  // Exact distance `1 / tan(fov/2)` places an unrotated unit-half-height quad flush with viewport top/bottom
-  const fovRad = (32 * Math.PI) / 180;
-  const distToFillHeight = 1 / Math.tan(fovRad / 2);
-  const perspScale = Math.max(0.65, Math.min(1.4, 1400 / Math.max(600, subject.perspective)));
-  // Pull camera gently back proportional to max tilt angle so corners never clip offstage
-  const tiltMargin = (Math.abs(subject.tiltX) + Math.abs(subject.tiltY)) * 0.0085;
-  const zOffset = -distToFillHeight * (1.02 + perspScale * 0.14 + tiltMargin);
+  // Natural 24deg telephoto product camera placed cleanly at WEBGL_TILT_HEADROOM * dist so at 0deg the subject retains 1:1 physical size
+  const baseFov = 24;
+  const perspTweak = Math.max(-5, Math.min(8, ((1400 - subject.perspective) / 800) * 6));
+  const fovRad = ((baseFov + perspTweak) * Math.PI) / 180;
+  const zOffset = -(WEBGL_TILT_HEADROOM / Math.tan(fovRad / 2));
 
-  // Compose Euler rotations in intrinsic Z <- Y <- X order, then push along -Z into camera frustum
-  const proj = createMat4Perspective(fovRad, aspect, 0.1, 100);
+  // Compose Euler rotations in intrinsic Z <- Y <- X order
+  const proj = createMat4Perspective(fovRad, outW / outH, 0.1, 100);
   const rotMat = mulMat4(
     rotZMat4((subject.rotationDeg * Math.PI) / 180),
     mulMat4(rotYMat4((subject.tiltY * Math.PI) / 180), rotXMat4((subject.tiltX * Math.PI) / 180))
@@ -297,12 +296,12 @@ export function renderWebglTiltedQuad(
   const uEdgeColorLoc = gl.getUniformLocation(cachedProgram, 'uEdgeColor');
   const uEdgeShadeLoc = gl.getUniformLocation(cachedProgram, 'uEdgeShade');
 
-  // Render back-to-front extruded chassis edge slices whenever extrudeDepth > 0
+  // Render dense 28-slice machined metallic extrusion edge whenever tilt is non-trivial
   const extrudeDepth = Math.max(0, Math.min(24, subject.extrudeDepth ?? 10));
   if (extrudeDepth > 0 && (Math.abs(subject.tiltX) > 0.25 || Math.abs(subject.tiltY) > 0.25)) {
     const [er, eg, eb] = resolveExtrudeEdgeRgb(subject);
-    const sliceCount = Math.min(14, Math.max(4, Math.round(extrudeDepth * 0.55)));
-    const totalDepthWorld = extrudeDepth * 0.0042;
+    const sliceCount = Math.min(30, Math.max(14, Math.round(extrudeDepth * 1.4)));
+    const totalDepthWorld = extrudeDepth * 0.0036;
     gl.uniform1f(uSolidMaskLoc, 1.0);
     gl.uniform1f(uGlareLoc, 0.0);
     gl.uniform3f(uEdgeColorLoc, er, eg, eb);
@@ -310,24 +309,25 @@ export function renderWebglTiltedQuad(
     for (let s = sliceCount; s >= 1; s--) {
       const zSlice = zOffset - (totalDepthWorld * s) / sliceCount;
       const sliceMvp = mulMat4(proj, mulMat4(transMat4(0, 0, zSlice), rotMat));
-      const shade = 0.58 + 0.36 * (1 - s / sliceCount);
+      // Subtle ambient bevel gradient from rear matte rim (0.58) up to front machined lip (0.98)
+      const shade = 0.58 + 0.4 * (1 - s / sliceCount);
       gl.uniform1f(uEdgeShadeLoc, shade);
       gl.uniformMatrix4fv(uMvpLoc, false, sliceMvp);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
   }
 
-  // Front glossy UI/screen surface rendered on top
+  // Front crisp glass/display quad rendered on top
   const frontMvp = mulMat4(proj, mulMat4(transMat4(0, 0, zOffset), rotMat));
   gl.uniform1f(uSolidMaskLoc, 0.0);
   gl.uniform1f(uGlareLoc, subject.screenGlare);
   gl.uniformMatrix4fv(uMvpLoc, false, frontMvp);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-  // Composite onto a 2D canvas carrying a grounded ambient cast shadow honoring doc.shadow
+  // Composite onto a 2D canvas carrying true silhouette-derived directional shadows matching doc.shadow
   const composite = document.createElement('canvas');
-  composite.width = w;
-  composite.height = h;
+  composite.width = outW;
+  composite.height = outH;
   const cCtx = composite.getContext('2d');
   if (!cCtx) {
     gl.deleteBuffer(buf);
@@ -342,35 +342,54 @@ export function renderWebglTiltedQuad(
     const rawRgb =
       shPreset === 'glow'
         ? computeGlowShadowRgb(backdropTintHex)
-        : computeTintedShadowRgb(backdropTintHex);
+        : shadow?.tintFromBackdrop
+          ? computeTintedShadowRgb(backdropTintHex)
+          : computeTintedShadowRgb(shadow?.customColor ?? '#090D16');
     const shRgb =
       shPreset === 'glow'
         ? rawRgb
         : {
-            r: Math.round(rawRgb.r * 0.25),
-            g: Math.round(rawRgb.g * 0.25),
-            b: Math.round(rawRgb.b * 0.25),
+            r: Math.round(rawRgb.r * 0.22),
+            g: Math.round(rawRgb.g * 0.22),
+            b: Math.round(rawRgb.b * 0.22),
           };
-    const radiusScale = 0.22 + (shElev / 100) * 0.34;
-    const radiusPx = w * radiusScale;
-    const peakAlpha = Math.min(0.85, shOpacity * (shPreset === 'hug' ? 0.42 : 0.68));
-    // Draw in centered ellipse space so the bounding rect always encloses 100% of the radial falloff
-    // without hard horizontal or vertical seam clipping near the floor plane.
-    cCtx.save();
-    cCtx.translate(w * 0.5, h * 0.88);
-    cCtx.scale(shPreset === 'glow' ? 1.25 : 1.15, shPreset === 'glow' ? 0.36 : 0.22);
-    const shadowGrad = cCtx.createRadialGradient(0, 0, 0, 0, 0, radiusPx);
-    shadowGrad.addColorStop(0, `rgba(${shRgb.r}, ${shRgb.g}, ${shRgb.b}, ${peakAlpha})`);
-    shadowGrad.addColorStop(0.55, `rgba(${shRgb.r}, ${shRgb.g}, ${shRgb.b}, ${peakAlpha * 0.36})`);
-    shadowGrad.addColorStop(1, `rgba(${shRgb.r}, ${shRgb.g}, ${shRgb.b}, 0)`);
-    cCtx.fillStyle = shadowGrad;
-    cCtx.fillRect(-radiusPx, -radiusPx, radiusPx * 2, radiusPx * 2);
-    cCtx.restore();
+    const angRad = ((shadow?.angleDeg ?? 115) * Math.PI) / 180;
+    const mag = (shElev / 100) * Math.min(srcW, srcH) * 0.065;
+    const dx = shPreset === 'glow' ? 0 : Math.cos(angRad) * mag;
+    const dy = shPreset === 'glow' ? 0 : Math.sin(angRad) * mag;
+    const offscreenX = outW * 2;
+
+    const passes =
+      shPreset === 'hug'
+        ? [
+            { mult: 0.35, blur: Math.max(8, mag * 0.5), alpha: 0.34 * shOpacity },
+            { mult: 0.8, blur: Math.max(16, mag * 1.1), alpha: 0.24 * shOpacity },
+          ]
+        : shPreset === 'glow'
+          ? [
+              { mult: 0, blur: Math.max(24, mag * 1.6), alpha: 0.48 * shOpacity },
+              { mult: 0, blur: Math.max(48, mag * 3.0), alpha: 0.28 * shOpacity },
+            ]
+          : [
+              { mult: 0.35, blur: Math.max(10, mag * 0.55), alpha: 0.36 * shOpacity },
+              { mult: 0.95, blur: Math.max(22, mag * 1.25), alpha: 0.28 * shOpacity },
+              { mult: 1.65, blur: Math.max(40, mag * 2.2), alpha: 0.18 * shOpacity },
+            ];
+
+    // Cast silhouette shadow passes off-canvas so crisp tilted rim pixels draw only once on top
+    for (const p of passes) {
+      cCtx.save();
+      cCtx.shadowColor = `rgba(${shRgb.r}, ${shRgb.g}, ${shRgb.b}, ${Math.min(0.85, p.alpha)})`;
+      cCtx.shadowBlur = p.blur;
+      cCtx.shadowOffsetX = offscreenX + dx * p.mult;
+      cCtx.shadowOffsetY = dy * p.mult;
+      cCtx.drawImage(cachedGlCanvas, -offscreenX, 0);
+      cCtx.restore();
+    }
   }
 
   cCtx.drawImage(cachedGlCanvas, 0, 0);
 
-  // Release temporary GPU allocations after 2D readback
   gl.deleteBuffer(buf);
   gl.deleteTexture(tex);
   return composite;

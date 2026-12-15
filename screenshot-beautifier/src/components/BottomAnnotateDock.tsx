@@ -18,7 +18,9 @@
  * - Text labels are hidden below `2xl` (`hidden 2xl:inline`) so the dock fits inside narrow
  *   embed iframes without wrapping onto three lines; `title` and `aria-pressed` preserve accessibility.
  */
+import { useEffect, useRef, useState } from 'react';
 import {
+  ChevronUp,
   Circle,
   EyeOff,
   Hash,
@@ -46,15 +48,29 @@ interface BottomAnnotateDockProps {
 }
 
 /**
- * Floating dock toolbar rendering interactive annotation tool buttons and a logo uploader trigger.
+ * Compact floating dock toolbar grouping core pointer tools upfront and housing
+ * secondary drawing/shape primitives cleanly inside a single expandable popover.
  */
 export function BottomAnnotateDock({
   activeTool,
   onSelectTool,
   onAddLogoClick,
 }: BottomAnnotateDockProps) {
-  // Ordered tool registry paired with single-letter hotkeys handled in `App.tsx`'s global keydown listener.
-  const buttons: Array<{
+  const [extrasOpen, setExtrasOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!extrasOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setExtrasOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [extrasOpen]);
+
+  const primaryButtons: Array<{
     id: AnnotationToolId;
     label: string;
     keycap: string;
@@ -63,20 +79,31 @@ export function BottomAnnotateDock({
     { id: 'select', label: 'Select', keycap: 'V', Icon: MousePointer },
     { id: 'arrow', label: 'Arrow', keycap: 'A', Icon: MoveUpRight },
     { id: 'highlighter', label: 'Marker', keycap: 'M', Icon: Highlighter },
-    { id: 'pen', label: 'Draw', keycap: 'D', Icon: Pencil },
     { id: 'callout', label: 'Bubble', keycap: 'B', Icon: MessageSquare },
+    { id: 'text', label: 'Text', keycap: 'T', Icon: Type },
     { id: 'spotlight', label: 'Spotlight', keycap: 'H', Icon: SunMedium },
     { id: 'redact', label: 'Redact', keycap: 'P', Icon: EyeOff },
-    { id: 'text', label: 'Text', keycap: 'T', Icon: Type },
     { id: 'loupe', label: 'Loupe', keycap: 'Z', Icon: Search },
+  ];
+
+  const extraButtons: Array<{
+    id: AnnotationToolId;
+    label: string;
+    keycap: string;
+    Icon: typeof MousePointer;
+  }> = [
+    { id: 'pen', label: 'Draw', keycap: 'D', Icon: Pencil },
     { id: 'rect', label: 'Rect', keycap: 'R', Icon: Square },
     { id: 'ellipse', label: 'Circle', keycap: 'O', Icon: Circle },
     { id: 'step-badge', label: 'Step', keycap: 'N', Icon: Hash },
   ];
 
+  const extraActive = extraButtons.some((b) => b.id === activeTool);
+
   return (
     <div
-      className="inline-flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl p-1 shadow-xl"
+      ref={rootRef}
+      className="relative inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-full px-1.5 py-1 shadow-xl"
       style={{
         backgroundColor: 'var(--surface-popover)',
         border: '1px solid var(--border-strong)',
@@ -84,56 +111,95 @@ export function BottomAnnotateDock({
       role="toolbar"
       aria-label="Annotation tools dock"
     >
-      {/* Stateful annotation drawing & selection mode buttons */}
-      {buttons.map(({ id, label, keycap, Icon }) => {
+      {primaryButtons.map(({ id, label, keycap, Icon }) => {
         const active = activeTool === id;
         return (
           <button
             key={id}
             type="button"
-            onClick={() => onSelectTool(id)}
+            onClick={() => {
+              onSelectTool(id);
+              setExtrasOpen(false);
+            }}
             aria-pressed={active}
             title={`${label} (${keycap})`}
-            className="studio-focus inline-flex min-h-[32px] min-w-[32px] items-center gap-1 rounded-lg px-2 text-xs font-medium transition lg:min-h-[28px]"
+            className="studio-focus inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium transition"
             style={{
-              backgroundColor: active ? 'var(--surface-raised)' : 'transparent',
-              border: active ? '1px solid var(--border-strong)' : '1px solid transparent',
-              color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+              backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
+              color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
             }}
           >
-            <Icon
-              className="h-3.5 w-3.5"
-              style={{ color: active ? 'var(--accent-primary)' : 'currentColor' }}
-            />
-            <span className="hidden 2xl:inline">{label}</span>
-            <kbd
-              className="font-mono hidden rounded px-1 text-[10px] sm:inline"
-              style={{
-                backgroundColor: 'var(--surface-panel)',
-                border: '1px solid var(--border-hairline)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              {keycap}
-            </kbd>
+            <Icon className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline text-[11px]">{label}</span>
           </button>
         );
       })}
 
-      {/* Hairline separator dividing stateful pointer tools from one-shot image insertion */}
       <div className="mx-0.5 h-4 w-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
 
-      {/* One-shot trigger that adds an `image` annotation layer rather than arming a drag tool */}
       <button
         type="button"
-        onClick={onAddLogoClick}
-        title="Insert Custom Brand Logo / Watermark"
-        className="studio-focus inline-flex min-h-[32px] min-w-[32px] items-center gap-1 rounded-lg px-2 text-xs font-medium transition hover:opacity-90 lg:min-h-[28px]"
-        style={{ color: 'var(--text-secondary)' }}
+        onClick={() => setExtrasOpen((o) => !o)}
+        aria-expanded={extrasOpen}
+        title="Shapes, Freehand Pen & Logo"
+        className="studio-focus inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition"
+        style={{
+          backgroundColor: extraActive || extrasOpen ? 'var(--surface-raised)' : 'transparent',
+          color: extraActive ? 'var(--accent-primary)' : 'var(--text-secondary)',
+        }}
       >
-        <ImagePlus className="h-3.5 w-3.5" />
-        <span className="hidden 2xl:inline">Logo</span>
+        <Square className="h-3 w-3" />
+        <span>More</span>
+        <ChevronUp className={`h-3 w-3 transition-transform ${extrasOpen ? 'rotate-180' : ''}`} />
       </button>
+
+      {extrasOpen && (
+        <div
+          className="absolute right-0 bottom-full mb-2 flex items-center gap-1 rounded-xl p-1.5 shadow-2xl"
+          style={{
+            backgroundColor: 'var(--surface-popover)',
+            border: '1px solid var(--border-strong)',
+          }}
+        >
+          {extraButtons.map(({ id, label, keycap, Icon }) => {
+            const active = activeTool === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  onSelectTool(id);
+                  setExtrasOpen(false);
+                }}
+                aria-pressed={active}
+                title={`${label} (${keycap})`}
+                className="studio-focus inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium"
+                style={{
+                  backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
+                  color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                }}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+          <div className="mx-0.5 h-4 w-px" style={{ backgroundColor: 'var(--border-hairline)' }} />
+          <button
+            type="button"
+            onClick={() => {
+              setExtrasOpen(false);
+              onAddLogoClick();
+            }}
+            title="Insert Custom Brand Logo / Watermark"
+            className="studio-focus inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium hover:opacity-90"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <ImagePlus className="h-3.5 w-3.5" />
+            <span>Logo</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

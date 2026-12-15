@@ -39,6 +39,7 @@ import {
   drawZoomLoupeLayer,
 } from './redaction';
 import { drawSixLayerShadow } from './shadows';
+import { WEBGL_TILT_HEADROOM } from './webglTilt';
 
 /** Cached decoded image or video surface paired with source dimensions, PPI hint, and sampled header hex. */
 export interface LoadedAssetEntry {
@@ -597,12 +598,19 @@ export function renderScene(
     webglTiltHook &&
     typeof document !== 'undefined'
   ) {
+    // Render ONLY the tight frame bounds supersampled cleanly so WebGL2 uses 100% UV resolution
+    // and keeps the 3D tilted device at its true proportional scale relative to non-tilted layouts.
+    const padPx = 12;
+    const tightW = box.frameWidth + padPx * 2;
+    const tightH = box.frameHeight + padPx * 2;
+    const ss = Math.min(2.2, Math.max(1.25, scale * 1.25));
     const flatCanvas = document.createElement('canvas');
-    flatCanvas.width = Math.max(1, Math.round(box.canvasWidth * scale));
-    flatCanvas.height = Math.max(1, Math.round(box.canvasHeight * scale));
+    flatCanvas.width = Math.max(16, Math.round(tightW * ss));
+    flatCanvas.height = Math.max(16, Math.round(tightH * ss));
     const fCtx = flatCanvas.getContext('2d');
     if (fCtx) {
-      fCtx.scale(scale, scale);
+      fCtx.scale(ss, ss);
+      fCtx.translate(-(box.frameX - padPx), -(box.frameY - padPx));
       drawSingleFramedSubject(
         fCtx,
         { ...activeSubject, tiltX: 0, tiltY: 0, rotationDeg: 0, screenGlare: 0 },
@@ -617,7 +625,11 @@ export function renderScene(
       );
       const glOut = webglTiltHook(flatCanvas, activeSubject, doc.background.meshBaseColor, doc.shadow);
       if (glOut) {
-        ctx.drawImage(glOut, 0, 0, box.canvasWidth, box.canvasHeight);
+        const destW = tightW * WEBGL_TILT_HEADROOM;
+        const destH = tightH * WEBGL_TILT_HEADROOM;
+        const destX = box.frameX + box.frameWidth / 2 - destW / 2;
+        const destY = box.frameY + box.frameHeight / 2 - destH / 2;
+        ctx.drawImage(glOut, destX, destY, destW, destH);
       } else {
         drawSingleFramedSubject(ctx, activeSubject, doc, box, assets, options);
       }

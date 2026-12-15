@@ -1105,7 +1105,6 @@ export function App() {
             onAddLogoClick={() => logoUploadRef.current?.click()}
             onCopyStyleLink={() => void handleCopyStyleLink()}
             styleLinkCopied={styleLinkCopied}
-            onUploadClick={() => mainUploadRef.current?.click()}
             onToggleAutoBalance={handleToggleAutoBalance}
             onQuickCopy={() => void handleCopyImage()}
           />

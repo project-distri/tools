@@ -23,7 +23,7 @@
  *   `items-center justify-center`, preventing top/left scroll clipping at `100%`/`200%` zoom.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Pause, Sparkles, X } from 'lucide-react';
+import { Play, Pause } from 'lucide-react';
 import type { LoadedAssetEntry } from '../engine/renderer2d';
 import { renderScene } from '../engine/renderer2d';
 import { computeSubjectLayout } from '../engine/geometry';
@@ -49,8 +49,6 @@ interface StageCanvasProps {
   onCopyStyleLink: () => void;
   /** Confirmation state passed through to `PeakEndToast`. */
   styleLinkCopied: boolean;
-  /** Opens main image replacement picker from the cold-start sample banner. */
-  onUploadClick: () => void;
   /** Quick Auto-Balance toggle surfaced inside the selected-frame contextual pill. */
   onToggleAutoBalance?: () => void;
   /** Quick Copy PNG action surfaced inside the selected-frame contextual pill. */
@@ -67,7 +65,6 @@ export function StageCanvas({
   onAddLogoClick,
   onCopyStyleLink,
   styleLinkCopied,
-  onUploadClick,
   onToggleAutoBalance,
   onQuickCopy,
 }: StageCanvasProps) {
@@ -206,10 +203,6 @@ export function StageCanvas({
 
   const isTransparentPreview =
     doc.background.mode === 'transparent' || doc.exportPrefs.transparentBackground;
-  const showSampleHint =
-    doc.mode === 'screenshot' &&
-    activeSubject.assetId === 'sample-dashboard' &&
-    !doc.ui.sampleBannerDismissed;
 
   return (
     <div
@@ -222,44 +215,6 @@ export function StageCanvas({
         backgroundSize: '20px 20px',
       }}
     >
-      {/* Cold-Start Sample Hint (Section 1.2 & 3.1) */}
-      {showSampleHint && (
-        <div
-          className="absolute top-3 left-1/2 z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs shadow-lg"
-          style={{
-            backgroundColor: 'var(--surface-popover)',
-            border: '1px solid var(--border-strong)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-          <span className="hidden sm:inline">Sample loaded —</span>
-          <span>
-            <kbd className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
-              ⌘V
-            </kbd>{' '}
-            or
-          </span>
-          <button
-            type="button"
-            onClick={onUploadClick}
-            className="font-medium underline"
-            style={{ color: 'var(--accent-primary)' }}
-          >
-            replace
-          </button>
-          <button
-            type="button"
-            onClick={() => setUi({ sampleBannerDismissed: true })}
-            aria-label="Dismiss sample hint"
-            className="ml-0.5 rounded p-0.5 opacity-60 hover:opacity-100"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
-      )}
-
       {/* Main Preview Canvas Container (m-auto keeps 100%/200% zoom scrollable on all 4 edges) */}
       <div
         className="relative m-auto shrink-0 overflow-hidden rounded-lg shadow-2xl"

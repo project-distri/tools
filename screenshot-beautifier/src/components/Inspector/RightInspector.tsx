@@ -115,21 +115,11 @@ const DEVICE_OPTIONS = Object.values(DEVICE_FRAME_SPECS).filter(Boolean);
  */
 const TILT_3D_PRESETS: Array<{ id: string; label: string; tiltX: number; tiltY: number; glare: number }> = [
   { id: 'flat', label: 'Flat', tiltX: 0, tiltY: 0, glare: 0 },
-  { id: 'hero-r', label: 'Hero Right', tiltX: 8, tiltY: -16, glare: 0.25 },
-  { id: 'hero-l', label: 'Hero Left', tiltX: 8, tiltY: 16, glare: 0.25 },
-  { id: 'low-r', label: 'Low Right', tiltX: 16, tiltY: -18, glare: 0.35 },
-  { id: 'low-l', label: 'Low Left', tiltX: 16, tiltY: 18, glare: 0.35 },
-  { id: 'stage-up', label: 'Stage Tilt', tiltX: 18, tiltY: 0, glare: 0.28 },
-  { id: 'top-down', label: 'High Angle', tiltX: -14, tiltY: 0, glare: 0.2 },
-  { id: 'iso-r', label: 'Iso Right', tiltX: 20, tiltY: -24, glare: 0.4 },
-  { id: 'iso-l', label: 'Iso Left', tiltX: 20, tiltY: 24, glare: 0.4 },
-  { id: 'subtle-r', label: 'Soft Right', tiltX: 4, tiltY: -9, glare: 0.16 },
-  { id: 'subtle-l', label: 'Soft Left', tiltX: 4, tiltY: 9, glare: 0.16 },
-  { id: 'float-r', label: 'Float Peak', tiltX: -10, tiltY: -15, glare: 0.28 },
-  { id: 'float-l', label: 'Float Dip', tiltX: -10, tiltY: 15, glare: 0.28 },
-  { id: 'dramatic-r', label: 'Drama R', tiltX: 14, tiltY: -28, glare: 0.45 },
-  { id: 'dramatic-l', label: 'Drama L', tiltX: 14, tiltY: 28, glare: 0.45 },
-  { id: 'card-flip', label: 'Turn Left', tiltX: 6, tiltY: 32, glare: 0.38 },
+  { id: 'subtle-r', label: 'Soft Right', tiltX: 4, tiltY: -8, glare: 0.12 },
+  { id: 'subtle-l', label: 'Soft Left', tiltX: 4, tiltY: 8, glare: 0.12 },
+  { id: 'keynote', label: 'Keynote', tiltX: 7, tiltY: -14, glare: 0.16 },
+  { id: 'stage-up', label: 'Stage Up', tiltX: 12, tiltY: 0, glare: 0.18 },
+  { id: 'hero-iso', label: 'Hero 3D', tiltX: 9, tiltY: 14, glare: 0.18 },
 ];
 
 /**
@@ -155,6 +145,8 @@ export function RightInspector({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [galleryFilter, setGalleryFilter] = useState<'all' | 'mesh' | 'gradient' | 'solid' | 'pattern' | 'wallpaper'>('all');
   const [showAllLooks, setShowAllLooks] = useState(false);
+  const [showAllGallery, setShowAllGallery] = useState(false);
+  const [effectsOpen, setEffectsOpen] = useState(false);
   const [brandKits, setBrandKits] = useState<BrandKit[]>(() => loadBrandKits());
   const [savingKit, setSavingKit] = useState(false);
   const [kitName, setKitName] = useState('');
@@ -203,6 +195,10 @@ export function RightInspector({
     galleryFilter === 'all'
       ? ALL_STYLE_PRESETS
       : ALL_STYLE_PRESETS.filter((p) => p.category === galleryFilter);
+  const visibleGalleryPresets =
+    showAllGallery || galleryFilter !== 'all'
+      ? filteredGalleryPresets
+      : filteredGalleryPresets.slice(0, 15);
 
   const tabs: Array<{ id: InspectorTabId; label: string; Icon: typeof Palette }> = [
     { id: 'background', label: 'Backdrop', Icon: Palette },
@@ -232,7 +228,7 @@ export function RightInspector({
 
   return (
     <aside
-      className={`flex shrink-0 flex-col border-t lg:w-[292px] lg:border-t-0 lg:border-l ${
+      className={`flex shrink-0 flex-col border-t lg:w-[324px] lg:border-t-0 lg:border-l ${
         mobileOpen ? 'max-h-[54vh]' : 'h-auto'
       } lg:max-h-none`}
       style={{
@@ -579,7 +575,7 @@ export function RightInspector({
                 ))}
               </div>
               <div className="grid grid-cols-5 gap-1.5">
-                {filteredGalleryPresets.map((preset) => {
+                {visibleGalleryPresets.map((preset) => {
                   const selected = doc.background.presetId === preset.id;
                   return (
                     <button
@@ -587,7 +583,7 @@ export function RightInspector({
                       type="button"
                       onClick={() => onApplyStylePreset(preset.id)}
                       title={`${preset.name} (${preset.category})`}
-                      className="h-8 w-full rounded-md transition hover:scale-105"
+                      className="h-7 w-full rounded-md transition hover:scale-105"
                       style={{
                         background: preset.swatchCss,
                         outline: selected ? '2px solid var(--accent-primary)' : '1px solid rgba(255,255,255,0.12)',
@@ -597,6 +593,16 @@ export function RightInspector({
                   );
                 })}
               </div>
+              {galleryFilter === 'all' && filteredGalleryPresets.length > 15 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllGallery((v) => !v)}
+                  className="mt-1.5 text-[10px] font-medium hover:underline"
+                  style={{ color: 'var(--accent-primary)' }}
+                >
+                  {showAllGallery ? 'Show fewer swatches' : `Show all ${filteredGalleryPresets.length} backdrops`}
+                </button>
+              )}
             </div>
 
             {/* Linear / Solid Color Pickers */}
@@ -696,103 +702,116 @@ export function RightInspector({
               />
             )}
 
-            <div className="space-y-2.5 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
-              <ScrubbableNumberInput
-                label="Film Grain"
-                value={Math.round(doc.background.grainOpacity * 100)}
-                min={0}
-                max={40}
-                unit="%"
-                defaultValue={8}
-                onChange={(v) =>
-                  updateDoc((d) => {
-                    d.background.grainOpacity = v / 100;
-                  })
-                }
-              />
-              <ScrubbableNumberInput
-                label="Vignette"
-                value={Math.round(doc.background.vignetteOpacity * 100)}
-                min={0}
-                max={55}
-                unit="%"
-                defaultValue={0}
-                onChange={(v) =>
-                  updateDoc((d) => {
-                    d.background.vignetteOpacity = v / 100;
-                  })
-                }
-              />
+            <div className="border-t pt-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+              <button
+                type="button"
+                onClick={() => setEffectsOpen((o) => !o)}
+                className="flex w-full items-center justify-between text-[11px] font-medium"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <span>Texture, VFX &amp; Floor Mirror</span>
+                {effectsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
 
-              {/* Floor Mirror Reflection & Atmospheric Stage VFX */}
-              <div className="space-y-2 border-t pt-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
-                <label className="flex items-center justify-between text-[11px]">
-                  <span style={{ color: 'var(--text-secondary)' }}>Soft Floor Mirror Reflection</span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(doc.background.floorReflection)}
-                    onChange={(e) =>
-                      updateDoc((d) => {
-                        d.background.floorReflection = e.target.checked;
-                      })
-                    }
-                  />
-                </label>
-
-                <div>
-                  <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    Lighting &amp; Stage VFX
-                  </span>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(
-                      [
-                        { id: 'none', label: 'Clean' },
-                        { id: 'light-leak', label: 'Light Leak' },
-                        { id: 'spotlight-beam', label: 'Spotlight' },
-                        { id: 'floor-grid', label: 'Floor Grid' },
-                        { id: 'halftone', label: 'Halftone' },
-                      ] as Array<{ id: VfxOverlayId; label: string }>
-                    ).map((fx) => {
-                      const active = (doc.background.vfxOverlay ?? 'none') === fx.id;
-                      return (
-                        <button
-                          key={fx.id}
-                          type="button"
-                          onClick={() =>
-                            updateDoc((d) => {
-                              d.background.vfxOverlay = fx.id;
-                            })
-                          }
-                          className="studio-focus h-6 rounded px-1 text-[10px] font-medium"
-                          style={{
-                            backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
-                            border: '1px solid var(--border-hairline)',
-                            color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
-                          }}
-                        >
-                          {fx.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {doc.background.vfxOverlay && doc.background.vfxOverlay !== 'none' && (
+              {(effectsOpen || Boolean(doc.background.floorReflection) || (doc.background.vfxOverlay && doc.background.vfxOverlay !== 'none')) && (
+                <div className="mt-2.5 space-y-2.5">
                   <ScrubbableNumberInput
-                    label="FX Intensity"
-                    value={Math.round((doc.background.vfxIntensity ?? 0.65) * 100)}
-                    min={10}
-                    max={100}
+                    label="Film Grain"
+                    value={Math.round(doc.background.grainOpacity * 100)}
+                    min={0}
+                    max={40}
                     unit="%"
-                    defaultValue={65}
+                    defaultValue={8}
                     onChange={(v) =>
                       updateDoc((d) => {
-                        d.background.vfxIntensity = v / 100;
+                        d.background.grainOpacity = v / 100;
                       })
                     }
                   />
-                )}
-              </div>
+                  <ScrubbableNumberInput
+                    label="Vignette"
+                    value={Math.round(doc.background.vignetteOpacity * 100)}
+                    min={0}
+                    max={55}
+                    unit="%"
+                    defaultValue={0}
+                    onChange={(v) =>
+                      updateDoc((d) => {
+                        d.background.vignetteOpacity = v / 100;
+                      })
+                    }
+                  />
+
+                  <label className="flex items-center justify-between text-[11px]">
+                    <span style={{ color: 'var(--text-secondary)' }}>Soft Floor Mirror Reflection</span>
+                    <input
+                      id="studio-floor-reflection"
+                      name="floorReflection"
+                      type="checkbox"
+                      checked={Boolean(doc.background.floorReflection)}
+                      onChange={(e) =>
+                        updateDoc((d) => {
+                          d.background.floorReflection = e.target.checked;
+                        })
+                      }
+                    />
+                  </label>
+
+                  <div>
+                    <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Lighting &amp; Stage VFX
+                    </span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'none', label: 'Clean' },
+                          { id: 'light-leak', label: 'Light Leak' },
+                          { id: 'spotlight-beam', label: 'Spotlight' },
+                          { id: 'floor-grid', label: 'Floor Grid' },
+                          { id: 'halftone', label: 'Halftone' },
+                        ] as Array<{ id: VfxOverlayId; label: string }>
+                      ).map((fx) => {
+                        const active = (doc.background.vfxOverlay ?? 'none') === fx.id;
+                        return (
+                          <button
+                            key={fx.id}
+                            type="button"
+                            onClick={() =>
+                              updateDoc((d) => {
+                                d.background.vfxOverlay = fx.id;
+                              })
+                            }
+                            className="studio-focus h-6 rounded px-1 text-[10px] font-medium"
+                            style={{
+                              backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                              border: '1px solid var(--border-hairline)',
+                              color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {fx.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {doc.background.vfxOverlay && doc.background.vfxOverlay !== 'none' && (
+                    <ScrubbableNumberInput
+                      label="FX Intensity"
+                      value={Math.round((doc.background.vfxIntensity ?? 0.65) * 100)}
+                      min={10}
+                      max={100}
+                      unit="%"
+                      defaultValue={65}
+                      onChange={(v) =>
+                        updateDoc((d) => {
+                          d.background.vfxIntensity = v / 100;
+                        })
+                      }
+                    />
+                  )}
+                </div>
+              )}
             </div>
           </>
         )}
@@ -1616,7 +1635,7 @@ export function RightInspector({
                   Flatten
                 </button>
               </div>
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-3 gap-1">
                 {TILT_3D_PRESETS.map((tp) => {
                   const active =
                     Math.abs(activeSubject.tiltX - tp.tiltX) < 0.5 &&
@@ -1777,7 +1796,7 @@ export function RightInspector({
 
       {/* Permanent DistriDash Attribution Banner inside right inspector footer */}
       <div
-        className={`${mobileOpen ? 'block' : 'hidden lg:block'} shrink-0 border-t p-2.5`}
+        className={`${mobileOpen ? 'block' : 'hidden lg:block'} shrink-0 border-t px-2.5 py-2`}
         style={{
           borderColor: 'var(--border-hairline)',
           backgroundColor: 'var(--surface-canvas)',
@@ -1787,22 +1806,21 @@ export function RightInspector({
           href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screenshot_beautifier"
           target="_blank"
           rel="noopener noreferrer"
-          className="studio-focus group block rounded-xl p-2.5 transition hover:opacity-95"
+          className="studio-focus group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 transition hover:opacity-95"
           style={{
             backgroundColor: 'var(--surface-raised)',
             border: '1px solid var(--border-hairline)',
           }}
         >
-          <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
-            Beyond Screenshots · DistriDash
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
+              DistriDash
+            </div>
+            <div className="truncate text-[11px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              Track which posts bring signups &amp; MRR
+            </div>
           </div>
-          <div className="mt-0.5 text-[11px] font-semibold leading-snug" style={{ color: 'var(--text-primary)' }}>
-            Track which X, Reddit &amp; HN posts bring real signups and Stripe MRR
-          </div>
-          <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
-            <span>Explore DistriDash</span>
-            <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
-          </div>
+          <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" style={{ color: 'var(--accent-primary)' }} />
         </a>
       </div>
     </aside>

@@ -60,8 +60,8 @@ describe('v3 Phase 1: Look Recipes, Brand Kits & Magnetic Snap Guides', () => {
     const updated = useStudioStore.getState();
     expect(updated.background.presetId).toBe('obsidian-carbon');
     expect(updated.subjects[0]!.frameStyle).toBe('device-iphone-17-pro');
-    expect(updated.subjects[0]!.tiltX).toBe(8);
-    expect(updated.subjects[0]!.tiltY).toBe(-16);
+    expect(updated.subjects[0]!.tiltX).toBe(7);
+    expect(updated.subjects[0]!.tiltY).toBe(-14);
     expect(updated.ui.activeLookId).toBe('apple-keynote');
 
     // Undo reverts the atomic recipe change cleanly
