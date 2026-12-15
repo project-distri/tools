@@ -125,10 +125,18 @@ export interface FrameRef {
   theme: FrameTheme;
   title?: string;
   url?: string;
+  /** Preferred traffic-light style (`color` vs `mono`). */
+  lights?: "color" | "mono";
+  /** Legacy alias kept in sync with `lights === "mono"`. */
   monoLights?: boolean;
+  /** Whether camera lens/notch indicator should be drawn on vector device bezels. */
+  camera?: boolean;
+  /** Whether the `canvas` wireframe frame displays its W x H size badge. */
   sizeTag?: boolean;
   orientation?: "portrait" | "landscape";
   browserVariant?: "safari" | "chrome" | "arc";
+  /** How screenshots fit inside fixed-screen photo hardware mockups. */
+  screenFit?: "cover" | "contain";
 }
 
 export interface BorderSpec {

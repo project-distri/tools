@@ -5,8 +5,9 @@
  *   -> floor reflection -> ghost card stacks -> projected multi-layer shadows
  *   -> flat card or supersampled inverse-homography 3D warp -> optional corner mark.
  */
+import { themeForLightness, topBandLightness } from "../analysis/tone";
 import type { AssetResolver } from "../assets/types";
-import { type SceneLayout, type Shape, computeLayout, outputSize } from "../layout/layout";
+import { type SceneLayout, type Shape, computeLayout, effectiveCrop, outputSize } from "../layout/layout";
 import { type Point, boundsOfPoints, expandRadii, rectCorners } from "../math/geometry";
 import {
   type Mat3,
@@ -28,7 +29,7 @@ import { drawCard } from "./card";
 import { shapePath } from "./draw";
 import { type CanvasLike, type Ctx2D, type RenderEnvironment, defaultEnvironment, get2d } from "./env";
 import { warpPerspective } from "./perspective";
-import { affinePath, drawShadows } from "./shadow";
+import { affinePath, drawAlphaShadows, drawShadows } from "./shadow";
 
 export interface RenderOptions {
   scale?: number;
@@ -114,15 +115,32 @@ function flatCard(
   return { flat, g, sw, sh, srcToCard, margin };
 }
 
+function resolveAutoFrameTheme(
+  scene: Scene,
+  assets: AssetResolver,
+  env: RenderEnvironment,
+  cache: RenderCache,
+): Scene {
+  if (scene.card.frame.theme !== "auto") return scene;
+  const c = scene.content;
+  const src = c.kind === "image" && c.assetId ? assets.get(c.assetId) : undefined;
+  if (!src || c.kind !== "image") {
+    return { ...scene, card: { ...scene.card, frame: { ...scene.card.frame, theme: "light" } } };
+  }
+  const { crop } = effectiveCrop(c, src, scene.card.frame.id);
+  const lightness = topBandLightness(env, cache, src, crop);
+  const resolved = themeForLightness(lightness);
+  return { ...scene, card: { ...scene.card, frame: { ...scene.card.frame, theme: resolved } } };
+}
+
 function drawTiltedCard(
-  ctx: Ctx2D,
   scene: Scene,
   layout: SceneLayout,
   D: Mat3,
   W: number,
   H: number,
   deps: { env: RenderEnvironment; cache: RenderCache; assets: AssetResolver },
-): void {
+): { warped: { canvas: CanvasLike; x: number; y: number } | null } {
   const { card } = layout;
   const sMax = perspectiveMagnification(D, card.size.width, card.size.height);
   const margin = 2;
@@ -134,7 +152,7 @@ function drawTiltedCard(
   drawCard(g, scene, layout, { ...deps, pixelRatio: sMax });
   const srcToCard: Mat3 = [1 / sMax, 0, -margin / sMax, 0, 1 / sMax, -margin / sMax, 0, 0, 1];
   const warped = warpPerspective(deps.env, flat, sw, sh, multiply(D, srcToCard), W, H);
-  if (warped) ctx.drawImage(warped.canvas, warped.x, warped.y);
+  return { warped };
 }
 
 function drawReflection(
@@ -242,6 +260,62 @@ function drawCardPass(
   }
 
   const layers = resolveShadowLayers(scene.card.shadow);
+
+  // Photo hardware mockups have irregular PNG alpha contours (corners, islands, bands, laptop bases),
+  // so cast soft shadows directly from the rendered alpha mask instead of a rectangular box path.
+  if (layout.card.hardware) {
+    const pxRatio = Math.max(0.5, Math.min(3, Math.hypot(D[0], D[3])));
+    if (affine && Math.abs(D[1]) < 1e-6 && Math.abs(D[3]) < 1e-6) {
+      const { flat, sw, sh, margin } = flatCard(scene, layout, pxRatio, deps);
+      const drawX = D[2] - margin;
+      const drawY = D[5] - margin;
+      if (layers.length) {
+        drawAlphaShadows(ctx, {
+          env: deps.env,
+          source: flat,
+          drawX,
+          drawY,
+          drawW: sw,
+          drawH: sh,
+          layers,
+          color: scene.card.shadow.color,
+          unit,
+          canvasWidth: W,
+          canvasHeight: H,
+        });
+      }
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(flat, drawX, drawY);
+      ctx.restore();
+      return;
+    }
+
+    const { warped } = drawTiltedCard(scene, layout, D, W, H, deps);
+    if (warped) {
+      if (layers.length) {
+        drawAlphaShadows(ctx, {
+          env: deps.env,
+          source: warped.canvas,
+          drawX: warped.x,
+          drawY: warped.y,
+          drawW: warped.canvas.width,
+          drawH: warped.canvas.height,
+          layers,
+          color: scene.card.shadow.color,
+          unit,
+          canvasWidth: W,
+          canvasHeight: H,
+        });
+      }
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(warped.canvas, warped.x, warped.y);
+      ctx.restore();
+    }
+    return;
+  }
+
   if (layers.length) {
     drawShadows(ctx, {
       layers,
@@ -263,19 +337,21 @@ function drawCardPass(
     });
     ctx.restore();
   } else {
-    drawTiltedCard(ctx, scene, layout, D, W, H, deps);
+    const { warped } = drawTiltedCard(scene, layout, D, W, H, deps);
+    if (warped) ctx.drawImage(warped.canvas, warped.x, warped.y);
   }
 }
 
 export function renderScene(
   ctx: Ctx2D,
-  scene: Scene,
+  sceneInput: Scene,
   assets: AssetResolver,
   options: RenderOptions = {},
 ): RenderResult {
   const scale = options.scale ?? 1;
   const env = options.env ?? defaultEnvironment();
   const cache = options.cache ?? defaultCache();
+  const scene = resolveAutoFrameTheme(sceneInput, assets, env, cache);
   const layout = layoutScene(scene, assets);
   const { width: W, height: H } = outputSize(layout, scale);
   const unit = layout.k * scale;

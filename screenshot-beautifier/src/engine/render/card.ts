@@ -1,17 +1,20 @@
 /**
- * Card Plate, Border Ring, Basic Chrome & Content Compositor
- * Adapted from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
- * Step 3 plugs ShotCandy's full vector `frames/kinds.ts` + hardware mockups into this slot.
+ * Card Plate, Border Ring, Vector Frames, Photo Hardware Mockups & Content Compositor
+ * Synthesizes ShotCandy's vector frame pipeline (MIT) and Screenshot-Studio's
+ * masked PNG device hardware mockups (Apache 2.0) on one unified Canvas 2D pass.
  */
-import type { AssetResolver } from "../assets/types";
+import { sampleEdgeColor } from "../analysis/tone";
+import { type AssetResolver, pickImage } from "../assets/types";
+import { resolveFrame } from "../frames/registry";
+import type { ResolvedFrameRef } from "../frames/types";
 import { type SceneLayout, contentFade, effectiveCrop } from "../layout/layout";
 import { toCss } from "../math/color";
 import { roundedRectPath } from "../math/path";
 import type { Scene } from "../scene/types";
 import type { RenderCache } from "./cache";
 import { drawImageContent } from "./content";
-import { clipPath, fillCircle, fillPath, fillRoundedRect, shapePath, strokePath, vGradient, withState } from "./draw";
-import type { Ctx2D, RenderEnvironment } from "./env";
+import { clipPath, fillPath, fillRoundedRect, shapePath, withState } from "./draw";
+import { type Ctx2D, type RenderEnvironment, get2d } from "./env";
 
 export interface CardDeps {
   env: RenderEnvironment;
@@ -20,9 +23,74 @@ export interface CardDeps {
   pixelRatio: number;
 }
 
+const UI_FONT_STACK = '"SF Pro Display", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif';
+
+function resolveContentEdgeColor(scene: Scene, deps: CardDeps): string {
+  const c = scene.content;
+  const src = c.kind === "image" && c.assetId ? deps.assets.get(c.assetId) : undefined;
+  if (!src || c.kind !== "image") return "#ffffff";
+  const { crop } = effectiveCrop(c, src, scene.card.frame.id);
+  return sampleEdgeColor(deps.env, deps.cache, src, crop);
+}
+
+/**
+ * Render a photorealistic PNG device mockup (`hw:<id>`):
+ * 1. Draw the screenshot fitted (`cover` / `contain`) inside `screen` onto an offscreen canvas.
+ * 2. Clip it with `-screen-mask.png` via `destination-in` (matching curved OLED corners / notch).
+ * 3. Paint the masked screen + full device hardware chassis PNG on top.
+ */
+function drawHardwareCard(ctx: Ctx2D, scene: Scene, layout: SceneLayout, deps: CardDeps): void {
+  const hw = layout.card.hardware!;
+  const bodyAsset = deps.assets.get(hw.spec.bodyAssetId);
+  const maskAsset = deps.assets.get(hw.spec.maskAssetId);
+  const bodyImg = bodyAsset ? pickImage(bodyAsset, Math.ceil(hw.size.width * deps.pixelRatio)) : undefined;
+  const maskImg = maskAsset ? pickImage(maskAsset, Math.ceil(hw.maskScreen.width * deps.pixelRatio)) : undefined;
+
+  const sRect = hw.screen;
+  const mRect = hw.maskScreen;
+  const screenBufW = Math.max(1, Math.min(4096, Math.ceil(mRect.width * deps.pixelRatio)));
+  const screenBufH = Math.max(1, Math.min(4096, Math.ceil(mRect.height * deps.pixelRatio)));
+  const screenCanvas = deps.env.createCanvas(screenBufW, screenBufH);
+  const sg = get2d(screenCanvas);
+
+  const sx = screenBufW / Math.max(1e-6, mRect.width);
+  const sy = screenBufH / Math.max(1e-6, mRect.height);
+  sg.setTransform(sx, 0, 0, sy, -mRect.x * sx, -mRect.y * sy);
+
+  // Dark OLED screen bed so both "contain" letterboxing and initial asset decode look crisp
+  sg.fillStyle = "#09090b";
+  sg.fillRect(mRect.x, mRect.y, mRect.width, mRect.height);
+  const fit = scene.card.frame.screenFit ?? "cover";
+  drawImageContent(sg, scene, sRect, Math.max(deps.pixelRatio, sx), deps, fit);
+
+  if (maskImg) {
+    sg.save();
+    sg.setTransform(1, 0, 0, 1, 0, 0);
+    sg.globalCompositeOperation = "destination-in";
+    sg.imageSmoothingEnabled = true;
+    sg.imageSmoothingQuality = "high";
+    sg.drawImage(maskImg.image, 0, 0, screenBufW, screenBufH);
+    sg.restore();
+  }
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(screenCanvas, mRect.x, mRect.y, mRect.width, mRect.height);
+  if (bodyImg) {
+    ctx.drawImage(bodyImg.image, 0, 0, hw.size.width, hw.size.height);
+  }
+  ctx.restore();
+}
+
 export function drawCard(ctx: Ctx2D, scene: Scene, layout: SceneLayout, deps: CardDeps): void {
   const { card } = layout;
   const style = scene.card;
+
+  if (card.hardware) {
+    drawHardwareCard(ctx, scene, layout, deps);
+    return;
+  }
 
   // 1. Border ring (even-odd compound ring outside card silhouette)
   if (card.borderOutline) {
@@ -32,66 +100,49 @@ export function drawCard(ctx: Ctx2D, scene: Scene, layout: SceneLayout, deps: Ca
     });
   }
 
-  // 2. Frame body & chrome header (upgraded to full vector frames + device PNGs in Step 3)
-  const isDarkFrame = style.frame.theme === "dark";
-  if (card.frame) {
-    const outer = card.outline[0]!;
-    if (card.frame.id === "phone" || card.frame.id === "tablet" || card.frame.id === "laptop") {
-      fillPath(ctx, shapePath(outer), isDarkFrame ? "#111113" : "#e2e4e9");
-      strokePath(ctx, shapePath(outer), isDarkFrame ? "#3a3b40" : "#b8bcc4", Math.max(1, card.frame.bezelPad * 0.25));
-    } else if (card.frame.id === "macos" || card.frame.id === "browser") {
-      withState(ctx, () => {
-        clipPath(ctx, shapePath(outer));
-        const r = outer.rect;
-        const barH = card.frame!.barHeight;
-        const barGrad = vGradient(
-          ctx,
-          r.y,
-          r.y + barH,
-          isDarkFrame ? "#3b3937" : "#f7f5f3",
-          isDarkFrame ? "#2e2c2b" : "#ece9e6",
-        );
-        ctx.fillStyle = barGrad;
-        ctx.fillRect(r.x, r.y, r.width, barH);
-        const cy = r.y + barH / 2;
-        const dotR = Math.max(2.5, barH * 0.16);
-        const startX = r.x + barH * 0.72;
-        const gap = barH * 0.58;
-        fillCircle(ctx, startX, cy, dotR, "#f96057");
-        fillCircle(ctx, startX + gap, cy, dotR, "#f8be3b");
-        fillCircle(ctx, startX + gap * 2, cy, dotR, "#3ac553");
+  // 2. Vector Frame Back (`macos`, `browser`, `phone`, `tablet`, `laptop`, `canvas`)
+  const frame = card.frame ? resolveFrame(card.frame.id) : null;
+  const resolvedRef: ResolvedFrameRef = {
+    ...style.frame,
+    theme: style.frame.theme === "auto" ? "light" : style.frame.theme,
+  };
+  const frameInput = card.frame
+    ? {
+        ref: resolvedRef,
+        geometry: card.frame.geometry,
+        content: { width: card.content.width, height: card.content.height },
+        onePx: 1 / Math.max(1e-6, layout.k),
+        fontFamily: UI_FONT_STACK,
+        pixels: layout.contentPixels,
+      }
+    : null;
 
-        if (card.frame!.id === "browser") {
-          const url = style.frame.url || "distridash.com";
-          const addrW = Math.min(r.width * 0.45, 360);
-          const addrH = barH * 0.62;
-          const ax = r.x + (r.width - addrW) / 2;
-          const ay = cy - addrH / 2;
-          fillRoundedRect(
-            ctx,
-            { x: ax, y: ay, width: addrW, height: addrH },
-            6,
-            isDarkFrame ? "#1e1d21" : "#ffffff",
-          );
-          ctx.fillStyle = isDarkFrame ? "#c3bec8" : "#57524d";
-          ctx.font = `500 ${Math.max(7, barH * 0.34)}px system-ui, sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(url, r.x + r.width / 2, cy + 0.5, addrW - 14);
-        } else if (style.frame.title) {
-          ctx.fillStyle = isDarkFrame ? "#d3cec9" : "#4d4843";
-          ctx.font = `600 ${Math.max(7, barH * 0.38)}px system-ui, sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(style.frame.title, r.x + r.width / 2, cy + 0.5, r.width * 0.55);
-        }
-      });
-    }
+  if (frame && card.frame && frameInput) {
+    withState(ctx, () => {
+      ctx.translate(card.frame!.origin.x, card.frame!.origin.y);
+      frame.kind.drawBack(ctx, frame.spec, frameInput);
+    });
   }
 
-  // 3. Inset plate
+  // 3. Letterboxed screens fill the screen's spare bed with black or screenshot edge color
+  if (card.frame?.geometry.screenFill && card.frame.geometry.content) {
+    const g = card.frame.geometry;
+    const o = card.frame.origin;
+    const fill =
+      g.screenFill === "edge" ? resolveContentEdgeColor(scene, deps) : "#050506";
+    fillRoundedRect(
+      ctx,
+      { ...g.screen, x: g.screen.x + o.x, y: g.screen.y + o.y },
+      g.screenRadii,
+      fill,
+      g.screenSmoothing,
+    );
+  }
+
+  // 3b. Inset plate
   if (card.inset > 0) {
-    const insetColor = style.inset.color === "auto" ? "#ffffff" : style.inset.color;
+    const insetColor =
+      style.inset.color === "auto" ? resolveContentEdgeColor(scene, deps) : style.inset.color;
     fillRoundedRect(ctx, card.plate, card.plateRadii, insetColor, card.smoothing);
   }
 
@@ -108,7 +159,7 @@ export function drawCard(ctx: Ctx2D, scene: Scene, layout: SceneLayout, deps: Ca
       if (fade > 0) {
         const r = card.content;
         const y0 = r.y + r.height * (1 - fade);
-        const edge = src.palette?.edge ?? "#ffffff";
+        const edge = resolveContentEdgeColor(scene, deps);
         const g = ctx.createLinearGradient(0, y0, 0, r.y + r.height);
         g.addColorStop(0, toCss(edge, 0));
         g.addColorStop(0.55, toCss(edge, 0.7));
@@ -118,4 +169,12 @@ export function drawCard(ctx: Ctx2D, scene: Scene, layout: SceneLayout, deps: Ca
       }
     }
   });
+
+  // 5. Vector Frame Front overlays (camera lenses on screen, hairlines, canvas handles & W×H badge)
+  if (frame && card.frame && frameInput && frame.kind.drawFront) {
+    withState(ctx, () => {
+      ctx.translate(card.frame!.origin.x, card.frame!.origin.y);
+      frame.kind.drawFront!(ctx, frame.spec, frameInput);
+    });
+  }
 }

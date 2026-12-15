@@ -22,6 +22,7 @@ export function StageShell() {
   const dragActive = useStudioStore((s) => s.dragActive);
   const assetsVersion = useStudioStore((s) => s.assetsVersion);
   const preloadBackgroundAsset = useStudioStore((s) => s.preloadBackgroundAsset);
+  const preloadHardwareAssets = useStudioStore((s) => s.preloadHardwareAssets);
 
   const stageRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -36,12 +37,18 @@ export function StageShell() {
     (scene.content.kind === "image" && Boolean(scene.content.assetId)) ||
     scene.content.kind !== "image";
 
-  // Preload builtin background asset automatically whenever scene references one
+  // Preload builtin background asset or hardware PNG/mask whenever scene references one
   useEffect(() => {
     if (scene.background.fill.kind === "image") {
       void preloadBackgroundAsset(scene.background.fill.assetId);
     }
   }, [scene.background.fill, preloadBackgroundAsset]);
+
+  useEffect(() => {
+    if (scene.card.frame.id.startsWith("hw:")) {
+      void preloadHardwareAssets(scene.card.frame.id);
+    }
+  }, [scene.card.frame.id, preloadHardwareAssets]);
 
   useEffect(() => {
     const el = stageRef.current;

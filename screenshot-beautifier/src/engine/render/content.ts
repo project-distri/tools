@@ -54,6 +54,7 @@ export function drawImageContent(
   rect: Rect,
   pixelRatio: number,
   deps: { env: RenderEnvironment; cache: RenderCache; assets: AssetResolver },
+  fit: "stretch" | "cover" | "contain" = "stretch",
 ): void {
   if (scene.content.kind !== "image" || !scene.content.assetId) {
     // Clean placeholder slate when rendering without an active screenshot
@@ -75,6 +76,22 @@ export function drawImageContent(
   const sw = Math.max(1, crop.width * img.width);
   const sh = Math.max(1, crop.height * img.height);
 
+  // Resolve target draw box inside `rect` when `fit` is "cover" or "contain"
+  let drawRect = rect;
+  if (fit !== "stretch") {
+    const srcAspect = sw / Math.max(1e-6, sh);
+    const dstAspect = rect.width / Math.max(1e-6, rect.height);
+    const matchCover = fit === "cover" ? srcAspect > dstAspect : srcAspect < dstAspect;
+    const dw = matchCover ? rect.height * srcAspect : rect.width;
+    const dh = matchCover ? rect.height : rect.width / srcAspect;
+    drawRect = {
+      x: rect.x + (rect.width - dw) / 2,
+      y: rect.y + (rect.height - dh) / 2,
+      width: dw,
+      height: dh,
+    };
+  }
+
   const filterStr = buildFilterString(scene.card.filters);
   const hasBlur = scene.card.filters.blur > 0.2;
 
@@ -83,8 +100,8 @@ export function drawImageContent(
   ctx.imageSmoothingQuality = "high";
 
   if (hasBlur) {
-    const bw = Math.max(1, Math.min(2048, targetPxW));
-    const bh = Math.max(1, Math.round(bw * (rect.height / Math.max(1e-6, rect.width))));
+    const bw = Math.max(1, Math.min(2048, Math.max(1, Math.round(drawRect.width * pixelRatio))));
+    const bh = Math.max(1, Math.round(bw * (drawRect.height / Math.max(1e-6, drawRect.width))));
     const buf = deps.env.createCanvas(bw, bh);
     const bg = get2d(buf, { willReadFrequently: true });
     if (filterStr) bg.filter = filterStr;
@@ -93,7 +110,7 @@ export function drawImageContent(
     const imgData = bg.getImageData(0, 0, bw, bh);
     gaussianBlurRGBA(imgData.data, bw, bh, scene.card.filters.blur);
     bg.putImageData(imgData, 0, 0);
-    ctx.drawImage(buf, rect.x, rect.y, rect.width, rect.height);
+    ctx.drawImage(buf, drawRect.x, drawRect.y, drawRect.width, drawRect.height);
     ctx.restore();
     return;
   }
@@ -102,11 +119,22 @@ export function drawImageContent(
     ctx.filter = filterStr;
   }
 
-  if (crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1 && sw > targetPxW * 2) {
-    const stepped = stepDown(deps.env, img.image, img.width, img.height, targetPxW);
-    ctx.drawImage(stepped.image, 0, 0, stepped.width, stepped.height, rect.x, rect.y, rect.width, rect.height);
+  const drawPxW = Math.max(1, Math.round(drawRect.width * pixelRatio));
+  if (crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1 && sw > drawPxW * 2) {
+    const stepped = stepDown(deps.env, img.image, img.width, img.height, drawPxW);
+    ctx.drawImage(
+      stepped.image,
+      0,
+      0,
+      stepped.width,
+      stepped.height,
+      drawRect.x,
+      drawRect.y,
+      drawRect.width,
+      drawRect.height,
+    );
   } else {
-    ctx.drawImage(img.image, sx, sy, sw, sh, rect.x, rect.y, rect.width, rect.height);
+    ctx.drawImage(img.image, sx, sy, sw, sh, drawRect.x, drawRect.y, drawRect.width, drawRect.height);
   }
 
   ctx.restore();

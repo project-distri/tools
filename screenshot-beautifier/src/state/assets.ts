@@ -6,6 +6,7 @@ import { del, get, set } from "idb-keyval";
 import type { AssetResolver, AssetSource } from "../engine/assets/types";
 import { validateImageBytes } from "../engine/input/input";
 import { hashBytes } from "../engine/math/random";
+import { resolveHardwareAssetUrl, resolveHardwareFrame } from "../engine/frames/hardware";
 import { resolveBuiltinBackgroundUrl } from "../engine/presets/backgrounds";
 
 export interface StoredAssetRecord {
@@ -177,12 +178,10 @@ export async function removeStoredAsset(id: string): Promise<void> {
   }
 }
 
-export async function ensureBuiltinBackgroundAsset(assetId: string): Promise<boolean> {
+async function ensureStaticUrlAsset(assetId: string, url: string | null): Promise<boolean> {
   if (builtinRegistry.has(assetId)) return true;
   const inflight = pendingBuiltins.get(assetId);
   if (inflight) return inflight;
-
-  const url = resolveBuiltinBackgroundUrl(assetId);
   if (!url) return false;
 
   const job = (async () => {
@@ -209,6 +208,20 @@ export async function ensureBuiltinBackgroundAsset(assetId: string): Promise<boo
 
   pendingBuiltins.set(assetId, job);
   return job;
+}
+
+export async function ensureBuiltinBackgroundAsset(assetId: string): Promise<boolean> {
+  return ensureStaticUrlAsset(assetId, resolveBuiltinBackgroundUrl(assetId));
+}
+
+export async function ensureHardwareMockupAssets(frameId: string): Promise<boolean> {
+  const spec = resolveHardwareFrame(frameId);
+  if (!spec) return false;
+  const [bodyOk, maskOk] = await Promise.all([
+    ensureStaticUrlAsset(spec.bodyAssetId, resolveHardwareAssetUrl(spec.bodyAssetId)),
+    ensureStaticUrlAsset(spec.maskAssetId, resolveHardwareAssetUrl(spec.maskAssetId)),
+  ]);
+  return bodyOk && maskOk;
 }
 
 export function getEngineAssetResolver(): AssetResolver {

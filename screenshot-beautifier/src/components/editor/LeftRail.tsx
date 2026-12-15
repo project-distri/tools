@@ -5,13 +5,26 @@
  * Grain, Procedural Patterns (Grid/Dots/Lines), Textures & 8 Image Filters.
  */
 import { useState } from "react";
-import { ExternalLink, ImagePlus, Layers, Palette, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  ExternalLink,
+  ImagePlus,
+  Layers,
+  Monitor,
+  Palette,
+  RefreshCw,
+  SlidersHorizontal,
+  Smartphone,
+  Sparkles,
+} from "lucide-react";
+import { HARDWARE_MOCKUPS, isHardwareFrameId } from "../../engine/frames/hardware";
 import { ALL_BACKGROUNDS, type BackgroundCategory } from "../../engine/presets/backgrounds";
 import { SHADOW_PRESETS } from "../../engine/presets/shadows";
 import { DEFAULT_FILTERS, DEFAULT_PATTERN } from "../../engine/scene/defaults";
 import type { CanvasAnchor, CanvasFit, FrameTheme, LeftRailTab } from "../../engine/scene/types";
 import { useStudioStore } from "../../state/store";
 import { CandySlider, SectionTray, Segmented } from "../ui/Controls";
+import { TiltJoystick, TransformPreview } from "../ui/TiltJoystick";
+import { TransformsGallery } from "../ui/TransformsGallery";
 import { openFilesPicker } from "./EmptyState";
 
 const TAB_OPTIONS: { id: LeftRailTab; label: string; icon: React.ReactNode }[] = [
@@ -33,15 +46,20 @@ const ANCHOR_POINTS: readonly CanvasAnchor[] = [
   "bottom-right",
 ];
 
-const FRAME_OPTIONS: { id: string; label: string }[] = [
+const UI_FRAME_OPTIONS: { id: string; label: string }[] = [
   { id: "none", label: "None" },
   { id: "macos", label: "macOS" },
   { id: "browser", label: "Browser" },
+  { id: "canvas", label: "Canvas" },
+];
+
+const VECTOR_DEVICE_OPTIONS: { id: string; label: string }[] = [
   { id: "phone", label: "Phone" },
   { id: "tablet", label: "Tablet" },
   { id: "laptop", label: "Laptop" },
-  { id: "canvas", label: "Design" },
 ];
+
+type FrameGroup = "ui" | "vector" | "hardware";
 
 const BG_CATEGORIES: { id: BackgroundCategory; label: string }[] = [
   { id: "gradient", label: "Gradients" },
@@ -59,8 +77,15 @@ export function LeftRailContent() {
   const updateScene = useStudioStore((s) => s.updateScene);
   const importFiles = useStudioStore((s) => s.importFiles);
   const preloadBackgroundAsset = useStudioStore((s) => s.preloadBackgroundAsset);
+  const preloadHardwareAssets = useStudioStore((s) => s.preloadHardwareAssets);
 
   const [bgCat, setBgCat] = useState<BackgroundCategory>("gradient");
+  const [frameGroup, setFrameGroup] = useState<FrameGroup>(() => {
+    const id = scene.card.frame.id;
+    if (isHardwareFrameId(id)) return "hardware";
+    if (id === "phone" || id === "tablet" || id === "laptop") return "vector";
+    return "ui";
+  });
 
   const hasImage = scene.content.kind === "image" && Boolean(scene.content.assetId);
   const filteredBgs = ALL_BACKGROUNDS.filter((b) => b.category === bgCat);
@@ -316,108 +341,406 @@ export function LeftRailContent() {
 
           {leftTab === "frame3d" && (
             <>
-              <SectionTray title="Window & Device Chrome">
-                <div className="grid grid-cols-3 gap-1.5 mb-2.5">
-                  {FRAME_OPTIONS.map((f) => {
-                    const active = scene.card.frame.id === f.id;
+              <SectionTray
+                title="Frames & Device Mockups"
+                right={
+                  scene.card.frame.id !== "none" && (
+                    <button
+                      type="button"
+                      className="text-[11px] font-semibold"
+                      style={{ color: "var(--sc-ink-3)" }}
+                      onClick={() => setSceneField(["card", "frame", "id"], "none")}
+                    >
+                      Clear
+                    </button>
+                  )
+                }
+              >
+                {/* Frame Family Sub-Tabs: UI Chrome | Vector Devices | Photo Mockups */}
+                <div
+                  className="grid grid-cols-3 gap-1 p-0.5 rounded-xl mb-2.5"
+                  style={{ background: "var(--sc-well)", boxShadow: "var(--sc-shadow-well)" }}
+                >
+                  {(
+                    [
+                      { id: "ui", label: "UI & Chrome", icon: <Monitor size={11} /> },
+                      { id: "vector", label: "Vector", icon: <Layers size={11} /> },
+                      { id: "hardware", label: "Photo 3D", icon: <Smartphone size={11} /> },
+                    ] as const
+                  ).map((g) => {
+                    const active = frameGroup === g.id;
                     return (
                       <button
-                        key={f.id}
+                        key={g.id}
                         type="button"
-                        onClick={() => setSceneField(["card", "frame", "id"], f.id)}
-                        className="px-2 py-2 rounded-lg text-xs font-semibold transition-all"
+                        onClick={() => setFrameGroup(g.id)}
+                        className="py-1.5 px-1 rounded-lg text-[10.5px] font-semibold flex items-center justify-center gap-1 transition-all"
                         style={{
-                          background: active ? "var(--sc-ink)" : "var(--sc-well)",
-                          color: active ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                          background: active ? "var(--sc-surface)" : "transparent",
+                          boxShadow: active ? "var(--sc-shadow-raised)" : "none",
+                          color: active ? "var(--sc-ink)" : "var(--sc-ink-3)",
                         }}
                       >
-                        {f.label}
+                        {g.icon}
+                        <span>{g.label}</span>
                       </button>
                     );
                   })}
                 </div>
 
-                {scene.card.frame.id !== "none" && (
-                  <div className="grid grid-cols-3 gap-1 mb-2.5">
-                    {(["auto", "light", "dark"] as FrameTheme[]).map((t) => {
-                      const active = scene.card.frame.theme === t;
+                {frameGroup === "ui" && (
+                  <div className="grid grid-cols-2 gap-1.5 mb-2.5">
+                    {UI_FRAME_OPTIONS.map((f) => {
+                      const active = scene.card.frame.id === f.id;
                       return (
                         <button
-                          key={t}
+                          key={f.id}
                           type="button"
-                          onClick={() => setSceneField(["card", "frame", "theme"], t)}
-                          className="py-1.5 rounded-lg text-[11px] font-semibold capitalize"
+                          onClick={() => setSceneField(["card", "frame", "id"], f.id)}
+                          className="px-2.5 py-2 rounded-lg text-xs font-semibold transition-all"
                           style={{
-                            background: active ? "var(--sc-surface)" : "var(--sc-well)",
-                            boxShadow: active ? "var(--sc-shadow-raised)" : "none",
-                            color: active ? "var(--sc-ink)" : "var(--sc-ink-3)",
+                            background: active ? "var(--sc-ink)" : "var(--sc-well)",
+                            color: active ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
                           }}
                         >
-                          {t}
+                          {f.label}
                         </button>
                       );
                     })}
                   </div>
                 )}
 
-                {(scene.card.frame.id === "browser" || scene.card.frame.id === "macos") && (
-                  <div className="pt-2 border-t" style={{ borderColor: "var(--sc-line)" }}>
-                    <label
-                      className="block text-[11px] font-semibold mb-1"
-                      style={{ color: "var(--sc-ink-2)" }}
-                    >
-                      {scene.card.frame.id === "browser" ? "Address URL" : "Window Title"}
-                    </label>
-                    <input
-                      type="text"
-                      value={
-                        scene.card.frame.id === "browser"
-                          ? (scene.card.frame.url ?? "")
-                          : (scene.card.frame.title ?? "")
-                      }
-                      onChange={(e) =>
-                        setSceneField(
-                          ["card", "frame", scene.card.frame.id === "browser" ? "url" : "title"],
-                          e.target.value,
-                          { coalesce: "frame-text" },
-                        )
-                      }
-                      placeholder="distridash.com"
-                      className="w-full px-2.5 py-1.5 rounded-lg text-xs outline-none"
-                      style={{
-                        background: "var(--sc-well)",
-                        boxShadow: "var(--sc-shadow-well)",
-                      }}
-                    />
+                {frameGroup === "vector" && (
+                  <div className="grid grid-cols-3 gap-1.5 mb-2.5">
+                    {VECTOR_DEVICE_OPTIONS.map((f) => {
+                      const active = scene.card.frame.id === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setSceneField(["card", "frame", "id"], f.id)}
+                          className="px-2 py-2 rounded-lg text-xs font-semibold transition-all"
+                          style={{
+                            background: active ? "var(--sc-ink)" : "var(--sc-well)",
+                            color: active ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                          }}
+                        >
+                          {f.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {frameGroup === "hardware" && (
+                  <div className="grid grid-cols-2 gap-1.5 mb-2.5">
+                    {HARDWARE_MOCKUPS.map((hw) => {
+                      const active = scene.card.frame.id === hw.frameId;
+                      return (
+                        <button
+                          key={hw.id}
+                          type="button"
+                          onClick={() => {
+                            void preloadHardwareAssets(hw.frameId);
+                            setSceneField(["card", "frame", "id"], hw.frameId);
+                          }}
+                          className="px-2 py-2 rounded-lg text-[11px] font-semibold text-left flex items-center justify-between gap-1.5 transition-all"
+                          style={{
+                            background: active ? "var(--sc-ink)" : "var(--sc-well)",
+                            color: active ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                            border: active ? "1px solid var(--sc-ink)" : "1px solid var(--sc-line)",
+                          }}
+                        >
+                          <span className="truncate">{hw.shortLabel}</span>
+                          <span
+                            className="text-[9px] uppercase px-1 py-0.5 rounded opacity-75"
+                            style={{
+                              background: active ? "rgba(255,255,255,0.16)" : "var(--sc-surface)",
+                            }}
+                          >
+                            {hw.family}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Frame-specific options */}
+                {scene.card.frame.id !== "none" && !isHardwareFrameId(scene.card.frame.id) && (
+                  <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: "var(--sc-line)" }}>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(["auto", "light", "dark"] as FrameTheme[]).map((t) => {
+                        const active = scene.card.frame.theme === t;
+                        return (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setSceneField(["card", "frame", "theme"], t)}
+                            className="py-1.5 rounded-lg text-[11px] font-semibold capitalize"
+                            style={{
+                              background: active ? "var(--sc-surface)" : "var(--sc-well)",
+                              boxShadow: active ? "var(--sc-shadow-raised)" : "none",
+                              color: active ? "var(--sc-ink)" : "var(--sc-ink-3)",
+                            }}
+                          >
+                            {t}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(scene.card.frame.id === "macos" || scene.card.frame.id === "browser") && (
+                      <div className="space-y-2">
+                        <label className="flex items-center justify-between text-xs cursor-pointer">
+                          <span className="font-semibold" style={{ color: "var(--sc-ink-2)" }}>
+                            Monochrome Lights
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={(scene.card.frame.lights ?? (scene.card.frame.monoLights ? "mono" : "color")) === "mono"}
+                            onChange={(e) => {
+                              const nextMono = e.target.checked;
+                              updateScene((s) => ({
+                                ...s,
+                                card: {
+                                  ...s.card,
+                                  frame: {
+                                    ...s.card.frame,
+                                    lights: nextMono ? "mono" : "color",
+                                    monoLights: nextMono,
+                                  },
+                                },
+                              }));
+                            }}
+                            className="accent-rose-500 w-4 h-4"
+                          />
+                        </label>
+
+                        {scene.card.frame.id === "browser" && (
+                          <Segmented
+                            ariaLabel="Browser address bar style"
+                            value={scene.card.frame.browserVariant ?? "safari"}
+                            onChange={(v) => setSceneField(["card", "frame", "browserVariant"], v)}
+                            options={[
+                              { id: "safari", label: "Safari Pill" },
+                              { id: "chrome", label: "Round Bar" },
+                            ]}
+                          />
+                        )}
+
+                        <div>
+                          <label
+                            className="block text-[11px] font-semibold mb-1"
+                            style={{ color: "var(--sc-ink-2)" }}
+                          >
+                            {scene.card.frame.id === "browser" ? "Address URL" : "Window Title"}
+                          </label>
+                          <input
+                            type="text"
+                            value={
+                              scene.card.frame.id === "browser"
+                                ? (scene.card.frame.url ?? "")
+                                : (scene.card.frame.title ?? "")
+                            }
+                            onChange={(e) =>
+                              setSceneField(
+                                ["card", "frame", scene.card.frame.id === "browser" ? "url" : "title"],
+                                e.target.value,
+                                { coalesce: "frame-text" },
+                              )
+                            }
+                            placeholder={scene.card.frame.id === "browser" ? "distridash.com" : "Untitled Window"}
+                            className="w-full px-2.5 py-1.5 rounded-lg text-xs outline-none"
+                            style={{
+                              background: "var(--sc-well)",
+                              boxShadow: "var(--sc-shadow-well)",
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {(scene.card.frame.id === "phone" || scene.card.frame.id === "tablet") && (
+                      <div className="space-y-2">
+                        <Segmented
+                          ariaLabel="Device orientation"
+                          value={scene.card.frame.orientation ?? "auto"}
+                          onChange={(v) =>
+                            setSceneField(
+                              ["card", "frame", "orientation"],
+                              v === "auto" ? undefined : v,
+                            )
+                          }
+                          options={[
+                            { id: "auto", label: "Auto" },
+                            { id: "portrait", label: "Portrait" },
+                            { id: "landscape", label: "Landscape" },
+                          ]}
+                        />
+                        <label className="flex items-center justify-between text-xs cursor-pointer">
+                          <span className="font-semibold" style={{ color: "var(--sc-ink-2)" }}>
+                            Camera Bezel Lens
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={scene.card.frame.camera !== false}
+                            onChange={(e) =>
+                              setSceneField(["card", "frame", "camera"], e.target.checked)
+                            }
+                            className="accent-rose-500 w-4 h-4"
+                          />
+                        </label>
+                      </div>
+                    )}
+
+                    {scene.card.frame.id === "canvas" && (
+                      <div className="space-y-2">
+                        <div>
+                          <label
+                            className="block text-[11px] font-semibold mb-1"
+                            style={{ color: "var(--sc-ink-2)" }}
+                          >
+                            Canvas Frame Name
+                          </label>
+                          <input
+                            type="text"
+                            value={scene.card.frame.title ?? ""}
+                            onChange={(e) =>
+                              setSceneField(["card", "frame", "title"], e.target.value, {
+                                coalesce: "frame-text",
+                              })
+                            }
+                            placeholder="Frame 1"
+                            className="w-full px-2.5 py-1.5 rounded-lg text-xs outline-none"
+                            style={{
+                              background: "var(--sc-well)",
+                              boxShadow: "var(--sc-shadow-well)",
+                            }}
+                          />
+                        </div>
+                        <label className="flex items-center justify-between text-xs cursor-pointer">
+                          <span className="font-semibold" style={{ color: "var(--sc-ink-2)" }}>
+                            Show Dimensions Pill
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={scene.card.frame.sizeTag !== false}
+                            onChange={(e) =>
+                              setSceneField(["card", "frame", "sizeTag"], e.target.checked)
+                            }
+                            className="accent-rose-500 w-4 h-4"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isHardwareFrameId(scene.card.frame.id) && (
+                  <div className="pt-2 border-t space-y-2" style={{ borderColor: "var(--sc-line)" }}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold" style={{ color: "var(--sc-ink-2)" }}>
+                        Screen Fit
+                      </span>
+                      <div className="w-36">
+                        <Segmented
+                          ariaLabel="Hardware screen fit"
+                          value={scene.card.frame.screenFit ?? "cover"}
+                          onChange={(v) => setSceneField(["card", "frame", "screenFit"], v)}
+                          options={[
+                            { id: "cover", label: "Fill" },
+                            { id: "contain", label: "Contain" },
+                          ]}
+                        />
+                      </div>
+                    </div>
                   </div>
                 )}
               </SectionTray>
 
               <SectionTray
-                title="3D Perspective Warp"
+                title="Interactive 3D Stage"
                 right={
                   (scene.card.tilt.rotateX !== 0 ||
                     scene.card.tilt.rotateY !== 0 ||
-                    scene.card.tilt.rotateZ !== 0) && (
+                    scene.card.tilt.rotateZ !== 0 ||
+                    scene.card.transform.offsetX !== 0 ||
+                    scene.card.transform.offsetY !== 0) && (
                     <button
                       type="button"
                       className="text-[11px] font-semibold"
                       style={{ color: "var(--sc-accent-text)" }}
                       onClick={() =>
-                        setSceneField(["card", "tilt"], {
-                          rotateX: 0,
-                          rotateY: 0,
-                          rotateZ: 0,
-                          perspective: 3,
-                        })
+                        updateScene((s) => ({
+                          ...s,
+                          card: {
+                            ...s.card,
+                            tilt: { rotateX: 0, rotateY: 0, rotateZ: 0, perspective: 3 },
+                            transform: { scale: 1, offsetX: 0, offsetY: 0 },
+                          },
+                        }))
                       }
                     >
-                      Reset
+                      Reset All
                     </button>
                   )
                 }
               >
-                <div className="space-y-1">
+                <div className="flex items-start gap-2.5 mb-2.5">
+                  <TiltJoystick
+                    size={104}
+                    rotateX={scene.card.tilt.rotateX}
+                    rotateY={scene.card.tilt.rotateY}
+                    onChange={(rx, ry) =>
+                      updateScene(
+                        (s) => ({
+                          ...s,
+                          card: { ...s.card, tilt: { ...s.card.tilt, rotateX: rx, rotateY: ry } },
+                        }),
+                        { coalesce: "tilt-joy" },
+                      )
+                    }
+                    onReset={() =>
+                      updateScene((s) => ({
+                        ...s,
+                        card: { ...s.card, tilt: { ...s.card.tilt, rotateX: 0, rotateY: 0 } },
+                      }))
+                    }
+                  />
+                  <TransformPreview
+                    rotateX={scene.card.tilt.rotateX}
+                    rotateY={scene.card.tilt.rotateY}
+                    rotateZ={scene.card.tilt.rotateZ}
+                    perspective={scene.card.tilt.perspective}
+                    offsetX={scene.card.transform.offsetX}
+                    offsetY={scene.card.transform.offsetY}
+                    scale={scene.card.transform.scale}
+                    onChangeTilt={(rx, ry) =>
+                      updateScene(
+                        (s) => ({
+                          ...s,
+                          card: { ...s.card, tilt: { ...s.card.tilt, rotateX: rx, rotateY: ry } },
+                        }),
+                        { coalesce: "tilt-preview" },
+                      )
+                    }
+                    onChangeOffset={(ox, oy) =>
+                      updateScene(
+                        (s) => ({
+                          ...s,
+                          card: {
+                            ...s.card,
+                            transform: { ...s.card.transform, offsetX: ox, offsetY: oy },
+                          },
+                        }),
+                        { coalesce: "offset-preview" },
+                      )
+                    }
+                  />
+                </div>
+
+                <div className="space-y-1 pt-2 border-t" style={{ borderColor: "var(--sc-line)" }}>
                   <CandySlider
                     label="Pitch X"
                     value={scene.card.tilt.rotateX}
@@ -457,6 +780,26 @@ export function LeftRailContent() {
                     }
                   />
                 </div>
+              </SectionTray>
+
+              <SectionTray title="3D Transform Presets">
+                <TransformsGallery
+                  currentTilt={scene.card.tilt}
+                  onApply={(preset) =>
+                    updateScene((s) => ({
+                      ...s,
+                      card: {
+                        ...s.card,
+                        tilt: { ...preset.tilt },
+                        transform: {
+                          scale: preset.scale ?? 1,
+                          offsetX: preset.offsetX ?? 0,
+                          offsetY: preset.offsetY ?? 0,
+                        },
+                      },
+                    }))
+                  }
+                />
               </SectionTray>
             </>
           )}

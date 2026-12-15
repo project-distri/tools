@@ -3,6 +3,9 @@
  * Adapted directly from ShotCandy (MIT License, Copyright 2026 Bilal Tahir).
  * Pure geometry (no Canvas/DOM) — shared identically by Stage, Hit-Testing, and Export.
  */
+import { type HardwareCardMetrics, hardwareMetrics, resolveHardwareFrame } from "../frames/hardware";
+import { resolveFrame } from "../frames/registry";
+import type { FrameGeometry, Shape } from "../frames/types";
 import {
   type Point,
   type Radii,
@@ -31,23 +34,13 @@ export const REFERENCE_ASPECT_CAP = 1.8;
 export const MAX_CANVAS_SIDE = 16384;
 export const TALL_THRESHOLD = 3;
 
-export interface Shape {
-  rect: Rect;
-  radii: Radii;
-  smoothing: number;
-}
-
-export interface FrameLayoutMeta {
-  id: string;
-  barHeight: number;
-  bezelPad: number;
-  bottomBezel: number;
-}
+export type { FrameGeometry, Shape };
 
 export interface CardGeometry {
   size: Size;
   inset: number;
-  frame: FrameLayoutMeta | null;
+  frame: { id: string; origin: Point; geometry: FrameGeometry } | null;
+  hardware: HardwareCardMetrics | null;
   outline: Shape[];
   borderOutline: Shape[] | null;
   plate: Rect;
@@ -85,9 +78,13 @@ export function contentUnits(px: Size): Size {
 const FULL_CROP: CropRect = { x: 0, y: 0, width: 1, height: 1 };
 
 export function tallCap(frameId: string, widthPx: number): number {
-  if (frameId === "phone") return 19.5 / 9;
+  if (frameId === "phone" || frameId === "hw:iphone-17-pro-front" || frameId === "hw:iphone-15-perspective") {
+    return 19.5 / 9;
+  }
   if (frameId === "tablet") return 1.4;
-  if (frameId === "laptop") return 0.625;
+  if (frameId === "laptop" || frameId.startsWith("hw:macbook-") || frameId === "hw:iphone-14-pro-landscape") {
+    return 0.625;
+  }
   return widthPx <= 1290 ? 19.5 / 9 : 0.75;
 }
 
@@ -129,61 +126,69 @@ function growShape(s: Shape, d: number): Shape {
   };
 }
 
-function computeFrameChrome(frameId: string, c: Size, radius: number): FrameLayoutMeta | null {
-  if (frameId === "none") return null;
-  const ch = Math.min(1, Math.max(0, c.width) / 625);
-  if (frameId === "macos") return { id: frameId, barHeight: 22 * ch, bezelPad: 0, bottomBezel: 0 };
-  if (frameId === "browser") return { id: frameId, barHeight: 34 * ch, bezelPad: 0, bottomBezel: 0 };
-  if (frameId === "phone" || frameId === "tablet" || frameId === "laptop") {
-    const pad = Math.min(c.width, c.height) * 0.036;
-    const bottom = frameId === "laptop" ? pad * 1.4 : pad;
-    return { id: frameId, barHeight: pad, bezelPad: pad, bottomBezel: bottom };
-  }
-  if (frameId === "canvas") return { id: frameId, barHeight: 0, bezelPad: 0, bottomBezel: 0 };
-  void radius;
-  return null;
-}
-
 export function computeCardGeometry(scene: Scene, contentPx: Size): CardGeometry {
   return cardGeometryForUnits(scene, contentUnits(contentPx));
 }
 
 export function cardGeometryForUnits(scene: Scene, c: Size): CardGeometry {
   const { card } = scene;
-  const frameMeta = computeFrameChrome(card.frame.id, c, card.radius);
-  const supportsInset = frameMeta?.id !== "phone" && frameMeta?.id !== "tablet" && frameMeta?.id !== "laptop";
-  const inset = supportsInset ? card.inset.width : 0;
+  const hw = resolveHardwareFrame(card.frame.id);
+  if (hw) {
+    const hwm = hardwareMetrics(hw);
+    const fullRect: Rect = { x: 0, y: 0, width: hwm.size.width, height: hwm.size.height };
+    const zeroRadii: Radii = [0, 0, 0, 0];
+    return {
+      size: hwm.size,
+      inset: 0,
+      frame: null,
+      hardware: hwm,
+      outline: [{ rect: fullRect, radii: hwm.outlineRadii, smoothing: 0 }],
+      borderOutline: null,
+      plate: hwm.screen,
+      plateRadii: zeroRadii,
+      smoothing: 0,
+      content: hwm.screen,
+      contentRadii: zeroRadii,
+    };
+  }
+
+  const resolved = resolveFrame(card.frame.id);
+  // Device frames have no inset plate: the screen is the content.
+  const inset = resolved && !resolved.kind.supportsInset ? 0 : card.inset.width;
   const plate: Size = { width: c.width + 2 * inset, height: c.height + 2 * inset };
 
-  const padX = frameMeta?.bezelPad ?? 0;
-  const topBar = frameMeta?.barHeight ?? 0;
-  const bottomPad = frameMeta?.bottomBezel ?? 0;
+  let outline: Shape[];
+  let plateRect: Rect;
+  let plateRadii: Radii;
+  let smoothing = card.smoothing;
+  let frameBounds: Rect;
+  let frame: CardGeometry["frame"] = null;
 
-  const totalW = plate.width + 2 * padX;
-  const totalH = plate.height + topBar + bottomPad;
-  const r = Math.max(0, Math.min(card.radius, plate.width / 2, plate.height / 2));
-  const outerR = padX > 0 ? Math.max(r + padX * 0.7, 28) : r;
-  const outerRadii: Radii = [outerR, outerR, outerR, outerR];
-
-  let outline: Shape[] = [
-    {
-      rect: { x: 0, y: 0, width: totalW, height: totalH },
-      radii: outerRadii,
+  if (resolved) {
+    const geo = resolved.kind.layout(resolved.spec, {
+      plate,
+      content: c,
+      radius: card.radius,
       smoothing: card.smoothing,
-    },
-  ];
-  let plateRect: Rect = {
-    x: padX,
-    y: topBar,
-    width: plate.width,
-    height: plate.height,
-  };
-  const plateRadii: Radii =
-    topBar > 0 && padX === 0 ? [0, 0, r, r] : [r, r, r, r];
+      orientation: card.frame.orientation,
+    });
+    outline = geo.outline;
+    plateRect = geo.screen;
+    plateRadii = geo.screenRadii;
+    smoothing = geo.screenSmoothing;
+    frameBounds = { x: 0, y: 0, width: geo.size.width, height: geo.size.height };
+    frame = { id: card.frame.id, origin: { x: 0, y: 0 }, geometry: geo };
+  } else {
+    const r = Math.max(0, Math.min(card.radius, plate.width / 2, plate.height / 2));
+    plateRect = { x: 0, y: 0, width: plate.width, height: plate.height };
+    plateRadii = [r, r, r, r];
+    outline = [{ rect: plateRect, radii: plateRadii, smoothing }];
+    frameBounds = plateRect;
+  }
 
   const border = card.border.width;
   let borderOutline = border > 0 ? outline.map((s) => growShape(s, border)) : null;
-  let bounds: Rect = { x: 0, y: 0, width: totalW, height: totalH };
+  let bounds = frameBounds;
   if (borderOutline) for (const s of borderOutline) bounds = unionRect(bounds, s.rect);
 
   const dx = -bounds.x;
@@ -191,26 +196,32 @@ export function cardGeometryForUnits(scene: Scene, c: Size): CardGeometry {
   outline = outline.map((s) => offsetShape(s, dx, dy));
   borderOutline = borderOutline?.map((s) => offsetShape(s, dx, dy)) ?? null;
   plateRect = { ...plateRect, x: plateRect.x + dx, y: plateRect.y + dy };
+  if (frame) frame = { ...frame, origin: { x: dx, y: dy } };
 
-  const content: Rect = {
-    x: plateRect.x + inset,
-    y: plateRect.y + inset,
-    width: c.width,
-    height: c.height,
-  };
-  const contentRadii = plateRadii.map((rad) =>
-    rad > 0 ? Math.max(0, rad - inset) : 0,
-  ) as unknown as Radii;
+  const geoContent = frame?.geometry.content;
+  const content: Rect = geoContent
+    ? { ...geoContent, x: geoContent.x + dx, y: geoContent.y + dy }
+    : {
+        x: plateRect.x + inset,
+        y: plateRect.y + inset,
+        width: c.width,
+        height: c.height,
+      };
+  const contentRadii =
+    geoContent && frame?.geometry.contentRadii
+      ? frame.geometry.contentRadii
+      : (plateRadii.map((rad) => (rad > 0 ? Math.max(0, rad - inset) : 0)) as unknown as Radii);
 
   return {
     size: { width: bounds.width, height: bounds.height },
     inset,
-    frame: frameMeta,
+    frame,
+    hardware: null,
     outline,
     borderOutline,
     plate: plateRect,
     plateRadii,
-    smoothing: card.smoothing,
+    smoothing,
     content,
     contentRadii,
   };
