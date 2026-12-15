@@ -1,0 +1,312 @@
+/**
+ * Left-Rail Keyframe Motion Studio Inspector
+ * Choose Hero Landing, Slide In 3D, Focus Zoom, Tall Scroll, 3D Orbit, Float,
+ * Backdrop Drift, Draw-On Annotation Reveal, or Flip & Settle, scrub/play live
+ * on Stage via requestAnimationFrame, and export crisp GIF / MP4 / WebM.
+ */
+import { Download, Film, Pause, Play, Sparkles } from "lucide-react";
+import { useState } from "react";
+import {
+  type AnimationFormat,
+  type AnimationQuality,
+  estimateAnimationBytes,
+  exportAnimation,
+  planAnimation,
+} from "../../engine/animation/export";
+import { listMotionPresets } from "../../engine/animation/presets";
+import { createAnimation } from "../../engine/animation/timeline";
+import { supportsVideoEncoding } from "../../engine/animation/video";
+import { triggerBlobDownload } from "../../engine/export/export";
+import type { MotionEasing, MotionLoop } from "../../engine/scene/types";
+import { getEngineAssetResolver } from "../../state/assets";
+import { useStudioStore } from "../../state/store";
+import { CandySlider } from "../ui/Controls";
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `~${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `~${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function MotionInspector() {
+  const scene = useStudioStore((s) => s.scene);
+  const motionPlaying = useStudioStore((s) => s.motionPlaying);
+  const setMotionPlaying = useStudioStore((s) => s.setMotionPlaying);
+  const updateAnimation = useStudioStore((s) => s.updateAnimation);
+  const pushToast = useStudioStore((s) => s.pushToast);
+
+  const [format, setFormat] = useState<AnimationFormat>("gif");
+  const [quality, setQuality] = useState<AnimationQuality>("balanced");
+  const [exportScale, setExportScale] = useState<1 | 2>(1);
+  const [progress, setProgress] = useState<string | null>(null);
+
+  const presets = listMotionPresets();
+  const anim = scene.animation ?? createAnimation("reveal");
+  const activePreset = presets.find((p) => p.id === anim.preset) ?? presets[0]!;
+  const assets = getEngineAssetResolver();
+  const plan = planAnimation(
+    { ...scene, animation: anim },
+    assets,
+    { format, scale: exportScale },
+  );
+  const estBytes = estimateAnimationBytes(plan, format, quality);
+  const canVideo = supportsVideoEncoding();
+
+  const handleExport = async () => {
+    if (progress) return;
+    setMotionPlaying(false);
+    setProgress("Preparing timeline…");
+    try {
+      const res = await exportAnimation({ ...scene, animation: anim }, assets, {
+        format,
+        scale: exportScale,
+        quality,
+        onProgress: (stage, d, total) => {
+          const verb =
+            stage === "palette"
+              ? "Palette"
+              : stage === "finishing"
+                ? "Encoding"
+                : "Rendering";
+          setProgress(`${verb} ${Math.min(total, d)}/${total}`);
+        },
+      });
+      const safeName = (scene.meta.name || "motion").replace(/[^a-z0-9-_]+/gi, "-");
+      triggerBlobDownload(res.blob, `${safeName}-${anim.preset}.${format}`);
+      pushToast(`Exported ${res.width}×${res.height} ${res.codec}`, "success");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Motion export failed.", "danger");
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+          <Film className="h-3.5 w-3.5 text-rose-500" />
+          Motion Timeline
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setMotionPlaying(!motionPlaying)}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+            motionPlaying
+              ? "bg-rose-600 text-white shadow-sm"
+              : "border border-zinc-200 bg-white text-zinc-800 hover:border-rose-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+          }`}
+        >
+          {motionPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+          {motionPlaying ? "Pause Preview" : "Preview Loop"}
+        </button>
+      </div>
+
+      {/* Motion Preset Grid */}
+      <div className="grid grid-cols-2 gap-1.5">
+        {presets.map((p) => {
+          const on = anim.preset === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => {
+                updateAnimation(createAnimation(p.id, { fps: anim.fps, intensity: anim.intensity }));
+                if (!motionPlaying) setMotionPlaying(true);
+              }}
+              title={p.description}
+              className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition ${
+                on
+                  ? "border-rose-500 bg-rose-50/60 text-rose-900 ring-1 ring-rose-500/25 dark:border-rose-600 dark:bg-rose-950/35 dark:text-rose-200"
+                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+              }`}
+            >
+              <span className="text-xs font-semibold">{p.label}</span>
+              <span className="line-clamp-1 text-[10px] opacity-75">{p.description}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Timing & Easing Controls */}
+      <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/50">
+        <CandySlider
+          label="Duration"
+          value={anim.duration}
+          min={1}
+          max={10}
+          step={0.5}
+          unit="s"
+          onChange={(v) => updateAnimation({ ...anim, duration: v }, "motion:dur")}
+        />
+        <CandySlider
+          label="Intensity"
+          value={anim.intensity}
+          min={0.3}
+          max={1.6}
+          step={0.1}
+          unit="×"
+          onChange={(v) => updateAnimation({ ...anim, intensity: v }, "motion:int")}
+        />
+
+        {anim.preset === "focus" && (
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <CandySlider
+              label="Focus X"
+              value={Math.round(anim.focusX * 100)}
+              min={10}
+              max={90}
+              step={2}
+              unit="%"
+              onChange={(v) => updateAnimation({ ...anim, focusX: v / 100 }, "motion:fx")}
+            />
+            <CandySlider
+              label="Focus Y"
+              value={Math.round(anim.focusY * 100)}
+              min={10}
+              max={90}
+              step={2}
+              unit="%"
+              onChange={(v) => updateAnimation({ ...anim, focusY: v / 100 }, "motion:fy")}
+            />
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          <label className="block space-y-1">
+            <span className="text-[10px] font-medium text-zinc-500">Easing</span>
+            <select
+              value={anim.easing}
+              disabled={activePreset.periodic}
+              onChange={(e) =>
+                updateAnimation({ ...anim, easing: e.target.value as MotionEasing })
+              }
+              className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-900 disabled:opacity-50"
+            >
+              {(["smooth", "snappy", "gentle", "bounce", "linear"] as const).map((ez) => (
+                <option key={ez} value={ez}>
+                  {ez[0]!.toUpperCase() + ez.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="space-y-1">
+            <span className="text-[10px] font-medium text-zinc-500">Loop Style</span>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-200/70 p-0.5 dark:bg-zinc-800">
+              {(["once", "boomerang"] as const).map((lp: MotionLoop) => (
+                <button
+                  key={lp}
+                  type="button"
+                  disabled={activePreset.periodic}
+                  onClick={() => updateAnimation({ ...anim, loop: lp })}
+                  className={`rounded-md py-1 text-[10px] font-semibold capitalize disabled:opacity-50 ${
+                    anim.loop === lp
+                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
+                      : "text-zinc-500"
+                  }`}
+                >
+                  {lp === "once" ? "Once" : "Boomerang"}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => updateAnimation({ ...anim, annotations: !anim.annotations })}
+          className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
+            anim.annotations
+              ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
+              : "border-zinc-200 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400"
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5" />
+            Draw-On Annotation Reveal
+          </span>
+          <span>{anim.annotations ? "On" : "Off"}</span>
+        </button>
+      </div>
+
+      {/* Video / GIF Export Builder */}
+      <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/50">
+        <div className="flex items-center justify-between gap-2">
+          <div className="grid flex-1 grid-cols-3 gap-1 rounded-lg bg-zinc-200/70 p-0.5 dark:bg-zinc-800">
+            {(["gif", "mp4", "webm"] as const).map((fmt) => {
+              const disabled = fmt !== "gif" && !canVideo;
+              return (
+                <button
+                  key={fmt}
+                  type="button"
+                  disabled={disabled}
+                  title={disabled ? "Requires WebCodecs-capable browser" : fmt.toUpperCase()}
+                  onClick={() => setFormat(fmt)}
+                  className={`rounded-md py-1 text-[10px] font-semibold uppercase disabled:opacity-40 ${
+                    format === fmt
+                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
+                      : "text-zinc-500"
+                  }`}
+                >
+                  {fmt}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-200/70 p-0.5 dark:bg-zinc-800">
+            {([1, 2] as const).map((sc) => (
+              <button
+                key={sc}
+                type="button"
+                onClick={() => setExportScale(sc)}
+                className={`rounded-md px-2 py-1 text-[10px] font-semibold ${
+                  exportScale === sc
+                    ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
+                    : "text-zinc-500"
+                }`}
+              >
+                {sc}×
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-200/70 p-0.5 dark:bg-zinc-800">
+          {(["small", "balanced", "best"] as const).map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => setQuality(q)}
+              className={`rounded-md py-1 text-[10px] font-semibold capitalize ${
+                quality === q
+                  ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
+                  : "text-zinc-500"
+              }`}
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
+          <span>
+            {plan.width}×{plan.height} · {plan.fps} fps · {plan.frames} frames
+          </span>
+          <span className="font-mono font-semibold">{formatBytes(estBytes)}</span>
+        </div>
+
+        <button
+          type="button"
+          disabled={Boolean(progress)}
+          onClick={() => void handleExport()}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-60"
+        >
+          <Download className="h-3.5 w-3.5" />
+          {progress ?? `Export ${format.toUpperCase()}`}
+        </button>
+      </div>
+    </div>
+  );
+}

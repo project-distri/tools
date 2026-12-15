@@ -23,20 +23,37 @@ import {
   setScreenCount,
   swapSlots,
 } from "../engine/scene/slots";
-import type {
-  Annotation,
-  CodeContent,
-  ImageContent,
-  LayoutId,
-  LayoutParamKey,
-  LeftRailTab,
-  PostContent,
-  Scene,
-  StudioMode,
-  StylePatch,
-  ThemePreference,
-  ToolId,
+import {
+  type Annotation,
+  type AnimationSpec,
+  type CodeContent,
+  type ImageContent,
+  type LayoutId,
+  type LayoutParamKey,
+  type LeftRailTab,
+  type PostContent,
+  type Scene,
+  type StudioMode,
+  type StylePatch,
+  type ThemePreference,
+  type ToolId,
 } from "../engine/scene/types";
+import { createAnimation } from "../engine/animation/timeline";
+import {
+  type AppStoreSet,
+  SET_STYLE_PRESETS,
+  createAppStoreSet,
+} from "../engine/appstore/set";
+import {
+  type Batch,
+  type EditScope,
+  addBatchItems,
+  applyBatchSceneEdit,
+  createBatch,
+  itemScene,
+  newBatchItemId,
+} from "../engine/batch/batch";
+import type { BrandKit, LoadedProject } from "../engine/project/project";
 import { CODE_STYLE_PRESETS } from "../engine/code/presets";
 import { POST_STYLE_PRESETS } from "../engine/post/themes";
 import { shuffleScene } from "../engine/palette/beautify";
@@ -87,8 +104,26 @@ export interface StudioState extends StudioHistorySlice {
   toasts: ToastItem[];
   activeSampleId: string | null;
   savedImageContent: ImageContent | null;
+  appStore: AppStoreSet;
+  batch: Batch;
+  batchScope: EditScope;
+  motionPlaying: boolean;
+  brandKits: BrandKit[];
+  commandOpen: boolean;
+  shortcutsOpen: boolean;
 
   setMode: (mode: StudioMode) => void;
+  updateAppStore: (recipe: (prev: AppStoreSet) => AppStoreSet) => void;
+  updateBatch: (recipe: (prev: Batch) => Batch) => void;
+  setBatchScope: (scope: EditScope) => void;
+  selectBatchItem: (id: string) => void;
+  setMotionPlaying: (playing: boolean) => void;
+  updateAnimation: (spec: AnimationSpec, coalesceKey?: string) => void;
+  setCommandOpen: (open: boolean) => void;
+  setShortcutsOpen: (open: boolean) => void;
+  saveBrandKit: (name: string, patch: StylePatch) => void;
+  deleteBrandKit: (id: string) => void;
+  loadProjectIntoStore: (project: LoadedProject) => void;
   updatePostContent: (patch: Partial<PostContent>, coalesceKey?: string) => void;
   updateCodeContent: (patch: Partial<CodeContent>, coalesceKey?: string) => void;
   setGroupLayout: (id: LayoutId) => void;
@@ -140,6 +175,27 @@ export interface StudioState extends StudioHistorySlice {
 
 const DRAFT_STORAGE_KEY = "distri-studio:draft:v4";
 const THEME_STORAGE_KEY = "distri-studio-theme";
+const BRAND_KITS_STORAGE_KEY = "distri-studio:brand-kits:v1";
+
+function loadInitialBrandKits(): BrandKit[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(BRAND_KITS_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as BrandKit[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistBrandKits(kits: readonly BrandKit[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(BRAND_KITS_STORAGE_KEY, JSON.stringify(kits));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
 
 let activeCoalesceKey: string | null = null;
 let activeCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -208,6 +264,13 @@ export const useStudioStore = create<StudioState>()(
       toasts: [],
       activeSampleId: null,
       savedImageContent: null,
+      appStore: createAppStoreSet(4),
+      batch: createBatch(createScene(), []),
+      batchScope: "all",
+      motionPlaying: false,
+      brandKits: loadInitialBrandKits(),
+      commandOpen: false,
+      shortcutsOpen: false,
 
       setMode: (mode) => {
         const prev = getState().scene;
@@ -221,6 +284,8 @@ export const useStudioStore = create<StudioState>()(
 
         let next = prev;
         let nextLeftTab = getState().leftTab;
+        let nextAppStore = getState().appStore;
+        let nextBatch = getState().batch;
 
         if (mode === "post") {
           const basePost: PostContent =
@@ -247,15 +312,60 @@ export const useStudioStore = create<StudioState>()(
             },
           };
           nextLeftTab = "design";
+        } else if (mode === "appstore") {
+          const seededAssetId =
+            prev.content.kind === "image"
+              ? prev.content.assetId
+              : savedImageContent?.assetId ?? null;
+          if (seededAssetId && !nextAppStore.slides[0]?.assetId) {
+            nextAppStore = {
+              ...nextAppStore,
+              slides: nextAppStore.slides.map((sl, i) =>
+                i === 0 ? { ...sl, assetId: seededAssetId } : sl,
+              ),
+            };
+          }
+          if (!nextAppStore.styleId || prev.card.frame.id === "none") {
+            const st = SET_STYLE_PRESETS[0]!;
+            next = applyStylePatch(setLayout(prev, "single"), st.patch, st.id);
+          } else {
+            next = setLayout(prev, "single");
+          }
+          nextLeftTab = "design";
+        } else if (mode === "batch") {
+          const imageContent: ImageContent =
+            prev.content.kind === "image"
+              ? prev.content
+              : savedImageContent ?? { kind: "image", assetId: null };
+          if (nextBatch.items.length === 0 && imageContent.assetId) {
+            nextBatch = createBatch(prev, [
+              {
+                id: newBatchItemId(),
+                name: prev.meta.name || "screen-1.png",
+                content: imageContent,
+                annotations: prev.annotations,
+                ...(prev.caption ? { caption: prev.caption } : {}),
+                ...(prev.layout ? { layout: prev.layout } : {}),
+                ...(prev.slots ? { slots: prev.slots } : {}),
+              },
+            ]);
+          }
+          next = nextBatch.items.length ? itemScene(nextBatch, nextBatch.activeId) : { ...prev, content: imageContent };
+          nextLeftTab = "design";
         } else {
-          // Restore prior screenshot when returning from Post or Code modes
+          // Restore prior screenshot when returning from Post / Code / Store
           const imageContent: ImageContent =
             prev.content.kind === "image"
               ? prev.content
               : savedImageContent ?? { kind: "image", assetId: null };
           next = { ...prev, content: imageContent };
 
-          if (mode === "multi") {
+          if (mode === "motion") {
+            if (!next.animation) {
+              next = { ...next, animation: createAnimation("reveal") };
+            }
+            nextLeftTab = "design";
+          } else if (mode === "multi") {
             if (!activeLayout(next)) {
               next = setLayout(next, "side-by-side");
             }
@@ -289,12 +399,96 @@ export const useStudioStore = create<StudioState>()(
         setState({
           mode,
           scene: next,
+          appStore: nextAppStore,
+          batch: nextBatch,
+          motionPlaying: false,
           savedImageContent,
           leftTab: nextLeftTab,
           selection: null,
           editingTextId: null,
         });
         schedulePersistDraft(next, mode);
+      },
+
+      updateAppStore: (recipe) => {
+        setState((s) => ({ appStore: recipe(s.appStore) }));
+      },
+
+      updateBatch: (recipe) => {
+        setState((s) => {
+          const nextBatch = recipe(s.batch);
+          const nextScene =
+            s.mode === "batch" && nextBatch.items.length
+              ? itemScene(nextBatch, nextBatch.activeId)
+              : s.scene;
+          return { batch: nextBatch, scene: nextScene };
+        });
+      },
+
+      setBatchScope: (batchScope) => setState({ batchScope }),
+
+      selectBatchItem: (id) => {
+        setState((s) => {
+          const nextBatch = { ...s.batch, activeId: id };
+          return {
+            batch: nextBatch,
+            scene: s.mode === "batch" ? itemScene(nextBatch, id) : s.scene,
+          };
+        });
+      },
+
+      setMotionPlaying: (motionPlaying) => setState({ motionPlaying }),
+
+      updateAnimation: (spec, coalesceKey) => {
+        getState().updateScene(
+          (prev) => ({ ...prev, animation: spec }),
+          coalesceKey ? { coalesce: coalesceKey, coalesceMs: 350 } : undefined,
+        );
+      },
+
+      setCommandOpen: (commandOpen) => setState({ commandOpen }),
+      setShortcutsOpen: (shortcutsOpen) => setState({ shortcutsOpen }),
+
+      saveBrandKit: (name, patch) => {
+        setState((s) => {
+          const next: BrandKit[] = [
+            ...s.brandKits,
+            {
+              id: `kit_${Date.now().toString(36)}`,
+              name,
+              patch,
+              createdAt: new Date().toISOString(),
+            },
+          ];
+          persistBrandKits(next);
+          return { brandKits: next };
+        });
+      },
+
+      deleteBrandKit: (id) => {
+        setState((s) => {
+          const next = s.brandKits.filter((k) => k.id !== id);
+          persistBrandKits(next);
+          return { brandKits: next };
+        });
+      },
+
+      loadProjectIntoStore: (project) => {
+        setState((s) => ({
+          scene: project.scene,
+          ...(project.batch ? { batch: project.batch } : {}),
+          ...(project.appStore ? { appStore: project.appStore } : {}),
+          ...(project.brandKits
+            ? (() => {
+                persistBrandKits(project.brandKits);
+                return { brandKits: project.brandKits };
+              })()
+            : {}),
+          assetsVersion: s.assetsVersion + 1,
+          zoom: "fit",
+          panX: 0,
+          panY: 0,
+        }));
       },
 
       updatePostContent: (patch, coalesceKey) => {
@@ -517,11 +711,24 @@ export const useStudioStore = create<StudioState>()(
         const next = recipe(prev);
         if (next === prev) return;
 
+        const mode = getState().mode;
+        const batchPatch =
+          mode === "batch" && getState().batch.items.length > 0
+            ? {
+                batch: applyBatchSceneEdit(
+                  getState().batch,
+                  prev,
+                  next,
+                  getState().batchScope,
+                ),
+              }
+            : null;
+
         const temp = useStudioStore.temporal.getState();
 
         if (opts?.transient) {
           temp.pause();
-          setState({ scene: next });
+          setState({ scene: next, ...(batchPatch ?? {}) });
           temp.resume();
           return;
         }
@@ -539,9 +746,9 @@ export const useStudioStore = create<StudioState>()(
           if (continuing) {
             // Skip intermediate history push inside the active gesture window.
             temp.pause();
-            setState({ scene: next });
+            setState({ scene: next, ...(batchPatch ?? {}) });
             temp.resume();
-            schedulePersistDraft(next, getState().mode);
+            schedulePersistDraft(next, mode);
             return;
           }
         } else {
@@ -552,8 +759,8 @@ export const useStudioStore = create<StudioState>()(
           }
         }
 
-        setState({ scene: next });
-        schedulePersistDraft(next, getState().mode);
+        setState({ scene: next, ...(batchPatch ?? {}) });
+        schedulePersistDraft(next, mode);
       },
 
       setSceneField: (path, value, opts) => {
@@ -605,37 +812,59 @@ export const useStudioStore = create<StudioState>()(
             });
           }
 
+          let nextBatch = getState().batch;
           let switchedToMulti = false;
-          getState().updateScene((prev) => {
-            if (loadedList.length > 1 || activeLayout(prev)) {
-              let next = prev;
-              if (!activeLayout(next)) {
-                next = setLayout(next, loadedList.length >= 4 ? "grid" : "side-by-side");
-                switchedToMulti = true;
-              }
-              return fillEmptySlots(
-                next,
-                loadedList.map((it) => ({ assetId: it.assetId, name: it.name })),
-              );
-            }
-            const first = loadedList[0]!;
-            return {
-              ...prev,
-              content: { kind: "image", assetId: first.assetId },
-              meta: { ...prev.meta, name: first.name },
-            };
-          });
+          const isBatchMode = getState().mode === "batch";
 
-          setState((s) => ({
-            assetsVersion: s.assetsVersion + 1,
-            importing: false,
-            dragActive: false,
-            activeSampleId: null,
-            mode: switchedToMulti ? "multi" : s.mode,
-            zoom: "fit",
-            panX: 0,
-            panY: 0,
-          }));
+          if (isBatchMode) {
+            nextBatch = addBatchItems(
+              nextBatch,
+              loadedList.map((it) => ({ assetId: it.assetId, name: it.name })),
+            );
+            const activeSc = itemScene(nextBatch, nextBatch.activeId);
+            setState((s) => ({
+              batch: nextBatch,
+              scene: activeSc,
+              assetsVersion: s.assetsVersion + 1,
+              importing: false,
+              dragActive: false,
+              activeSampleId: null,
+              zoom: "fit",
+              panX: 0,
+              panY: 0,
+            }));
+          } else {
+            getState().updateScene((prev) => {
+              if (loadedList.length > 1 || activeLayout(prev)) {
+                let next = prev;
+                if (!activeLayout(next)) {
+                  next = setLayout(next, loadedList.length >= 4 ? "grid" : "side-by-side");
+                  switchedToMulti = true;
+                }
+                return fillEmptySlots(
+                  next,
+                  loadedList.map((it) => ({ assetId: it.assetId, name: it.name })),
+                );
+              }
+              const first = loadedList[0]!;
+              return {
+                ...prev,
+                content: { kind: "image", assetId: first.assetId },
+                meta: { ...prev.meta, name: first.name },
+              };
+            });
+
+            setState((s) => ({
+              assetsVersion: s.assetsVersion + 1,
+              importing: false,
+              dragActive: false,
+              activeSampleId: null,
+              mode: switchedToMulti ? "multi" : s.mode,
+              zoom: "fit",
+              panX: 0,
+              panY: 0,
+            }));
+          }
 
           const first = loadedList[0]!;
           getState().pushToast(

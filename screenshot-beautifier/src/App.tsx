@@ -6,6 +6,7 @@
 import { useEffect } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
 import { CandyJarModal } from "./components/editor/CandyJarModal";
+import { CommandPaletteModal } from "./components/editor/CommandPalette";
 import { Header } from "./components/editor/Header";
 import { LeftRail, LeftRailContent } from "./components/editor/LeftRail";
 import { StageShell } from "./components/editor/StageShell";
@@ -68,6 +69,11 @@ export function App() {
       const st = useStudioStore.getState();
 
       if (!mod) {
+        if (e.key === "?" && !st.editingTextId) {
+          e.preventDefault();
+          st.setShortcutsOpen(!st.shortcutsOpen);
+          return;
+        }
         if (lower === "g") {
           e.preventDefault();
           setGalleryOpen(!st.galleryOpen);
@@ -106,6 +112,11 @@ export function App() {
             return;
           }
         }
+        return;
+      }
+      if (lower === "k") {
+        e.preventDefault();
+        st.setCommandOpen(!st.commandOpen);
         return;
       }
       if (lower === "z") {
@@ -218,6 +229,8 @@ export function App() {
           </div>
         </div>
       )}
+
+      <CommandPaletteModal />
 
       {/* Non-blocking Toasts */}
       {toasts.length > 0 && (

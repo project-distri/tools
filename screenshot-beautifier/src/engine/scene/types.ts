@@ -253,6 +253,8 @@ export interface ImageContent {
   cap?: number | "off";
   fade?: number;
   sampling?: "auto" | "pixel" | "smooth";
+  widthHint?: number;
+  heightHint?: number;
 }
 
 /**
@@ -357,6 +359,8 @@ export type AnnotationAnchor = "content" | "canvas";
 export interface BaseAnnotation {
   id: string;
   anchor: AnnotationAnchor;
+  /** Optional progressive reveal fraction (0..1) controlled by Motion Draw-On keyframes. */
+  reveal?: number;
 }
 
 export interface TextAnnotation extends BaseAnnotation {
@@ -454,6 +458,22 @@ export interface SceneMeta {
   autoBeautifyRecipe?: string;
 }
 
+export type MotionEasing = "linear" | "smooth" | "snappy" | "gentle" | "bounce";
+
+export type MotionLoop = "once" | "boomerang";
+
+export interface AnimationSpec {
+  preset: string;
+  duration: number;
+  fps: number;
+  easing: MotionEasing;
+  loop: MotionLoop;
+  intensity: number;
+  annotations: boolean;
+  focusX: number;
+  focusY: number;
+}
+
 export interface Scene {
   version: number;
   canvas: CanvasSpec;
@@ -468,6 +488,8 @@ export interface Scene {
   layout?: LayoutSpec;
   /** Slots for screens 1..n-1 when `layout` is active (slot 0 comes from `content`). */
   slots?: ScreenSlot[];
+  /** Optional deterministic motion timeline for GIF/MP4/WebM export. */
+  animation?: AnimationSpec;
 }
 
 /** Patch object applied by style presets (never mutates user content or size). */

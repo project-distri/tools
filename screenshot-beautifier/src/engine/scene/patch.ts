@@ -123,13 +123,20 @@ export function removeAnnotation(scene: Scene, id: string): Scene {
   };
 }
 
-export function sceneAssetIds(scene: Scene): string[] {
+export function sceneAssetIds(
+  scene: Scene,
+  options: { includeBuiltin?: boolean } = {},
+): string[] {
+  const includeBuiltin = options.includeBuiltin !== false;
   const ids = new Set<string>();
-  if (scene.content.kind === "image" && scene.content.assetId) {
-    ids.add(scene.content.assetId);
-  }
-  if (scene.background.fill.kind === "image" && scene.background.fill.assetId) {
-    ids.add(scene.background.fill.assetId);
-  }
+  const add = (id: string | null | undefined) => {
+    if (!id) return;
+    if (!includeBuiltin && id.startsWith("builtin:")) return;
+    ids.add(id);
+  };
+  if (scene.content.kind === "image") add(scene.content.assetId);
+  if (scene.content.kind === "post") add(scene.content.avatarAssetId);
+  for (const sl of scene.slots ?? []) add(sl.assetId);
+  if (scene.background.fill.kind === "image") add(scene.background.fill.assetId);
   return [...ids];
 }

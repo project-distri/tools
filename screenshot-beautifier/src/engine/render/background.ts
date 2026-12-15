@@ -38,6 +38,7 @@ export interface BackdropExtras {
   vignette?: VignetteSpec | null;
   pattern?: BackgroundPatternSpec;
   focus?: { x: number; y: number };
+  span?: { index: number; count: number };
 }
 
 function addStops(g: CanvasGradient, stops: GradientStop[]): CanvasGradient {
@@ -86,18 +87,25 @@ export function drawBackground(
   const resolvedFill = fill.kind === "auto" ? resolveAutoFill(fill, deps.palette) : fill;
   if (resolvedFill.kind === "none" || W <= 0 || H <= 0) return;
 
-  if (bands(resolvedFill) && W * H <= 40e6) {
-    const key = `bgfill:${W}x${H}:${stableStringify(resolvedFill)}`;
+  const span = extras.span && extras.span.count > 1 ? extras.span : null;
+  const spanW = span ? W * span.count : W;
+  const spanX = span ? -span.index * W : 0;
+
+  if (bands(resolvedFill) && spanW * H <= 40e6) {
+    const key = `bgfill:${spanW}x${H}:${stableStringify(resolvedFill)}`;
     const cachedCanvas = deps.cache.get(key, () => {
-      const c = deps.env.createCanvas(W, H);
+      const c = deps.env.createCanvas(spanW, H);
       const g = get2d(c, { willReadFrequently: true });
-      drawFill(g, resolvedFill, W, H, extras.blur ?? 0, deps);
-      ditherRegion(g, W, H);
-      return { value: c, bytes: W * H * 4 };
+      drawFill(g, resolvedFill, spanW, H, extras.blur ?? 0, deps);
+      ditherRegion(g, spanW, H);
+      return { value: c, bytes: spanW * H * 4 };
     });
-    ctx.drawImage(cachedCanvas, 0, 0);
+    ctx.drawImage(cachedCanvas, spanX, 0);
   } else {
-    drawFill(ctx, resolvedFill, W, H, extras.blur ?? 0, deps);
+    ctx.save();
+    if (spanX) ctx.translate(spanX, 0);
+    drawFill(ctx, resolvedFill, spanW, H, extras.blur ?? 0, deps);
+    ctx.restore();
   }
 
   if (extras.pattern && extras.pattern.kind !== "none") {

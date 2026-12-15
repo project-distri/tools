@@ -365,7 +365,9 @@ export function getContentRenderer(kind: SceneContent["kind"]): ContentRenderer 
 registerContentRenderer<ImageContent>("image", {
   naturalSize(c, assets, frameId = "none") {
     const src = c.assetId ? assets.get(c.assetId) : undefined;
-    const base = src ? { width: src.width, height: src.height } : { width: 1600, height: 1000 };
+    const base = src
+      ? { width: src.width, height: src.height }
+      : { width: c.widthHint ?? 1600, height: c.heightHint ?? 1000 };
     const { crop } = effectiveCrop(c, src ?? null, frameId);
     if (crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1) return base;
     return {

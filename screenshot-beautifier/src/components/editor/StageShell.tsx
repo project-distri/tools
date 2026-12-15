@@ -5,6 +5,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
+import { evaluateScene } from "../../engine/animation/timeline";
+import { slideScene } from "../../engine/appstore/set";
 import { codeTokensCacheKey } from "../../engine/code/render";
 import { RenderCache } from "../../engine/render/cache";
 import { layoutAny, renderScene } from "../../engine/render/render";
@@ -18,7 +20,10 @@ import { EmptyState } from "./EmptyState";
 import { ScreensLayer } from "./ScreensLayer";
 
 export function StageShell() {
+  const mode = useStudioStore((s) => s.mode);
   const scene = useStudioStore((s) => s.scene);
+  const appStore = useStudioStore((s) => s.appStore);
+  const motionPlaying = useStudioStore((s) => s.motionPlaying);
   const zoom = useStudioStore((s) => s.zoom);
   const panX = useStudioStore((s) => s.panX);
   const panY = useStudioStore((s) => s.panY);
@@ -46,6 +51,7 @@ export function StageShell() {
   const panStart = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
 
   const hasContent =
+    mode === "appstore" ||
     scene.content.kind !== "image" ||
     Boolean(scene.content.assetId) ||
     Boolean(activeLayout(scene));
@@ -113,10 +119,17 @@ export function StageShell() {
   }, []);
 
   const assets = useMemo(() => getEngineAssetResolver(), [assetsVersion]);
+  const displayScene = useMemo(() => {
+    if (mode === "appstore") {
+      return slideScene(appStore, scene, appStore.activeIndex, assets);
+    }
+    return scene;
+  }, [mode, appStore, scene, assets]);
+
   const layout = useMemo(() => {
     if (!hasContent) return null;
-    return layoutAny(scene, assets);
-  }, [scene, assets, hasContent]);
+    return layoutAny(displayScene, assets);
+  }, [displayScene, assets, hasContent]);
 
   const fitScale = useMemo(() => {
     if (!layout) return 1;
@@ -148,12 +161,29 @@ export function StageShell() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    renderScene(ctx, scene, assets, {
+    if (mode === "motion" && motionPlaying && displayScene.animation) {
+      let rafId = 0;
+      const startMs = performance.now();
+      const tick = (now: number) => {
+        const t = (now - startMs) / 1000;
+        const pose = evaluateScene(displayScene, t, { assets });
+        renderScene(ctx, pose, assets, {
+          scale: renderScale,
+          cache: cacheRef.current ?? undefined,
+          emptySlots: "placeholder",
+        });
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+      return () => cancelAnimationFrame(rafId);
+    }
+
+    renderScene(ctx, displayScene, assets, {
       scale: renderScale,
       cache: cacheRef.current ?? undefined,
       emptySlots: "placeholder",
     });
-  }, [scene, assets, layout, hasContent, effectiveZoom, assetsVersion]);
+  }, [mode, motionPlaying, displayScene, assets, layout, hasContent, effectiveZoom, assetsVersion]);
 
   useEffect(() => {
     return () => {

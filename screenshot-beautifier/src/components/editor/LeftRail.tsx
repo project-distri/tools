@@ -33,8 +33,11 @@ import { TiltJoystick, TransformPreview } from "../ui/TiltJoystick";
 import { TransformsGallery } from "../ui/TransformsGallery";
 import { activeLayout } from "../../engine/scene/layouts";
 import { AnnotationInspectorTray, CaptionTray } from "./AnnotationInspector";
+import { AppStoreInspector } from "./AppStoreInspector";
+import { BatchRail } from "./BatchRail";
 import { CodeInspector } from "./CodeInspector";
 import { openFilesPicker } from "./EmptyState";
+import { MotionInspector } from "./MotionInspector";
 import { PostInspector } from "./PostInspector";
 import { ScreensTray } from "./ScreensTray";
 
@@ -81,6 +84,7 @@ const BG_CATEGORIES: { id: BackgroundCategory; label: string }[] = [
 ];
 
 export function LeftRailContent() {
+  const mode = useStudioStore((s) => s.mode);
   const leftTab = useStudioStore((s) => s.leftTab);
   const setLeftTab = useStudioStore((s) => s.setLeftTab);
   const scene = useStudioStore((s) => s.scene);
@@ -133,7 +137,13 @@ export function LeftRailContent() {
 
           {leftTab === "design" && (
             <>
-              {scene.content.kind === "post" ? (
+              {mode === "appstore" ? (
+                <AppStoreInspector />
+              ) : mode === "batch" ? (
+                <BatchRail />
+              ) : mode === "motion" ? (
+                <MotionInspector />
+              ) : scene.content.kind === "post" ? (
                 <PostInspector />
               ) : scene.content.kind === "code" ? (
                 <CodeInspector />

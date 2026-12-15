@@ -546,6 +546,7 @@ function renderGroup(
       vignette: sceneInput.background.vignette,
       pattern: sceneInput.background.pattern,
       focus,
+      span: sceneInput.background.span,
     },
   );
 
@@ -630,6 +631,7 @@ export function renderScene(
       vignette: scene.background.vignette,
       pattern: scene.background.pattern,
       focus,
+      span: scene.background.span,
     },
   );
 

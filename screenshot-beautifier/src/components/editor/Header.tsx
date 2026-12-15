@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Check,
   Code2,
+  Command,
   Copy,
   Download,
   Film,
@@ -32,6 +33,7 @@ import {
   triggerBlobDownload,
 } from "../../engine/export/export";
 import { exportCodeSvg } from "../../engine/code/svg";
+import { slideScene } from "../../engine/appstore/set";
 import { activeLayout } from "../../engine/scene/layouts";
 import { shownScreens } from "../../engine/scene/slots";
 import { formatSizeLabel, SIZE_PRESETS } from "../../engine/scene/defaults";
@@ -109,6 +111,8 @@ export function Header() {
   const setTheme = useStudioStore((s) => s.setTheme);
   const setSceneField = useStudioStore((s) => s.setSceneField);
   const setGalleryOpen = useStudioStore((s) => s.setGalleryOpen);
+  const setCommandOpen = useStudioStore((s) => s.setCommandOpen);
+  const mode = useStudioStore((s) => s.mode);
   const shuffleComposition = useStudioStore((s) => s.shuffleComposition);
   const resetSceneToEmpty = useStudioStore((s) => s.resetSceneToEmpty);
   const pushToast = useStudioStore((s) => s.pushToast);
@@ -126,6 +130,7 @@ export function Header() {
   const exportRef = useRef<HTMLDivElement>(null);
 
   const hasContent =
+    mode === "appstore" ||
     scene.content.kind !== "image" ||
     Boolean(scene.content.assetId) ||
     (Boolean(activeLayout(scene)) && shownScreens(scene).some((s) => Boolean(s.assetId)));
@@ -153,7 +158,12 @@ export function Header() {
     if (!hasContent || busyExport) return;
     setBusyExport(true);
     try {
-      const { width, height } = await copySceneToClipboard(scene, getEngineAssetResolver(), 2);
+      const assets = getEngineAssetResolver();
+      const targetScene =
+        mode === "appstore"
+          ? slideScene(useStudioStore.getState().appStore, scene, useStudioStore.getState().appStore.activeIndex, assets)
+          : scene;
+      const { width, height } = await copySceneToClipboard(targetScene, assets, 2);
       setCopied(true);
       pushToast(`Copied ${width} × ${height} PNG to clipboard`, "success");
       setTimeout(() => setCopied(false), 1800);
@@ -169,11 +179,16 @@ export function Header() {
     setBusyExport(true);
     setExportOpen(false);
     try {
-      const { blob, width, height } = await exportSceneBlob(scene, getEngineAssetResolver(), {
+      const assets = getEngineAssetResolver();
+      const targetScene =
+        mode === "appstore"
+          ? slideScene(useStudioStore.getState().appStore, scene, useStudioStore.getState().appStore.activeIndex, assets)
+          : scene;
+      const { blob, width, height } = await exportSceneBlob(targetScene, assets, {
         format,
         scale: exportScale,
       });
-      const safeName = (scene.meta.name || "screenshot").replace(/[^a-z0-9-_]+/gi, "-");
+      const safeName = (targetScene.meta.name || "screenshot").replace(/[^a-z0-9-_]+/gi, "-");
       triggerBlobDownload(blob, `${safeName}-${exportScale}x.${format}`);
       pushToast(`Exported ${width} × ${height} ${format.toUpperCase()}`, "success");
     } catch (err) {
@@ -322,6 +337,17 @@ export function Header() {
         aria-label="Shuffle look"
       >
         <Shuffle size={15} />
+      </button>
+
+      {/* Command Palette & Project Save/Load */}
+      <button
+        type="button"
+        className="icon-btn hidden md:inline-grid"
+        onClick={() => setCommandOpen(true)}
+        title="Command Palette, Brand Kits & Project (.studio.json) (⌘/Ctrl+K)"
+        aria-label="Open Command Palette"
+      >
+        <Command size={15} />
       </button>
 
       {/* Theme Toggle */}

@@ -36,24 +36,36 @@ export interface AnnotationBox {
 }
 
 export function drawAnnotation(ctx: Ctx2D, a: Annotation, box: AnnotationBox): void {
-  switch (a.kind) {
-    case "text":
-      drawText(ctx, a, box);
-      return;
-    case "arrow":
-      drawArrow(ctx, a, box);
-      return;
-    case "rect":
-      drawRect(ctx, a, box);
-      return;
-    case "step":
-      drawStep(ctx, a, box);
-      return;
-    case "loupe":
-      drawLoupe(ctx, a, box);
-      return;
-    case "redact":
-      return;
+  const reveal = a.reveal ?? 1;
+  if (reveal <= 0.001) return;
+  const run = () => {
+    switch (a.kind) {
+      case "text":
+        drawText(ctx, a, box);
+        return;
+      case "arrow":
+        drawArrow(ctx, a, box);
+        return;
+      case "rect":
+        drawRect(ctx, a, box);
+        return;
+      case "step":
+        drawStep(ctx, a, box);
+        return;
+      case "loupe":
+        drawLoupe(ctx, a, box);
+        return;
+      case "redact":
+        return;
+    }
+  };
+  if (reveal < 0.999) {
+    withState(ctx, () => {
+      ctx.globalAlpha *= Math.max(0, Math.min(1, reveal));
+      run();
+    });
+  } else {
+    run();
   }
 }
 
