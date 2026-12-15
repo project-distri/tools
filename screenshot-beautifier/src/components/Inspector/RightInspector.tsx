@@ -56,23 +56,30 @@ import {
   loadBrandKits,
   saveBrandKits,
 } from '../../state/persistence';
+import type { LoadedAssetEntry } from '../../engine/renderer2d';
 import { computeSubjectLayout } from '../../engine/geometry';
 import { useStudioStore, type InspectorTabId } from '../../state/store';
 import type {
+  BackdropTextureId,
   BorderTreatment,
   BrandKit,
+  CanvasAnchorId,
   FrameStyle,
   HardwareFinishId,
   HeaderOverlayConfig,
   ProgressiveBlurMode,
+  StackSpec,
   TrafficLightStyle,
   VfxOverlayId,
 } from '../../types/studio';
+import { LiveStyleThumb } from '../LiveStyleThumb';
 import { LayersPanel } from './LayersPanel';
 import { ScrubbableNumberInput } from './ScrubbableNumberInput';
 
 /** Props for {@link RightInspector}. */
 interface RightInspectorProps {
+  /** Active asset map used to render live miniature screenshots inside Style thumbnails. */
+  assets: Map<string, LoadedAssetEntry>;
   /** Quantizes active subject colors and configures matching mesh backdrop + autotint chrome. */
   onAutoVibe: () => void;
   /** Randomizes active backdrop preset from `ALL_STYLE_PRESETS`. */
@@ -100,6 +107,7 @@ const FRAME_OPTIONS: Array<{ id: FrameStyle; label: string }> = [
   { id: 'browser-full-light', label: 'URL Bar Light' },
   { id: 'windows11-dark', label: 'Windows 11 Dark' },
   { id: 'windows11-light', label: 'Windows 11 Light' },
+  { id: 'design-canvas', label: 'Design Canvas' },
   { id: 'outline', label: 'Minimal Stroke' },
   { id: 'none', label: 'No Frame' },
 ];
@@ -126,6 +134,7 @@ const TILT_3D_PRESETS: Array<{ id: string; label: string; tiltX: number; tiltY: 
  * Tabbed inspector panel controlling backdrops, frames/devices, canvas layout/shadows/3D, and layers.
  */
 export function RightInspector({
+  assets,
   onAutoVibe,
   onShuffle,
   onApplyStylePreset,
@@ -158,7 +167,19 @@ export function RightInspector({
   const currentPreset = findPlatformPreset(doc.canvas.presetId);
   const liveLayout = computeSubjectLayout(activeSubject, doc, 1);
   const isAutoCanvas = doc.canvas.presetId === 'auto';
-  const visibleLooks = showAllLooks ? LOOK_RECIPES : LOOK_RECIPES.slice(0, 6);
+  const featuredIds = [
+    'from-your-shot',
+    'midnight-stage',
+    'sherbet',
+    'sea-glass-stack',
+    'apple-keynote',
+    'swiss-minimal',
+  ];
+  const visibleLooks = showAllLooks
+    ? LOOK_RECIPES
+    : featuredIds
+        .map((id) => LOOK_RECIPES.find((r) => r.id === id))
+        .filter((r): r is (typeof LOOK_RECIPES)[number] => Boolean(r));
   const headerCfg: HeaderOverlayConfig = doc.header ?? {
     enabled: false,
     layout: 'top',
@@ -287,29 +308,43 @@ export function RightInspector({
           <>
             {/* One-Click Full Look Recipes (Backdrop + Chrome + Shadow + 3D Tilt) */}
             <div>
-              <div className="mb-1.5 flex items-center justify-between">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
                   <Wand2 className="h-3 w-3" style={{ color: 'var(--accent-primary)' }} />
-                  Quick Look Recipes
+                  Styles ({LOOK_RECIPES.length})
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowAllLooks((v) => !v)}
-                  className="text-[10px] font-medium hover:underline"
-                  style={{ color: 'var(--accent-primary)' }}
-                >
-                  {showAllLooks ? 'Show 6' : `All ${LOOK_RECIPES.length}`}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setUi({ candyJarOpen: true })}
+                    className="rounded px-1.5 py-0.5 text-[10px] font-semibold transition hover:opacity-90"
+                    style={{
+                      backgroundColor: 'var(--surface-raised)',
+                      border: '1px solid var(--border-strong)',
+                      color: 'var(--accent-primary)',
+                    }}
+                  >
+                    Candy Jar (G)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllLooks((v) => !v)}
+                    className="text-[10px] font-medium hover:underline"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {showAllLooks ? 'Show 6' : 'Expand'}
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
-                {visibleLooks.map((look) => {
+                {visibleLooks.map((look, idx) => {
                   const selected = doc.ui.activeLookId === look.id;
                   return (
                     <button
                       key={look.id}
                       type="button"
                       onClick={() => applyLookRecipe(look.id)}
-                      className="studio-focus flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:opacity-95"
+                      className="studio-focus flex flex-col overflow-hidden rounded-lg text-left transition hover:opacity-95"
                       style={{
                         backgroundColor: 'var(--surface-raised)',
                         border: selected
@@ -317,11 +352,18 @@ export function RightInspector({
                           : '1px solid var(--border-hairline)',
                       }}
                     >
-                      <span
-                        className="h-6 w-6 shrink-0 rounded-md border border-white/15"
-                        style={{ background: look.swatchCss }}
+                      <LiveStyleThumb
+                        recipe={look}
+                        doc={doc}
+                        activeSubject={activeSubject}
+                        assets={assets}
+                        swatches={doc.ui.extractedSwatches}
+                        width={160}
+                        height={96}
+                        staggerIndex={idx}
+                        className="h-14 w-full border-b border-white/10"
                       />
-                      <span className="min-w-0 flex-1">
+                      <span className="w-full px-2 py-1.5">
                         <span className="block truncate text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {look.name}
                         </span>
@@ -670,6 +712,22 @@ export function RightInspector({
               </>
             )}
 
+            {doc.background.mode === 'conic' && (
+              <ScrubbableNumberInput
+                label="Conic Sweep Angle"
+                value={doc.background.conicAngle ?? 200}
+                min={0}
+                max={360}
+                unit="°"
+                defaultValue={200}
+                onChange={(v) =>
+                  updateDoc((d) => {
+                    d.background.conicAngle = v;
+                  })
+                }
+              />
+            )}
+
             {doc.background.mode === 'pattern' && (
               <ScrubbableNumberInput
                 label="Pattern Opacity"
@@ -713,8 +771,76 @@ export function RightInspector({
                 {effectsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               </button>
 
-              {(effectsOpen || Boolean(doc.background.floorReflection) || (doc.background.vfxOverlay && doc.background.vfxOverlay !== 'none')) && (
+              {(effectsOpen ||
+                Boolean(doc.background.floorReflection) ||
+                (doc.background.texture && doc.background.texture !== 'none') ||
+                (doc.background.spotlightIntensity ?? 0) > 0 ||
+                (doc.background.vfxOverlay && doc.background.vfxOverlay !== 'none')) && (
                 <div className="mt-2.5 space-y-2.5">
+                  <div>
+                    <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Surface Texture (Paper / Weave)
+                    </span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: 'none', label: 'Smooth' },
+                          { id: 'paper', label: 'Paper' },
+                          { id: 'canvas', label: 'Canvas' },
+                          { id: 'halftone', label: 'Halftone' },
+                        ] as Array<{ id: BackdropTextureId; label: string }>
+                      ).map((tex) => {
+                        const active = (doc.background.texture ?? 'none') === tex.id;
+                        return (
+                          <button
+                            key={tex.id}
+                            type="button"
+                            onClick={() =>
+                              updateDoc((d) => {
+                                d.background.texture = tex.id;
+                              })
+                            }
+                            className="studio-focus h-6 rounded text-[10px] font-medium"
+                            style={{
+                              backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                              border: '1px solid var(--border-hairline)',
+                              color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {tex.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {doc.background.texture && doc.background.texture !== 'none' && (
+                    <ScrubbableNumberInput
+                      label="Texture Depth"
+                      value={Math.round((doc.background.textureOpacity ?? 0.35) * 100)}
+                      min={5}
+                      max={100}
+                      unit="%"
+                      defaultValue={35}
+                      onChange={(v) =>
+                        updateDoc((d) => {
+                          d.background.textureOpacity = v / 100;
+                        })
+                      }
+                    />
+                  )}
+                  <ScrubbableNumberInput
+                    label="Stage Spotlight"
+                    value={Math.round((doc.background.spotlightIntensity ?? 0) * 100)}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    defaultValue={0}
+                    onChange={(v) =>
+                      updateDoc((d) => {
+                        d.background.spotlightIntensity = v / 100;
+                      })
+                    }
+                  />
                   <ScrubbableNumberInput
                     label="Film Grain"
                     value={Math.round(doc.background.grainOpacity * 100)}
@@ -741,6 +867,21 @@ export function RightInspector({
                       })
                     }
                   />
+
+                  <label className="flex items-center justify-between text-[11px]">
+                    <span style={{ color: 'var(--text-secondary)' }}>Anti-Banding Dither</span>
+                    <input
+                      id="studio-dither-toggle"
+                      name="backdropDither"
+                      type="checkbox"
+                      checked={Boolean(doc.background.dither ?? true)}
+                      onChange={(e) =>
+                        updateDoc((d) => {
+                          d.background.dither = e.target.checked;
+                        })
+                      }
+                    />
+                  </label>
 
                   <label className="flex items-center justify-between text-[11px]">
                     <span style={{ color: 'var(--text-secondary)' }}>Soft Floor Mirror Reflection</span>
@@ -972,10 +1113,11 @@ export function RightInspector({
                 {(activeSubject.frameStyle === 'windows11-light' ||
                   activeSubject.frameStyle === 'windows11-dark' ||
                   activeSubject.frameStyle === 'browser-full-light' ||
-                  activeSubject.frameStyle === 'browser-full-dark') && (
+                  activeSubject.frameStyle === 'browser-full-dark' ||
+                  activeSubject.frameStyle === 'design-canvas') && (
                   <div>
                     <label htmlFor="studio-frame-title" className="mb-1 block text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      Window / Tab Title
+                      {activeSubject.frameStyle === 'design-canvas' ? 'Artboard Frame Label' : 'Window / Tab Title'}
                     </label>
                     <input
                       id="studio-frame-title"
@@ -1202,6 +1344,163 @@ export function RightInspector({
                 />
               )}
             </div>
+
+            {/* ShotCandy Fanned Ghost Card Stack */}
+            <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Ghost Card Stack
+                </span>
+                <div className="flex gap-1">
+                  {[0, 1, 2, 3].map((cnt) => {
+                    const active = (activeSubject.stack?.count ?? 0) === cnt;
+                    return (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => {
+                          if (cnt === 0) {
+                            updateActiveSubject({ stack: null });
+                          } else {
+                            const prev: StackSpec = activeSubject.stack ?? {
+                              count: cnt,
+                              offsetX: 16,
+                              offsetY: 14,
+                              rotateDeg: 0,
+                              shrink: 0.035,
+                              color: 'auto',
+                            };
+                            updateActiveSubject({ stack: { ...prev, count: cnt } });
+                          }
+                        }}
+                        className="studio-focus h-5 w-6 rounded text-[10px] font-medium"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                          border: '1px solid var(--border-hairline)',
+                          color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {cnt === 0 ? '0' : cnt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {activeSubject.stack && activeSubject.stack.count > 0 && (
+                <div className="space-y-1.5">
+                  <ScrubbableNumberInput
+                    label="Stack Offset X"
+                    value={activeSubject.stack.offsetX}
+                    min={-40}
+                    max={40}
+                    unit="px"
+                    defaultValue={16}
+                    onChange={(v) =>
+                      activeSubject.stack &&
+                      updateActiveSubject({ stack: { ...activeSubject.stack, offsetX: v } })
+                    }
+                  />
+                  <ScrubbableNumberInput
+                    label="Stack Offset Y"
+                    value={activeSubject.stack.offsetY}
+                    min={-40}
+                    max={40}
+                    unit="px"
+                    defaultValue={14}
+                    onChange={(v) =>
+                      activeSubject.stack &&
+                      updateActiveSubject({ stack: { ...activeSubject.stack, offsetY: v } })
+                    }
+                  />
+                  <ScrubbableNumberInput
+                    label="Stack Fan Angle"
+                    value={activeSubject.stack.rotateDeg}
+                    min={-15}
+                    max={15}
+                    step={0.5}
+                    unit="°"
+                    defaultValue={0}
+                    onChange={(v) =>
+                      activeSubject.stack &&
+                      updateActiveSubject({ stack: { ...activeSubject.stack, rotateDeg: v } })
+                    }
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* ShotCandy Tall-Page Capture Cap, Bottom Edge Fade & Crisp Pixel Sampling */}
+            <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+              <span className="block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                Tall Capture &amp; Resampling
+              </span>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: 'auto', label: 'Auto Cap' },
+                    { id: 'top', label: 'Top Hero' },
+                    { id: 'full', label: 'Full Page' },
+                  ] as const
+                ).map((tm) => {
+                  const active = (activeSubject.tallMode ?? 'auto') === tm.id;
+                  return (
+                    <button
+                      key={tm.id}
+                      type="button"
+                      onClick={() => updateActiveSubject({ tallMode: tm.id })}
+                      className="studio-focus h-6 rounded text-[10px] font-medium"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                        border: '1px solid var(--border-hairline)',
+                        color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {tm.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <ScrubbableNumberInput
+                label="Bottom Fade"
+                value={Math.round((activeSubject.bottomFade ?? 0) * 100)}
+                min={0}
+                max={50}
+                unit="%"
+                defaultValue={0}
+                onChange={(v) => updateActiveSubject({ bottomFade: v / 100 })}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Scaling Filter
+                </span>
+                <div className="flex gap-1">
+                  {(
+                    [
+                      { id: 'auto', label: 'Auto' },
+                      { id: 'smooth', label: 'Smooth' },
+                      { id: 'pixel', label: 'Crisp' },
+                    ] as const
+                  ).map((sm) => {
+                    const active = (activeSubject.imageSampling ?? 'auto') === sm.id;
+                    return (
+                      <button
+                        key={sm.id}
+                        type="button"
+                        onClick={() => updateActiveSubject({ imageSampling: sm.id })}
+                        className="studio-focus h-5 rounded px-2 text-[10px] font-medium"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                          border: '1px solid var(--border-hairline)',
+                          color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {sm.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </>
         )}
 
@@ -1330,6 +1629,100 @@ export function RightInspector({
                 defaultValue={0}
                 onChange={(v) => updateActiveSubject({ rotationDeg: v })}
               />
+
+              {/* ShotCandy Fit Mode + 9-Point Anchor Pin + Edge Peek / Bleed */}
+              <div className="space-y-2 border-t pt-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Canvas Framing &amp; Bleed
+                  </span>
+                  <div className="flex gap-1">
+                    {(
+                      [
+                        { id: 'contain', label: 'Contain' },
+                        { id: 'auto', label: 'Smart' },
+                        { id: 'fill', label: 'Fill' },
+                      ] as const
+                    ).map((fm) => {
+                      const active = (doc.canvas.canvasFit ?? 'contain') === fm.id;
+                      return (
+                        <button
+                          key={fm.id}
+                          type="button"
+                          onClick={() =>
+                            updateDoc((d) => {
+                              d.canvas.canvasFit = fm.id;
+                            })
+                          }
+                          className="studio-focus h-5 rounded px-1.5 text-[10px] font-medium"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                            border: '1px solid var(--border-hairline)',
+                            color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {fm.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <ScrubbableNumberInput
+                  label="Edge Peek / Bleed"
+                  value={Math.round((doc.canvas.edgeBleed ?? 0) * 100)}
+                  min={0}
+                  max={65}
+                  unit="%"
+                  defaultValue={0}
+                  onChange={(v) =>
+                    updateDoc((d) => {
+                      d.canvas.edgeBleed = v / 100;
+                    })
+                  }
+                />
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    Anchor / Peek Side
+                  </span>
+                  <div className="grid grid-cols-3 gap-0.5">
+                    {(
+                      [
+                        'top-left',
+                        'top',
+                        'top-right',
+                        'left',
+                        'center',
+                        'right',
+                        'bottom-left',
+                        'bottom',
+                        'bottom-right',
+                      ] as CanvasAnchorId[]
+                    ).map((anch) => {
+                      const active = (doc.canvas.canvasAnchor ?? 'center') === anch;
+                      return (
+                        <button
+                          key={anch}
+                          type="button"
+                          title={`Anchor: ${anch}`}
+                          aria-label={`Anchor ${anch}`}
+                          onClick={() =>
+                            updateDoc((d) => {
+                              d.canvas.canvasAnchor = anch;
+                            })
+                          }
+                          className="studio-focus h-4 w-5 rounded-[3px] border text-[8px]"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-canvas)',
+                            borderColor: active ? 'var(--accent-primary)' : 'var(--border-hairline)',
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Integrated Canvas Poster Headline Composer (reserves safe zone above/below/left) */}

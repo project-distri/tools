@@ -23,9 +23,9 @@
  *   `items-center justify-center`, preventing top/left scroll clipping at `100%`/`200%` zoom.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Pause } from 'lucide-react';
+import { Minus, Pause, Play, Plus } from 'lucide-react';
 import type { LoadedAssetEntry } from '../engine/renderer2d';
-import { renderScene } from '../engine/renderer2d';
+import { renderScene, resolveModeSubjectSurface } from '../engine/renderer2d';
 import { computeSubjectLayout } from '../engine/geometry';
 import { renderWebglTiltedQuad } from '../engine/webglTilt';
 import { computeMotionFrameTransform } from '../workers/video.worker';
@@ -41,6 +41,8 @@ interface StageCanvasProps {
   assets: Map<string, LoadedAssetEntry>;
   /** Shiki-rendered offscreen `<canvas>` used as the subject image when `doc.mode === 'code'`. */
   codeCanvas: HTMLCanvasElement | null;
+  /** Rendered offscreen Social/Testimonial card `<canvas>` used when `doc.mode === 'post'`. */
+  postCanvas?: HTMLCanvasElement | null;
   /** Decoded custom wallpaper image for `background.mode === 'wallpaper'`. */
   customWallpaper: CanvasImageSource | null;
   /** Triggers the hidden logo uploader `<input>` in `App.tsx`. */
@@ -61,6 +63,7 @@ interface StageCanvasProps {
 export function StageCanvas({
   assets,
   codeCanvas,
+  postCanvas = null,
   customWallpaper,
   onAddLogoClick,
   onCopyStyleLink,
@@ -81,19 +84,11 @@ export function StageCanvas({
   const motionPlaying = doc.ui.motionPlaying;
   const motionProgress = doc.ui.motionProgress;
 
-  // In Code mode, override natural dimensions & reset crop to reflect the dynamic `codeCanvas` bounds.
+  // Resolve dynamic offscreen surfaces (`codeCanvas` / `postCanvas`) through canonical engine resolver
   const activeSubject = useMemo(() => {
     const base = doc.subjects.find((s) => s.id === doc.ui.activeSubjectId) ?? doc.subjects[0]!;
-    if (doc.mode === 'code' && codeCanvas) {
-      return {
-        ...base,
-        naturalWidth: Math.max(16, codeCanvas.width),
-        naturalHeight: Math.max(16, codeCanvas.height),
-        crop: { x: 0, y: 0, w: 1, h: 1 },
-      };
-    }
-    return base;
-  }, [doc.subjects, doc.ui.activeSubjectId, doc.mode, codeCanvas]);
+    return resolveModeSubjectSurface(doc, base, { codeCanvas, postCanvas }).subject;
+  }, [doc, codeCanvas, postCanvas]);
 
   // Compute logical 1× layout box shared by canvas rendering, SafeZoneOverlay, and AnnotationOverlay.
   const subjectBox = useMemo(
@@ -168,9 +163,23 @@ export function StageCanvas({
       doc.motion.preset,
       motionProgress,
       doc.motion.durationSec,
-      doc.motion.zoomEvents
+      doc.motion.zoomEvents,
+      {
+        loopMode: doc.motion.loopMode,
+        easing: doc.motion.easing,
+        revealAnnotations: doc.motion.revealAnnotations,
+      }
     );
-  }, [doc.mode, doc.motion.preset, doc.motion.durationSec, doc.motion.zoomEvents, motionProgress]);
+  }, [
+    doc.mode,
+    doc.motion.preset,
+    doc.motion.durationSec,
+    doc.motion.zoomEvents,
+    doc.motion.loopMode,
+    doc.motion.easing,
+    doc.motion.revealAnnotations,
+    motionProgress,
+  ]);
 
   // Execute live 2D / WebGL2 Stage render into backing-store resolution `[0.5..2.5] × logical size`.
   useEffect(() => {
@@ -192,6 +201,7 @@ export function StageCanvas({
     renderScene(ctx, doc, assets, {
       scale: renderScale,
       codeCanvas,
+      postCanvas,
       customWallpaper,
       webglTiltHook:
         activeSubject.tiltX !== 0 || activeSubject.tiltY !== 0 || (motionTransform?.tiltXDelta || 0) !== 0 || (motionTransform?.tiltYDelta || 0) !== 0
@@ -199,7 +209,7 @@ export function StageCanvas({
           : undefined,
       motionTransform,
     });
-  }, [doc, assets, codeCanvas, customWallpaper, cssFrame.scale, dpr, subjectBox.canvasWidth, subjectBox.canvasHeight, activeSubject.tiltX, activeSubject.tiltY, motionTransform]);
+  }, [doc, assets, codeCanvas, postCanvas, customWallpaper, cssFrame.scale, dpr, subjectBox.canvasWidth, subjectBox.canvasHeight, activeSubject.tiltX, activeSubject.tiltY, motionTransform]);
 
   const isTransparentPreview =
     doc.background.mode === 'transparent' || doc.exportPrefs.transparentBackground;
@@ -217,7 +227,7 @@ export function StageCanvas({
     >
       {/* Main Preview Canvas Container (m-auto keeps 100%/200% zoom scrollable on all 4 edges) */}
       <div
-        className="relative m-auto shrink-0 overflow-hidden rounded-lg shadow-2xl"
+        className="relative m-auto shrink-0 rounded-lg shadow-2xl"
         style={{
           width: `${cssFrame.width}px`,
           height: `${cssFrame.height}px`,
@@ -233,36 +243,44 @@ export function StageCanvas({
             : {}),
         }}
       >
-        <canvas
-          ref={canvasRef}
-          className="block h-full w-full"
-          aria-label="Screenshot studio stage canvas"
-        />
+        {/* ShotCandy subtle artboard corner framing brackets */}
+        <span className="pointer-events-none absolute -top-2 -left-2 z-20 h-3 w-3 rounded-tl-sm border-t-2 border-l-2 opacity-60" style={{ borderColor: 'var(--accent-primary)' }} />
+        <span className="pointer-events-none absolute -top-2 -right-2 z-20 h-3 w-3 rounded-tr-sm border-t-2 border-r-2 opacity-60" style={{ borderColor: 'var(--accent-primary)' }} />
+        <span className="pointer-events-none absolute -bottom-2 -left-2 z-20 h-3 w-3 rounded-bl-sm border-b-2 border-l-2 opacity-60" style={{ borderColor: 'var(--accent-primary)' }} />
+        <span className="pointer-events-none absolute -bottom-2 -right-2 z-20 h-3 w-3 rounded-br-sm border-b-2 border-r-2 opacity-60" style={{ borderColor: 'var(--accent-primary)' }} />
 
-        {/* Platform crop & UI danger zone guide layer (`z-10`, pointer-events-none) */}
-        <SafeZoneOverlay
-          visible={doc.canvas.showSafeZones}
-          presetId={doc.canvas.presetId}
-          canvasWidth={subjectBox.canvasWidth}
-          canvasHeight={subjectBox.canvasHeight}
-        />
+        <div className="relative h-full w-full overflow-hidden rounded-lg">
+          <canvas
+            ref={canvasRef}
+            className="block h-full w-full"
+            aria-label="Screenshot studio stage canvas"
+          />
 
-        {/* Interactive annotation & crop layer (`z-20`, active in Screenshot and Code modes) */}
-        {(doc.mode === 'screenshot' || doc.mode === 'code') && (
-          <AnnotationOverlay
+          {/* Platform crop & UI danger zone guide layer (`z-10`, pointer-events-none) */}
+          <SafeZoneOverlay
+            visible={doc.canvas.showSafeZones}
+            presetId={doc.canvas.presetId}
             canvasWidth={subjectBox.canvasWidth}
             canvasHeight={subjectBox.canvasHeight}
-            subjectBox={subjectBox}
-            subject={activeSubject}
-            layers={doc.layers}
-            selectedLayerIds={doc.ui.selectedLayerIds}
-            activeTool={doc.ui.activeTool}
-            isCropping={doc.ui.isCropping}
-            displayCanvasRef={canvasRef}
-            onToggleAutoBalance={onToggleAutoBalance}
-            onQuickCopy={onQuickCopy}
           />
-        )}
+
+          {/* Interactive annotation & crop layer (`z-20`, active in Screenshot, Post, and Code modes) */}
+          {(doc.mode === 'screenshot' || doc.mode === 'post' || doc.mode === 'code') && (
+            <AnnotationOverlay
+              canvasWidth={subjectBox.canvasWidth}
+              canvasHeight={subjectBox.canvasHeight}
+              subjectBox={subjectBox}
+              subject={activeSubject}
+              layers={doc.layers}
+              selectedLayerIds={doc.ui.selectedLayerIds}
+              activeTool={doc.ui.activeTool}
+              isCropping={doc.ui.isCropping}
+              displayCanvasRef={canvasRef}
+              onToggleAutoBalance={onToggleAutoBalance}
+              onQuickCopy={onQuickCopy}
+            />
+          )}
+        </div>
       </div>
 
       {/* Motion playback toggle pill */}
@@ -312,8 +330,8 @@ export function StageCanvas({
         )}
       </div>
 
-      {/* Floating Annotate Dock (Screenshot & Code modes, hidden while cropping) */}
-      {(doc.mode === 'screenshot' || doc.mode === 'code') && !doc.ui.isCropping && (
+      {/* Floating Annotate Dock (Screenshot, Post & Code modes, hidden while cropping) */}
+      {(doc.mode === 'screenshot' || doc.mode === 'post' || doc.mode === 'code') && !doc.ui.isCropping && (
         <div className="pointer-events-none absolute right-0 bottom-3 left-0 z-30 flex justify-center px-3">
           <div className="pointer-events-auto">
             <BottomAnnotateDock
@@ -325,7 +343,52 @@ export function StageCanvas({
         </div>
       )}
 
-      {/* Peak-End Export Toast (Bottom-Right cleared above bottom dock) */}
+      {/* Floating Bottom-Right Zoom Pill (- % + / Reset to Fit) */}
+      <div
+        className="absolute right-3 bottom-3 z-20 hidden items-center gap-0.5 rounded-lg px-1 py-0.5 font-mono text-[11px] shadow-md md:inline-flex"
+        style={{
+          backgroundColor: 'var(--surface-popover)',
+          border: '1px solid var(--border-hairline)',
+          color: 'var(--text-primary)',
+        }}
+        role="group"
+        aria-label="Stage zoom controls"
+      >
+        <button
+          type="button"
+          aria-label="Zoom out stage"
+          onClick={() => {
+            const steps = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+            const prev = [...steps].reverse().find((z) => z < cssFrame.scale - 0.02) ?? 0.25;
+            setUi({ zoomUi: prev });
+          }}
+          className="studio-focus inline-flex h-6 w-6 items-center justify-center rounded hover:bg-white/10"
+        >
+          <Minus className="h-3 w-3" />
+        </button>
+        <button
+          type="button"
+          title="Click to reset zoom to Fit"
+          onClick={() => setUi({ zoomUi: 'fit' })}
+          className="studio-focus min-w-[44px] rounded px-1.5 py-0.5 text-center hover:bg-white/10"
+        >
+          {Math.round(cssFrame.scale * 100)}%
+        </button>
+        <button
+          type="button"
+          aria-label="Zoom in stage"
+          onClick={() => {
+            const steps = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+            const next = steps.find((z) => z > cssFrame.scale + 0.02) ?? 2;
+            setUi({ zoomUi: next });
+          }}
+          className="studio-focus inline-flex h-6 w-6 items-center justify-center rounded hover:bg-white/10"
+        >
+          <Plus className="h-3 w-3" />
+        </button>
+      </div>
+
+      {/* Peak-End Export Toast (Bottom-Right cleared above bottom dock & zoom pill) */}
       <div className="absolute right-3 bottom-14 z-40">
         <PeakEndToast
           visible={Boolean(doc.ui.lastSavedToast?.visible)}

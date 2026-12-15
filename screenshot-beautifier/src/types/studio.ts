@@ -27,7 +27,74 @@
  */
 
 /** Top-level studio workspace mode determining preview canvas and export format options. */
-export type AppMode = 'screenshot' | 'code' | 'multi' | 'motion' | 'batch';
+export type AppMode = 'screenshot' | 'post' | 'appstore' | 'code' | 'multi' | 'motion' | 'batch';
+
+/** Exact App Store / Google Play screen targets supported in Launch Slide Set mode. */
+export type AppStoreSizePresetId = 'iphone-69' | 'iphone-65' | 'iphone-63' | 'iphone-55' | 'ipad-13';
+
+/** Curated synchronized ShotCandy theme IDs for 3..10 App Store launch slides. */
+export type AppStoreSetStyleId =
+  | 'set-sherbet'
+  | 'set-grape'
+  | 'set-mint'
+  | 'set-aurora'
+  | 'set-licorice'
+  | 'set-paper'
+  | 'custom';
+
+/** Single slide item within a synchronized 3..10 slide App Store launch gallery. */
+export interface AppStoreSlide {
+  id: string;
+  assetId: string;
+  headline: string;
+  subhead: string;
+}
+
+/** Complete multi-slide App Store & Play Store set configuration (`mode === 'appstore'`). */
+export interface AppStoreSetState {
+  sizePresetId: AppStoreSizePresetId;
+  landscape: boolean;
+  styleId: AppStoreSetStyleId;
+  /** Spans one continuous gradient/mesh backdrop smoothly across all adjacent slide edges. */
+  flowingBackdrop: boolean;
+  /** `'fit'` frames whole device clearly inside margin; `'bleed'` heroes phone off edge. */
+  deviceMode: 'fit' | 'bleed';
+  textPlacement: 'top' | 'bottom';
+  fontScale: number;
+  textColor: string;
+  subColor: string;
+  slides: AppStoreSlide[];
+  activeSlideIndex: number;
+}
+
+/** ShotCandy-inspired card variants for native offline Social Post & Testimonial Launch Cards. */
+export type PostCardVariant = 'social' | 'testimonial';
+
+/** Five balanced editorial & contrast themes for Social/Testimonial Launch Cards. */
+export type PostCardThemeId = 'light' | 'cream' | 'candy' | 'dark' | 'midnight';
+
+/** Offline founder Social Announcement & Customer Praise card model rendered via `engine/postCardRenderer.ts`. */
+export interface PostCardState {
+  variant: PostCardVariant;
+  theme: PostCardThemeId;
+  accentColor: string;
+  name: string;
+  handle: string;
+  verified: boolean;
+  /** Optional Asset ID uploaded into IndexedDB / memory for custom circular avatar. */
+  avatarAssetId: string | null;
+  body: string;
+  /** Star rating `[0..5]` displayed top-right on `'testimonial'` quote cards. */
+  rating: number;
+  /** Optional timestamp / source credit (e.g. `Product Hunt Launch` or `Today · 9:41 AM`). */
+  dateLabel: string;
+  /** Optional engagement counts rendered along `'social'` card footer (`null` hides footer pill). */
+  replies: number | null;
+  reposts: number | null;
+  likes: number | null;
+  cardWidth: number;
+  fontScale: number;
+}
 
 /** UI chrome theme preference; `'system'` tracks OS `prefers-color-scheme`. */
 export type UiThemePreference = 'dark' | 'light' | 'system';
@@ -49,6 +116,7 @@ export type FrameStyle =
   | 'browser-full-dark'
   | 'windows11-light'
   | 'windows11-dark'
+  | 'design-canvas'
   | 'outline'
   | 'device-iphone-16-pro'
   | 'device-iphone-17-pro'
@@ -65,6 +133,36 @@ export type HardwareFinishId = 'default' | 'titanium' | 'space-black' | 'silver'
 /** Atmospheric VFX lighting and floor grid overlays composited across the stage backdrop. */
 export type VfxOverlayId = 'none' | 'light-leak' | 'spotlight-beam' | 'floor-grid' | 'halftone';
 
+/** Procedural ShotCandy surface textures layered smoothly over solid/gradient/mesh backdrops. */
+export type BackdropTextureId = 'none' | 'paper' | 'canvas' | 'halftone';
+
+/** Family classification used inside the press-`G` Candy Jar Style Gallery. */
+export type LookFamilyId =
+  | 'auto'
+  | 'fruity'
+  | 'pastel'
+  | 'paper'
+  | 'minimal'
+  | 'deep'
+  | 'wallpaper'
+  | 'device';
+
+/** Stacked ghost cards fanned behind the primary mockup subject (`Sea Glass Stack`, `Photo Pile`). */
+export interface StackSpec {
+  /** Number of ghost cards behind the subject (`0..3`). */
+  count: number;
+  /** Horizontal offset step per ghost layer in logical `px` (`1x`). */
+  offsetX: number;
+  /** Vertical offset step per ghost layer in logical `px` (`1x`). */
+  offsetY: number;
+  /** Per-layer clockwise rotation step in degrees. */
+  rotateDeg: number;
+  /** Scale shrinkage factor applied multiplicatively per depth layer (e.g. `0.03`). */
+  shrink: number;
+  /** `'auto'` derives from active screenshot edge tone, or an explicit `#RRGGBB` hex. */
+  color: string;
+}
+
 /** Outer frame edge/glass treatment drawn around window chrome mockups. */
 export type BorderTreatment =
   | 'none'
@@ -80,11 +178,26 @@ export type TrafficLightStyle = 'color' | 'monochrome' | 'tahoe' | 'hidden';
 /** Multi-screenshot composition presets active when `AppMode === 'multi'`. */
 export type MultiLayoutId =
   | 'side-by-side'
+  | 'overlap'
+  | 'hero'
+  | 'cascade'
   | 'before-after'
   | 'fan'
   | 'bento'
   | 'desktop-mobile'
   | 'panorama';
+
+/** Tunable geometric parameters for multi-screen ShotCandy compositions. */
+export interface MultiLayoutParams {
+  /** Normalized `[0, 1]` gap/spacing factor (default `0.4`). */
+  spacing: number;
+  /** Normalized `[0, 0.85]` overlap depth used in `'overlap'` and `'cascade'` modes. */
+  overlap: number;
+  /** Offset direction angle in degrees `[-180, 180]` for `'overlap'` / `'cascade'`. */
+  angleDeg: number;
+  /** Fan spread multiplier `[0, 1]` for `'fan'`. */
+  spread: number;
+}
 
 /** Procedural keyframe animation curves used in `'motion'` mode and video/GIF export. */
 export type MotionPresetId =
@@ -93,7 +206,15 @@ export type MotionPresetId =
   | 'tilt-reveal'
   | 'punch-zoom'
   | 'soft-reveal'
-  | 'scroll-pan';
+  | 'scroll-pan'
+  | 'focus'
+  | 'hero-orbit';
+
+/** ShotCandy playback loop mode (`loop`, `boomerang` back-and-forth, or `once`). */
+export type MotionLoopMode = 'loop' | 'boomerang' | 'once';
+
+/** Motion easing curve applied over normalized animation progress. */
+export type MotionEasingId = 'smooth' | 'snappy' | 'gentle' | 'bounce';
 
 /** Active pointer tool identifier in the canvas annotation toolbar. */
 export type AnnotationToolId =
@@ -121,7 +242,7 @@ export type ProgressiveBlurMode = 'none' | 'top-down' | 'bottom-up' | 'radial';
  */
 export interface BackgroundConfig {
   /** Rendering branch selected inside `engine/backgrounds.ts`. */
-  mode: 'transparent' | 'solid' | 'linear' | 'radial' | 'mesh' | 'pattern' | 'wallpaper';
+  mode: 'transparent' | 'solid' | 'linear' | 'radial' | 'conic' | 'mesh' | 'pattern' | 'wallpaper';
   /** Identifier of the active `StylePresetDefinition` (or `'custom'`). */
   presetId: string;
   /** CSS hex color used by `'solid'` and `'pattern'` base fill, and radial fallback. */
@@ -130,6 +251,13 @@ export interface BackgroundConfig {
   linearAngle: number;
   /** Ordered gradient stops with `offset` in `[0, 1]`. */
   linearStops: Array<{ color: string; offset: number }>;
+  /** Starting sweep angle (CSS deg) for `'conic'` split/sweep backdrops. */
+  conicAngle?: number;
+  /** Normalized `[0, 1]` sweep origin for `'conic'` backdrops. */
+  conicCenterX?: number;
+  conicCenterY?: number;
+  /** Color stops in `[0, 1]` sweep turns for `'conic'` backdrops. */
+  conicStops?: Array<{ color: string; offset: number }>;
   /** Base canvas fill under radial mesh blobs; also drives backdrop-tinted shadows. */
   meshBaseColor: string;
   /** Up to 6 radial blobs; `x`, `y`, and `radius` are normalized `[0, 1]` canvas fractions. */
@@ -148,8 +276,16 @@ export interface BackgroundConfig {
   imageBlur: number;
   /** Tileable 256px monochrome film grain alpha in `[0, 0.4]` (anti-banding pass). */
   grainOpacity: number;
+  /** ShotCandy surface texture tile (`'none' | 'paper' | 'canvas' | 'halftone'`). */
+  texture?: BackdropTextureId;
+  /** Procedural texture opacity multiplier in `[0, 1]`. */
+  textureOpacity?: number;
   /** Radial edge-darkening vignette alpha in `[0, 0.6]`. */
   vignetteOpacity: number;
+  /** Soft radial spotlight highlight centered behind the subject (`0..1`). */
+  spotlightIntensity?: number;
+  /** Enables ShotCandy `-1..+1` LSB triangular dithering to eliminate 8-bit gradient banding. */
+  dither?: boolean;
   /** Optional procedural lighting/floor VFX pass drawn over the backdrop (`'none'` by default). */
   vfxOverlay?: VfxOverlayId;
   /** Normalized `[0, 1]` strength of the active `vfxOverlay`. */
@@ -240,10 +376,18 @@ export interface MockupSubject {
   hardwareFinish?: HardwareFinishId;
   /** Extruded 3D chassis thickness depth (`0..24`, visible whenever `tiltX/tiltY !== 0`). */
   extrudeDepth?: number;
-  /** Edge depth-of-field blur falloff (`'bottom-up'`, `'top-down'`, `'radial'`, or `'none'`). */
+  /** Progressive directional edge/radial blur (`'none'` by default). */
   progressiveBlur?: ProgressiveBlurMode;
-  /** Gaussian edge blur kernel radius in logical `px` (`2..24`, default `10`). */
+  /** Gaussian edge blur kernel radius in logical `px` (`2..24`). */
   progressiveBlurRadius?: number;
+  /** Optional ShotCandy stacked ghost cards fanned behind the subject card (`0..3`). */
+  stack?: StackSpec | null;
+  /** Handles ultra-tall full-page captures (`'auto'` caps >2.4:1 with bottom fade, `'top'` always caps hero, `'full'` shows entire image). */
+  tallMode?: 'auto' | 'top' | 'full';
+  /** Normalized `[0, 0.5]` soft bottom edge gradient dissolve over tall/faded screenshots. */
+  bottomFade?: number;
+  /** Upscaling resampling strategy (`'auto'`, `'smooth'`, or `'pixel'` crisp nearest-neighbor). */
+  imageSampling?: 'auto' | 'smooth' | 'pixel';
 }
 
 /**
@@ -456,6 +600,12 @@ export interface VideoMotionState {
   durationSec: number;
   /** Target frame rate (GIF export caps at `20` fps to constrain file size). */
   fps: number;
+  /** Loop cadence mode (`'loop'`, `'boomerang'`, or `'once'`). */
+  loopMode?: MotionLoopMode;
+  /** Temporal easing profile (`'smooth'`, `'snappy'`, `'gentle'`, or `'bounce'`). */
+  easing?: MotionEasingId;
+  /** Sequentially fades/scales annotations onto the screen during playback (`drawsAnnotations`). */
+  revealAnnotations?: boolean;
   videoAssetId: string | null;
   videoDurationSec: number;
   trimStartSec: number;
@@ -492,6 +642,18 @@ export interface HeaderOverlayConfig {
   colorMode: 'auto' | 'light' | 'dark';
 }
 
+/** ShotCandy 9-point anchor target used when bleeding/peeking or pinning subjects on fixed canvases. */
+export type CanvasAnchorId =
+  | 'center'
+  | 'top'
+  | 'bottom'
+  | 'left'
+  | 'right'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right';
+
 export interface StudioDocumentState {
   mode: AppMode;
   canvas: {
@@ -508,12 +670,20 @@ export interface StudioDocumentState {
     optInWatermark: boolean;
     /** Optional Brand Kit footer signature override (defaults cleanly to `distridash.com/tools` when empty). */
     brandSignature?: string;
+    /** ShotCandy canvas sizing strategy (`'contain'` fits inside padding, `'fill'` grows cleanly, `'auto'` smart). */
+    canvasFit?: 'auto' | 'contain' | 'fill';
+    /** Edge anchor used for flush positioning and edge bleed (`'center'` by default). */
+    canvasAnchor?: CanvasAnchorId;
+    /** Normalized `[0, 0.7]` fraction of the anchored axis intentionally extending past canvas edges (`Mint Peek`). */
+    edgeBleed?: number;
   };
   background: BackgroundConfig;
   shadow: ShadowConfig;
   /** Ordered list of mockup subjects (`subjects[0]` is primary; `mode === 'multi'` uses up to 6). */
   subjects: MockupSubject[];
   multiLayout: MultiLayoutId;
+  /** Optional ShotCandy arrangement knobs (`overlap`, `spacing`, `angleDeg`, `spread`). */
+  multiParams?: MultiLayoutParams;
   layers: AnnotationLayer[];
   codeBlock: {
     code: string;
@@ -534,6 +704,10 @@ export interface StudioDocumentState {
   batchItems: BatchItemConfig[];
   /** Integrated poster typography overlay (`enabled: false` by default). */
   header?: HeaderOverlayConfig;
+  /** Social post & 5-star testimonial card model (`mode === 'post'`). */
+  postCard?: PostCardState;
+  /** Multi-slide App Store / Play Store launch set (`mode === 'appstore'`). */
+  appStoreSet?: AppStoreSetState;
   exportPrefs: {
     format: 'png' | 'webp' | 'jpeg' | 'svg' | 'mp4' | 'webm' | 'gif';
     /** Output pixel multiplier (`1x..4x`); sets PNG `pHYs` DPI to `96 * scale`. */
@@ -625,10 +799,14 @@ export interface LookRecipeDefinition {
   id: string;
   name: string;
   subtitle: string;
+  /** ShotCandy style family for filtering in the Candy Jar modal (`'auto'`, `'fruity'`, etc.). */
+  family?: LookFamilyId;
   /** CSS background preview displayed in the Studio Look Recipes shelf. */
   swatchCss: string;
   /** Base `StylePresetDefinition` ID resolved via `getStylePresetById()`. */
   backgroundPresetId: string;
+  /** Optional adaptive palette synthesis mode driven from the active screenshot's extracted colors. */
+  autoPaletteMode?: 'mesh' | 'linear' | 'soft' | 'solid' | 'radial';
   /** Optional incremental backdrop overrides layered onto the resolved preset. */
   backgroundPatch?: Partial<BackgroundConfig>;
   frameStyle: FrameStyle;
@@ -641,10 +819,18 @@ export interface LookRecipeDefinition {
   tiltX: number;
   tiltY: number;
   screenGlare: number;
+  /** Optional stacked ghost card specification (`Sea Glass Stack`, `Photo Pile`, `Aurora Stack`). */
+  stack?: StackSpec | null;
   /** Optional recommended platform canvas preset ID; omitted to keep current dimensions. */
   recommendedPresetId?: string;
   /** Outer cushion / margin in logical `px`. */
   padding?: number;
+  /** Optional ShotCandy canvas fit strategy (`'auto' | 'contain' | 'fill'`). */
+  canvasFit?: 'auto' | 'contain' | 'fill';
+  /** Optional anchor pin for Edge Peek / Bleed styles (`'bottom-right'`, `'bottom'`, etc.). */
+  canvasAnchor?: CanvasAnchorId;
+  /** Optional edge bleed fraction `[0, 0.7]` (`Mint Peek`, `Licorice Bleed`). */
+  edgeBleed?: number;
 }
 
 /**

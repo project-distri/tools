@@ -32,16 +32,18 @@ import type {
   AnnotationLayer,
   AnnotationToolId,
   AppMode,
+  AppStoreSetState,
   BatchItemConfig,
   BrandKit,
   HeaderOverlayConfig,
   MockupSubject,
+  PostCardState,
   StudioDocumentState,
   UiThemePreference,
 } from '../types/studio';
 import { decodeStyleFromHash, loadPersistedDocument } from './persistence';
 import { getStylePresetById, MESH_PRESETS } from './presets/styles';
-import { getLookRecipeById } from './presets/looks';
+import { getLookRecipeById, synthesizeAutoBackground } from './presets/looks';
 import { findPlatformPreset } from './presets/platforms';
 import { getInitialHashFromContext, getInitialEmbedTheme, isEmbedMode } from '../../../shared/embed';
 
@@ -102,6 +104,10 @@ export function createDefaultSubject(overrides: Partial<MockupSubject> = {}): Mo
     extrudeDepth: overrides.extrudeDepth ?? 10,
     progressiveBlur: overrides.progressiveBlur ?? 'none',
     progressiveBlurRadius: overrides.progressiveBlurRadius ?? 10,
+    stack: overrides.stack ?? null,
+    tallMode: overrides.tallMode ?? 'auto',
+    bottomFade: overrides.bottomFade ?? 0,
+    imageSampling: overrides.imageSampling ?? 'auto',
   };
 }
 
@@ -111,6 +117,69 @@ function normalizeDefaultSubject(subject: MockupSubject): MockupSubject {
   return {
     ...subject,
     crop: { x: 0, y: 0, w: 1, h: 1 },
+  };
+}
+
+/** Creates default 4-slide App Store / Launch Gallery state (`mode === 'appstore'`). */
+export function createDefaultAppStoreSetState(): AppStoreSetState {
+  return {
+    sizePresetId: 'iphone-69',
+    landscape: false,
+    styleId: 'set-grape',
+    flowingBackdrop: true,
+    deviceMode: 'bleed',
+    textPlacement: 'top',
+    fontScale: 1,
+    textColor: '#FFFFFF',
+    subColor: '#E3D9FF',
+    slides: [
+      {
+        id: 'app-slide-1',
+        assetId: 'sample-mobile',
+        headline: 'Track revenue from every post.',
+        subhead: 'Zero setup · 100% client-side launch clarity.',
+      },
+      {
+        id: 'app-slide-2',
+        assetId: 'sample-mobile',
+        headline: 'Know which threads convert.',
+        subhead: 'See real signups across X, Reddit & Show HN.',
+      },
+      {
+        id: 'app-slide-3',
+        assetId: 'sample-mobile',
+        headline: 'Ship assets in seconds.',
+        subhead: 'Export 24-bit App Store PNG sets in one click.',
+      },
+      {
+        id: 'app-slide-4',
+        assetId: 'sample-mobile',
+        headline: 'Built for indie launches.',
+        subhead: 'Share milestones, mockups & store visuals free.',
+      },
+    ],
+    activeSlideIndex: 0,
+  };
+}
+
+/** Creates default Social Launch & 5-Star Testimonial card state for `mode === 'post'`. */
+export function createDefaultPostCardState(): PostCardState {
+  return {
+    variant: 'social',
+    theme: 'light',
+    accentColor: '#6366F1',
+    name: 'Maya Chen',
+    handle: '@mayabuilds',
+    verified: true,
+    avatarAssetId: null,
+    body: 'Just launched our fastest release yet after 6 weeks of deep polish.\n\nZero setup, 100% browser-based, and built for #indiehackers sharing launches on #ShowHN.\n\nTry it live at distridash.com',
+    rating: 5,
+    dateLabel: 'Launch Day · 09:41 AM',
+    replies: 48,
+    reposts: 164,
+    likes: 1240,
+    cardWidth: 640,
+    fontScale: 1,
   };
 }
 
@@ -144,6 +213,9 @@ export function createInitialDocumentState(): StudioDocumentState {
       showSafeZones: false,
       optInWatermark: false,
       brandSignature: '',
+      canvasFit: 'contain',
+      canvasAnchor: 'center',
+      edgeBleed: 0,
     },
     background: {
       mode: 'mesh',
@@ -168,7 +240,11 @@ export function createInitialDocumentState(): StudioDocumentState {
       imageAssetId: null,
       imageBlur: 0,
       grainOpacity: 0.08,
+      texture: 'none',
+      textureOpacity: 0.35,
       vignetteOpacity: 0,
+      spotlightIntensity: 0,
+      dither: true,
       vfxOverlay: 'none',
       vfxIntensity: 0.65,
       floorReflection: false,
@@ -183,6 +259,7 @@ export function createInitialDocumentState(): StudioDocumentState {
     },
     subjects: [normalizeDefaultSubject(createDefaultSubject())],
     multiLayout: 'side-by-side',
+    multiParams: { spacing: 0.38, overlap: 0.38, angleDeg: -26, spread: 0.55 },
     layers: [],
     codeBlock: {
       code: DEFAULT_CODE_SAMPLE,
@@ -199,6 +276,9 @@ export function createInitialDocumentState(): StudioDocumentState {
       preset: 'float',
       durationSec: 4,
       fps: 30,
+      loopMode: 'loop',
+      easing: 'smooth',
+      revealAnnotations: false,
       videoAssetId: null,
       videoDurationSec: 4,
       trimStartSec: 0,
@@ -207,6 +287,8 @@ export function createInitialDocumentState(): StudioDocumentState {
     },
     batchItems: [],
     header: createDefaultHeaderConfig(),
+    postCard: createDefaultPostCardState(),
+    appStoreSet: createDefaultAppStoreSetState(),
     exportPrefs: {
       format: 'png',
       scale: 2,
@@ -238,8 +320,17 @@ function hydrateInitialDocument(): StudioDocumentState {
       background: { ...base.background, ...(saved.background ?? {}) },
       shadow: { ...base.shadow, ...(saved.shadow ?? {}) },
       codeBlock: { ...base.codeBlock, ...(saved.codeBlock ?? {}) },
+      multiParams: {
+        spacing: 0.38,
+        overlap: 0.38,
+        angleDeg: -26,
+        spread: 0.55,
+        ...(saved.multiParams ?? {}),
+      },
       motion: { ...base.motion, ...(saved.motion ?? {}) },
       header: { ...createDefaultHeaderConfig(), ...(saved.header ?? {}) },
+      postCard: { ...createDefaultPostCardState(), ...(saved.postCard ?? {}) },
+      appStoreSet: { ...createDefaultAppStoreSetState(), ...(saved.appStoreSet ?? {}) },
       exportPrefs: { ...base.exportPrefs, ...(saved.exportPrefs ?? {}) },
       subjects:
         Array.isArray(saved.subjects) && saved.subjects.length > 0
@@ -304,6 +395,8 @@ export interface UiEphemeralState {
   isCropping: boolean;
   commandPaletteOpen: boolean;
   shortcutsOpen: boolean;
+  /** Opens ShotCandy-style full-screen Candy Jar (`G`) gallery with live screenshot style thumbnails. */
+  candyJarOpen: boolean;
   isExporting: boolean;
   isOcrRunning: boolean;
   ocrStatusText: string | null;
@@ -408,6 +501,7 @@ export const useStudioStore = create<StudioStore>()(
         isCropping: false,
         commandPaletteOpen: false,
         shortcutsOpen: false,
+        candyJarOpen: false,
         isExporting: false,
         isOcrRunning: false,
         ocrStatusText: null,
@@ -455,7 +549,7 @@ export const useStudioStore = create<StudioStore>()(
           if (mode === 'motion' && draft.exportPrefs.format !== 'mp4' && draft.exportPrefs.format !== 'webm' && draft.exportPrefs.format !== 'gif') {
             draft.exportPrefs.format = 'mp4';
           }
-          if ((mode === 'screenshot' || mode === 'multi' || mode === 'batch') && (draft.exportPrefs.format === 'mp4' || draft.exportPrefs.format === 'webm' || draft.exportPrefs.format === 'gif' || draft.exportPrefs.format === 'svg')) {
+          if ((mode === 'screenshot' || mode === 'post' || mode === 'appstore' || mode === 'multi' || mode === 'batch') && (draft.exportPrefs.format === 'mp4' || draft.exportPrefs.format === 'webm' || draft.exportPrefs.format === 'gif' || draft.exportPrefs.format === 'svg')) {
             draft.exportPrefs.format = 'png';
           }
         }),
@@ -571,14 +665,39 @@ export const useStudioStore = create<StudioStore>()(
         set((draft) => {
           const recipe = getLookRecipeById(recipeId);
           const style = getStylePresetById(recipe.backgroundPresetId);
+          // Reset optional ShotCandy atmosphere flags so prior textures/vignettes/VFX never leak
+          draft.background.texture = 'none';
+          draft.background.textureOpacity = 0.35;
+          draft.background.spotlightIntensity = 0;
+          draft.background.vfxOverlay = 'none';
+          draft.background.vfxIntensity = 0.65;
+          draft.background.floorReflection = false;
+          draft.background.dither = true;
+          draft.background.vignetteOpacity = 0;
+          draft.background.grainOpacity = 0.04;
+
           Object.assign(draft.background, style.patch);
           if (recipe.backgroundPatch) {
             Object.assign(draft.background, recipe.backgroundPatch);
           }
-          draft.background.presetId = style.id;
+
+          // Adaptive "From Your Shot" styles synthesize colors directly from screenshot palette
+          if (recipe.autoPaletteMode) {
+            Object.assign(
+              draft.background,
+              synthesizeAutoBackground(recipe.autoPaletteMode, draft.ui.extractedSwatches)
+            );
+            draft.background.presetId = `auto-${recipe.id}`;
+          } else {
+            draft.background.presetId = style.id;
+          }
+
           draft.exportPrefs.transparentBackground = draft.background.mode === 'transparent';
 
           Object.assign(draft.shadow, recipe.shadow);
+          draft.canvas.canvasFit = recipe.canvasFit ?? 'contain';
+          draft.canvas.canvasAnchor = recipe.canvasAnchor ?? 'center';
+          draft.canvas.edgeBleed = recipe.edgeBleed ?? 0;
           if (typeof recipe.padding === 'number') {
             draft.canvas.padding = recipe.padding;
           }
@@ -600,6 +719,7 @@ export const useStudioStore = create<StudioStore>()(
             target.tiltX = recipe.tiltX;
             target.tiltY = recipe.tiltY;
             target.screenGlare = recipe.screenGlare;
+            target.stack = recipe.stack ? { ...recipe.stack } : null;
           }
           draft.ui.activeLookId = recipe.id;
         }),
@@ -655,7 +775,10 @@ export const useStudioStore = create<StudioStore>()(
           draft.shadow = fresh.shadow;
           draft.subjects = fresh.subjects;
           draft.multiLayout = fresh.multiLayout;
+          draft.multiParams = fresh.multiParams;
           draft.header = fresh.header;
+          draft.postCard = fresh.postCard;
+          draft.appStoreSet = fresh.appStoreSet;
           draft.canvas.brandSignature = '';
           draft.layers = [];
           draft.ui.selectedLayerIds = [];
@@ -676,11 +799,14 @@ export const useStudioStore = create<StudioStore>()(
         shadow: state.shadow,
         subjects: state.subjects,
         multiLayout: state.multiLayout,
+        multiParams: state.multiParams,
         layers: state.layers,
         codeBlock: state.codeBlock,
         motion: state.motion,
         batchItems: state.batchItems,
         header: state.header,
+        postCard: state.postCard,
+        appStoreSet: state.appStoreSet,
         exportPrefs: state.exportPrefs,
       }),
       // Shallow reference comparison across document slices exploits Immer structural sharing
@@ -691,11 +817,14 @@ export const useStudioStore = create<StudioStore>()(
         past.shadow === current.shadow &&
         past.subjects === current.subjects &&
         past.multiLayout === current.multiLayout &&
+        past.multiParams === current.multiParams &&
         past.layers === current.layers &&
         past.codeBlock === current.codeBlock &&
         past.motion === current.motion &&
         past.batchItems === current.batchItems &&
         past.header === current.header &&
+        past.postCard === current.postCard &&
+        past.appStoreSet === current.appStoreSet &&
         past.exportPrefs === current.exportPrefs,
     }
   )

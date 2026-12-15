@@ -20,7 +20,7 @@
 import { useState } from 'react';
 import { Download, Film, Pause, Play, Plus, Sparkles, X } from 'lucide-react';
 import type { LoadedAssetEntry } from '../engine/renderer2d';
-import type { MotionPresetId } from '../types/studio';
+import type { MotionEasingId, MotionLoopMode, MotionPresetId } from '../types/studio';
 import { exportMotionVideoOrGif } from '../workers/video.worker';
 import { useStudioStore } from '../state/store';
 
@@ -42,6 +42,8 @@ interface MotionTimelineProps {
 const MOTION_PRESETS: Array<{ id: MotionPresetId; label: string }> = [
   { id: 'float', label: 'Gentle Float' },
   { id: 'tilt-reveal', label: '3D Tilt Reveal' },
+  { id: 'focus', label: 'Focus Push' },
+  { id: 'hero-orbit', label: 'Hero Orbit' },
   { id: 'punch-zoom', label: 'Punch Zoom' },
   { id: 'soft-reveal', label: 'Soft Slide' },
   { id: 'scroll-pan', label: 'Scroll Pan' },
@@ -168,6 +170,52 @@ export function MotionTimeline({
             <option value={30}>30 fps</option>
             <option value={60}>60 fps</option>
           </select>
+
+          <select
+            value={doc.motion.loopMode ?? 'loop'}
+            onChange={(e) =>
+              updateDoc((d) => {
+                d.motion.loopMode = e.target.value as MotionLoopMode;
+              })
+            }
+            aria-label="Animation loop mode"
+            className="h-7 rounded px-1.5 text-[11px]"
+            style={{ backgroundColor: 'var(--surface-raised)', color: 'var(--text-primary)' }}
+          >
+            <option value="loop">Loop</option>
+            <option value="boomerang">Boomerang</option>
+            <option value="once">Play Once</option>
+          </select>
+
+          <select
+            value={doc.motion.easing ?? 'smooth'}
+            onChange={(e) =>
+              updateDoc((d) => {
+                d.motion.easing = e.target.value as MotionEasingId;
+              })
+            }
+            aria-label="Motion easing curve"
+            className="h-7 rounded px-1.5 text-[11px]"
+            style={{ backgroundColor: 'var(--surface-raised)', color: 'var(--text-primary)' }}
+          >
+            <option value="smooth">Smooth</option>
+            <option value="snappy">Snappy</option>
+            <option value="gentle">Gentle</option>
+            <option value="bounce">Bounce</option>
+          </select>
+
+          <label className="inline-flex items-center gap-1 rounded px-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+            <input
+              type="checkbox"
+              checked={Boolean(doc.motion.revealAnnotations)}
+              onChange={(e) =>
+                updateDoc((d) => {
+                  d.motion.revealAnnotations = e.target.checked;
+                })
+              }
+            />
+            <span>Draw-On Notes</span>
+          </label>
 
           <button
             type="button"

@@ -29,14 +29,18 @@ import {
   Copy,
   Download,
   Film,
+  FolderOpen,
   HelpCircle,
   Layers,
   LayoutGrid,
   Link2,
+  MessageSquareQuote,
   Monitor,
   Moon,
   Redo2,
+  Save,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Sun,
   Undo2,
@@ -110,6 +114,12 @@ interface TopActionBarProps {
   onChangeTheme: (pref: UiThemePreference) => void;
   /** Serializes style preset state into URL `#hash` and copies the shareable link. */
   onCopyStyleLink: () => void;
+  /** Exports complete scene + embedded custom images into a single `.studio.json` project file. */
+  onExportProject?: () => void;
+  /** Opens a local `.studio.json` file picker to restore a saved launch project. */
+  onImportProjectClick?: () => void;
+  /** Opens Candy Jar (`G`) live Style Gallery modal. */
+  onOpenCandyJar?: () => void;
   /** Renders crisp PNG and copies to clipboard (with download fallback on permission block). */
   onCopy: () => void;
   /** Triggers primary download for active mode (single image, vector SVG, batch ZIP, or motion). */
@@ -154,6 +164,9 @@ export function TopActionBar({
   onOpenCanvasPresets,
   onChangeTheme,
   onCopyStyleLink,
+  onExportProject,
+  onImportProjectClick,
+  onOpenCandyJar,
   onCopy,
   onDownload,
   onUpdateExportPrefs,
@@ -215,6 +228,8 @@ export function TopActionBar({
 
   const modes: Array<{ id: AppMode; label: string; Icon: typeof LayoutGrid }> = [
     { id: 'screenshot', label: 'Screenshot', Icon: Sparkles },
+    { id: 'post', label: 'Post / Review', Icon: MessageSquareQuote },
+    { id: 'appstore', label: 'App Store', Icon: Smartphone },
     { id: 'code', label: 'Code', Icon: Code2 },
     { id: 'multi', label: 'Multi', Icon: LayoutGrid },
     { id: 'batch', label: 'Batch', Icon: Layers },
@@ -722,25 +737,59 @@ export function TopActionBar({
                 </div>
               )}
 
-              <div className="flex items-center justify-between border-t pt-2 text-[11px]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}>
-                <button
-                  type="button"
-                  onClick={onCopyStyleLink}
-                  className="inline-flex items-center gap-1 font-medium hover:underline"
-                  style={{ color: styleLinkCopied ? 'var(--status-success)' : 'var(--accent-primary)' }}
-                >
-                  <Link2 className="h-3 w-3" />
-                  <span>{styleLinkCopied ? 'Style Link Copied!' : 'Copy Shareable Style Link'}</span>
-                </button>
-                <a
-                  href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screenshot_beautifier"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  Track MRR →
-                </a>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-[11px]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onCopyStyleLink}
+                    className="inline-flex items-center gap-1 font-medium hover:underline"
+                    style={{ color: styleLinkCopied ? 'var(--status-success)' : 'var(--accent-primary)' }}
+                  >
+                    <Link2 className="h-3 w-3" />
+                    <span>{styleLinkCopied ? 'Copied!' : 'Style Link'}</span>
+                  </button>
+                  {onExportProject && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavePopoverOpen(false);
+                        onExportProject();
+                      }}
+                      className="inline-flex items-center gap-1 hover:underline"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Save className="h-3 w-3" />
+                      <span>Save Project</span>
+                    </button>
+                  )}
+                  {onImportProjectClick && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavePopoverOpen(false);
+                        onImportProjectClick();
+                      }}
+                      className="inline-flex items-center gap-1 hover:underline"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                      <span>Open Project</span>
+                    </button>
+                  )}
+                </div>
+                {onOpenCandyJar && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSavePopoverOpen(false);
+                      onOpenCandyJar();
+                    }}
+                    className="font-medium hover:underline"
+                    style={{ color: 'var(--accent-primary)' }}
+                  >
+                    Styles (G)
+                  </button>
+                )}
               </div>
             </div>
           )}

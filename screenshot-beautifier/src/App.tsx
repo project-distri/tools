@@ -30,7 +30,10 @@ import {
   triggerDownload,
 } from './engine/exportPipeline';
 import { captureScreenStreamFrame, decodeImageBlobToCanvas } from './engine/ingest';
-import type { LoadedAssetEntry } from './engine/renderer2d';
+import { exportAppStoreSetZip } from './engine/appStoreSet';
+import { renderPostCardToCanvas } from './engine/postCardRenderer';
+import { parseStudioProjectJson, PROJECT_FILE_EXTENSION, serializeStudioProject } from './engine/projectSerializer';
+import { resolveModeSubjectSurface, type LoadedAssetEntry } from './engine/renderer2d';
 import {
   createSampleDashboardCanvas,
   createSampleMobileCanvas,
@@ -45,11 +48,15 @@ import {
   savePersistedDocument,
 } from './state/persistence';
 import { ALL_STYLE_PRESETS } from './state/presets/styles';
+import { LOOK_RECIPES } from './state/presets/looks';
 import { computeSubjectLayout } from './engine/geometry';
-import { createDefaultSubject, useStudioStore } from './state/store';
+import { createDefaultSubject, createInitialDocumentState, useStudioStore } from './state/store';
 import type { AnnotationToolId, BatchItemConfig, FrameStyle } from './types/studio';
 import { runLocalOcrScan, scanOcrWordsForSecrets } from './workers/ocr.worker';
+import { AppStoreModeView } from './components/AppStoreModeView';
+import { CandyJarModal } from './components/CandyJarModal';
 import { CodeEditorDrawer } from './components/CodeEditorDrawer';
+import { PostCardDrawer } from './components/PostCardDrawer';
 import { CommandPalette } from './components/CommandPalette';
 import { ContextualStrip } from './components/ContextualStrip';
 import { BatchModeView } from './components/Inspector/BatchModeView';
@@ -120,12 +127,17 @@ export function App() {
   const mainUploadRef = useRef<HTMLInputElement | null>(null);
   const logoUploadRef = useRef<HTMLInputElement | null>(null);
   const wallpaperUploadRef = useRef<HTMLInputElement | null>(null);
+  const avatarUploadRef = useRef<HTMLInputElement | null>(null);
+  const slideUploadRef = useRef<HTMLInputElement | null>(null);
+  const slideUploadIdxRef = useRef<number>(0);
+  const projectUploadRef = useRef<HTMLInputElement | null>(null);
   const videoUploadRef = useRef<HTMLInputElement | null>(null);
 
   const [isEmbed] = useState(() => isEmbedMode());
   const [assets, setAssets] = useState<Map<string, LoadedAssetEntry>>(() => new Map());
   const [customWallpaper, setCustomWallpaper] = useState<CanvasImageSource | null>(null);
   const [codeCanvas, setCodeCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [postCanvas, setPostCanvas] = useState<HTMLCanvasElement | null>(null);
   const [tokenizedCode, setTokenizedCode] = useState<TokenizedCodeScene | null>(null);
   const [redactCodeSecrets, setRedactCodeSecrets] = useState(true);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'fallback'>('idle');
@@ -135,8 +147,12 @@ export function App() {
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
 
-  const activeSubject =
+  const rawActiveSubject =
     doc.subjects.find((s) => s.id === doc.ui.activeSubjectId) ?? doc.subjects[0]!;
+  const activeSubject = resolveModeSubjectSurface(doc, rawActiveSubject, {
+    codeCanvas,
+    postCanvas,
+  }).subject;
   const activeBox = computeSubjectLayout(activeSubject, doc, doc.exportPrefs.scale);
 
   // Track zundo temporal undo/redo counts reactively
@@ -197,6 +213,8 @@ export function App() {
     doc.multiLayout,
     doc.layers,
     doc.codeBlock,
+    doc.postCard,
+    doc.appStoreSet,
     doc.motion,
     doc.exportPrefs,
   ]);
@@ -258,6 +276,44 @@ export function App() {
         }
       }
 
+      if (stateNow.postCard?.avatarAssetId) {
+        const avBlob = await loadAssetBlob(stateNow.postCard.avatarAssetId);
+        if (avBlob) {
+          try {
+            const decodedAv = await decodeImageBlobToCanvas(avBlob);
+            nextMap.set(stateNow.postCard.avatarAssetId, {
+              source: decodedAv.canvas,
+              width: decodedAv.width,
+              height: decodedAv.height,
+              declaredPpi: decodedAv.declaredPpi,
+            });
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      if (stateNow.appStoreSet?.slides) {
+        for (const sl of stateNow.appStoreSet.slides) {
+          if (sl.assetId && !nextMap.has(sl.assetId) && sl.assetId !== 'sample-mobile' && sl.assetId !== 'sample-dashboard') {
+            const slBlob = await loadAssetBlob(sl.assetId);
+            if (slBlob) {
+              try {
+                const decodedSl = await decodeImageBlobToCanvas(slBlob);
+                nextMap.set(sl.assetId, {
+                  source: decodedSl.canvas,
+                  width: decodedSl.width,
+                  height: decodedSl.height,
+                  declaredPpi: decodedSl.declaredPpi,
+                });
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+      }
+
       const nativeWebp = await detectNativeWebpEncoding();
       if (!cancelled) {
         setAssets(nextMap);
@@ -296,6 +352,15 @@ export function App() {
       cancelled = true;
     };
   }, [doc.mode, doc.codeBlock, redactCodeSecrets]);
+
+  // Rasterize Social Post & 5-Star Testimonial Launch Card when Post mode active
+  useEffect(() => {
+    if (doc.mode !== 'post' || !doc.postCard) return;
+    const rendered = renderPostCardToCanvas(doc.postCard, assets, 2);
+    if (rendered) {
+      setPostCanvas(rendered);
+    }
+  }, [doc.mode, doc.postCard, assets]);
 
   const showPeakToast = useCallback(
     (headline: string) => {
@@ -412,10 +477,10 @@ export function App() {
   );
 
   const handleShuffle = useCallback(() => {
-    const candidates = ALL_STYLE_PRESETS.filter((p) => p.id !== doc.background.presetId);
-    const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? ALL_STYLE_PRESETS[0]!;
-    handleApplyStylePreset(pick.id);
-  }, [doc.background.presetId, handleApplyStylePreset]);
+    const candidates = LOOK_RECIPES.filter((r) => r.id !== doc.ui.activeLookId);
+    const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? LOOK_RECIPES[0]!;
+    applyLookRecipe(pick.id);
+  }, [doc.ui.activeLookId, applyLookRecipe]);
 
   // 1-Click Auto-Vibe: samples dominant swatches from active screenshot & builds harmonious 4-node mesh + autotint frame
   const handleAutoVibe = useCallback(() => {
@@ -560,6 +625,13 @@ export function App() {
   const handleDownload = useCallback(async () => {
     setUi({ isExporting: true });
     try {
+      if (doc.mode === 'appstore' && doc.appStoreSet) {
+        const zipRes = await exportAppStoreSetZip(doc.appStoreSet, doc, assets, customWallpaper);
+        triggerDownload(zipRes.blob, `distridash-${doc.appStoreSet.sizePresetId}-slides.zip`);
+        showPeakToast(`Exported ${zipRes.count} store-compliant ${zipRes.width}×${zipRes.height} PNGs (.zip)`);
+        return;
+      }
+
       if (doc.mode === 'batch') {
         const res = await exportBatchQueue(doc, assets, { mode: 'zip', customWallpaper });
         showPeakToast(`Exported ${res.count} batch item(s) -> ${res.targetName}`);
@@ -576,6 +648,7 @@ export function App() {
 
       const res = await renderExportBlob(doc, assets, {
         codeCanvas,
+        postCanvas,
         customWallpaper,
         nativeWebpSupported: doc.ui.webpNativeSupported,
         webglTiltHook: renderWebglTiltedQuad,
@@ -592,7 +665,7 @@ export function App() {
     } finally {
       setUi({ isExporting: false });
     }
-  }, [doc, assets, tokenizedCode, codeCanvas, customWallpaper, setUi, showPeakToast]);
+  }, [doc, assets, tokenizedCode, codeCanvas, postCanvas, customWallpaper, setUi, showPeakToast]);
 
   const handleCopyImage = useCallback(async () => {
     setUi({ isExporting: true });
@@ -601,6 +674,7 @@ export function App() {
         const res = await renderExportBlob(doc, assets, {
           overrideFormat: 'png',
           codeCanvas,
+          postCanvas,
           customWallpaper,
           nativeWebpSupported: doc.ui.webpNativeSupported,
           webglTiltHook: renderWebglTiltedQuad,
@@ -619,7 +693,7 @@ export function App() {
     } finally {
       setUi({ isExporting: false });
     }
-  }, [doc, assets, codeCanvas, customWallpaper, setUi, showPeakToast, handleDownload]);
+  }, [doc, assets, codeCanvas, postCanvas, customWallpaper, setUi, showPeakToast, handleDownload]);
 
   const handleCopyStyleLink = useCallback(async () => {
     const base = getEmbedBookmarkBaseUrl();
@@ -638,6 +712,13 @@ export function App() {
     setStyleLinkCopied(true);
     window.setTimeout(() => setStyleLinkCopied(false), 2200);
   }, [doc]);
+
+  const handleExportProjectFile = useCallback(() => {
+    const json = serializeStudioProject(doc, assets);
+    const filename = `launch-project-${Date.now()}${PROJECT_FILE_EXTENSION}`;
+    triggerDownload(new Blob([json], { type: 'application/json' }), filename);
+    showPeakToast(`Saved ${filename}`);
+  }, [doc, assets, showPeakToast]);
 
   // Global Paste (⌘V) -> Screenshot Image OR Code Text
   useEffect(() => {
@@ -737,7 +818,8 @@ export function App() {
       }
 
       if (e.key === 'Escape') {
-        if (doc.ui.commandPaletteOpen) setUi({ commandPaletteOpen: false });
+        if (doc.ui.candyJarOpen) setUi({ candyJarOpen: false });
+        else if (doc.ui.commandPaletteOpen) setUi({ commandPaletteOpen: false });
         else if (doc.ui.shortcutsOpen) setUi({ shortcutsOpen: false });
         else if (doc.ui.isCropping) setUi({ isCropping: false });
         else setUi({ activeTool: 'select', selectedLayerIds: [] });
@@ -807,6 +889,11 @@ export function App() {
 
       if (!mod && !e.altKey) {
         const lower = e.key.toLowerCase();
+        if (lower === 'g') {
+          e.preventDefault();
+          setUi({ candyJarOpen: !doc.ui.candyJarOpen });
+          return;
+        }
         if (lower === 's') {
           e.preventDefault();
           handleShuffle();
@@ -823,6 +910,7 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    doc.ui.candyJarOpen,
     doc.ui.commandPaletteOpen,
     doc.ui.shortcutsOpen,
     doc.ui.isCropping,
@@ -943,6 +1031,121 @@ export function App() {
       />
 
       <input
+        ref={avatarUploadRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = '';
+          if (!f) return;
+          const avId = `avatar-${Date.now().toString(36)}`;
+          await saveAssetBlob(avId, f);
+          const decoded = await decodeImageBlobToCanvas(f);
+          setAssets((prev) => {
+            const next = new Map(prev);
+            next.set(avId, {
+              source: decoded.canvas,
+              width: decoded.width,
+              height: decoded.height,
+              declaredPpi: decoded.declaredPpi,
+            });
+            return next;
+          });
+          updateDoc((d) => {
+            if (d.postCard) {
+              d.postCard.avatarAssetId = avId;
+            }
+          });
+        }}
+      />
+
+      <input
+        ref={slideUploadRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = '';
+          if (!f) return;
+          const idx = slideUploadIdxRef.current;
+          const slId = `appstore-${Date.now().toString(36)}`;
+          await saveAssetBlob(slId, f);
+          const decoded = await decodeImageBlobToCanvas(f);
+          const meta = analyzeImageSource(decoded.canvas, decoded.width, decoded.height);
+          setAssets((prev) => {
+            const next = new Map(prev);
+            next.set(slId, {
+              source: decoded.canvas,
+              width: decoded.width,
+              height: decoded.height,
+              declaredPpi: decoded.declaredPpi,
+              topBarColor: meta.topBarColor,
+            });
+            return next;
+          });
+          updateDoc((d) => {
+            if (d.appStoreSet?.slides[idx]) {
+              d.appStoreSet.slides[idx]!.assetId = slId;
+              d.appStoreSet.activeSlideIndex = idx;
+            }
+          });
+        }}
+      />
+
+      <input
+        ref={projectUploadRef}
+        type="file"
+        accept=".json,.studio.json,application/json"
+        className="hidden"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = '';
+          if (!f) return;
+          try {
+            const rawText = await f.text();
+            const { document: importedDoc, assets: embedded } = parseStudioProjectJson(
+              rawText,
+              createInitialDocumentState()
+            );
+            const nextMap = new Map(assets);
+            for (const item of embedded) {
+              const resp = await fetch(item.dataUrl);
+              const blob = await resp.blob();
+              await saveAssetBlob(item.assetId, blob);
+              const decoded = await decodeImageBlobToCanvas(blob);
+              const meta = analyzeImageSource(decoded.canvas, decoded.width, decoded.height);
+              nextMap.set(item.assetId, {
+                source: decoded.canvas,
+                width: decoded.width,
+                height: decoded.height,
+                declaredPpi: item.declaredPpi || decoded.declaredPpi,
+                topBarColor: meta.topBarColor,
+              });
+            }
+            setAssets(nextMap);
+            if (importedDoc.background.imageAssetId && nextMap.has(importedDoc.background.imageAssetId)) {
+              setCustomWallpaper(nextMap.get(importedDoc.background.imageAssetId)!.source);
+            } else {
+              setCustomWallpaper(null);
+            }
+            updateDoc((d) => {
+              Object.assign(d, importedDoc);
+            });
+            setUi({
+              activeSubjectId: importedDoc.subjects[0]?.id ?? 'subject-primary',
+              selectedLayerIds: [],
+              isCropping: false,
+            });
+            showPeakToast(`Loaded ${f.name}`);
+          } catch (err) {
+            showPeakToast(err instanceof Error ? err.message : 'Failed to open project file');
+          }
+        }}
+      />
+
+      <input
         ref={videoUploadRef}
         type="file"
         accept="video/*"
@@ -1015,6 +1218,9 @@ export function App() {
         onOpenCanvasPresets={() => setUi({ inspectorTab: 'layout' })}
         onChangeTheme={(pref) => setUi({ uiTheme: pref })}
         onCopyStyleLink={() => void handleCopyStyleLink()}
+        onExportProject={handleExportProjectFile}
+        onImportProjectClick={() => projectUploadRef.current?.click()}
+        onOpenCandyJar={() => setUi({ candyJarOpen: true })}
         onCopy={() => void handleCopyImage()}
         onDownload={() => void handleDownload()}
         onUpdateExportPrefs={(patch) =>
@@ -1052,6 +1258,10 @@ export function App() {
             resetDocument();
           }}
         />
+      )}
+
+      {doc.mode === 'post' && (
+        <PostCardDrawer onPickAvatar={() => avatarUploadRef.current?.click()} />
       )}
 
       {doc.mode === 'code' && (
@@ -1097,10 +1307,21 @@ export function App() {
             onAddFilesClick={() => mainUploadRef.current?.click()}
             onToast={showPeakToast}
           />
+        ) : doc.mode === 'appstore' ? (
+          <AppStoreModeView
+            assets={assets}
+            customWallpaper={customWallpaper}
+            onPickSlideImage={(slideIdx) => {
+              slideUploadIdxRef.current = slideIdx;
+              slideUploadRef.current?.click();
+            }}
+            onToast={showPeakToast}
+          />
         ) : (
           <StageCanvas
             assets={assets}
             codeCanvas={codeCanvas}
+            postCanvas={postCanvas}
             customWallpaper={customWallpaper}
             onAddLogoClick={() => logoUploadRef.current?.click()}
             onCopyStyleLink={() => void handleCopyStyleLink()}
@@ -1111,6 +1332,7 @@ export function App() {
         )}
 
         <RightInspector
+          assets={assets}
           onAutoVibe={handleAutoVibe}
           onShuffle={handleShuffle}
           onApplyStylePreset={handleApplyStylePreset}
@@ -1155,6 +1377,8 @@ export function App() {
         onRunAutoVibe={handleAutoVibe}
         onRunAutoRedact={() => void handleRunAutoRedactOcr()}
         onShuffle={handleShuffle}
+        onOpenCandyJar={() => setUi({ candyJarOpen: true })}
+        onExportProject={handleExportProjectFile}
         onCopy={() => void handleCopyImage()}
         onDownload={() => void handleDownload()}
       />
@@ -1162,6 +1386,13 @@ export function App() {
       <ShortcutsModal
         open={doc.ui.shortcutsOpen}
         onClose={() => setUi({ shortcutsOpen: false })}
+      />
+
+      <CandyJarModal
+        open={doc.ui.candyJarOpen}
+        onClose={() => setUi({ candyJarOpen: false })}
+        assets={assets}
+        onShuffle={handleShuffle}
       />
     </div>
   );

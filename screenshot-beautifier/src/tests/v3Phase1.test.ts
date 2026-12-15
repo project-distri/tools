@@ -40,8 +40,8 @@ describe('v3 Phase 1: Look Recipes, Brand Kits & Magnetic Snap Guides', () => {
     vi.unstubAllGlobals();
   });
 
-  it('defines 12 unique curated Look Recipes mapping cleanly to valid style presets', () => {
-    expect(LOOK_RECIPES.length).toBe(12);
+  it('defines unique curated Look Recipes mapping cleanly to valid style presets', () => {
+    expect(LOOK_RECIPES.length).toBeGreaterThanOrEqual(28);
     const ids = new Set<string>();
     for (const look of LOOK_RECIPES) {
       expect(ids.has(look.id)).toBe(false);

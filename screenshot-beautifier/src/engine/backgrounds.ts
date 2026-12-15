@@ -23,11 +23,173 @@
  * - Linear gradient angles follow CSS convention (`0deg` = upward) and are rotated by
  *   `-90deg` to align with standard Canvas 2D polar coordinates (`0rad` = rightward).
  */
-import type { BackgroundConfig, VfxOverlayId } from '../types/studio';
+import type { BackdropTextureId, BackgroundConfig, VfxOverlayId } from '../types/studio';
 import { hexToRgb, relativeLuminance } from './analysis';
 
 /** Module-level singleton noise tile reused across frames to avoid regenerating 65k pixels. */
 let cachedNoiseTile: HTMLCanvasElement | null = null;
+
+/** Cached procedural surface texture tiles keyed by `${kind}:${size}` to avoid per-frame synthesis. */
+const cachedTextureTiles = new Map<string, HTMLCanvasElement>();
+
+/** Fast deterministic Mulberry32 PRNG matching ShotCandy texture & dither seeding. */
+function mulberry32(seed: number): () => number {
+  let s = seed | 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Smooth tileable periodic value noise `[0..1]` averaged across octave frequencies. */
+function createValueNoise(size: number, period: number, rng: () => number): Float32Array {
+  const grid = new Float32Array(period * period);
+  for (let i = 0; i < grid.length; i++) grid[i] = rng();
+  const out = new Float32Array(size * size);
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  for (let y = 0; y < size; y++) {
+    const gy = (y / size) * period;
+    const y0 = Math.floor(gy) % period;
+    const y1 = (y0 + 1) % period;
+    const fy = smooth(gy - Math.floor(gy));
+    for (let x = 0; x < size; x++) {
+      const gx = (x / size) * period;
+      const x0 = Math.floor(gx) % period;
+      const x1 = (x0 + 1) % period;
+      const fx = smooth(gx - Math.floor(gx));
+      const a = grid[y0 * period + x0]! * (1 - fx) + grid[y0 * period + x1]! * fx;
+      const b = grid[y1 * period + x0]! * (1 - fx) + grid[y1 * period + x1]! * fx;
+      out[y * size + x] = a * (1 - fy) + b * fy;
+    }
+  }
+  return out;
+}
+
+/** Lazy 64x64 triangular dithering kernel (`-1, 0, +1` LSB per texel) to break gradient banding. */
+let ditherKernel: Int8Array | null = null;
+function getDitherKernel(): Int8Array {
+  if (ditherKernel) return ditherKernel;
+  const rng = mulberry32(0x1337beef);
+  const k = new Int8Array(64 * 64);
+  for (let i = 0; i < k.length; i++) {
+    // Triangular distribution in [-1, 1] by averaging two uniforms
+    const v = rng() + rng() - 1;
+    k[i] = v < -0.35 ? -1 : v > 0.35 ? 1 : 0;
+  }
+  ditherKernel = k;
+  return k;
+}
+
+/**
+ * Applies ShotCandy's triangular LSB dither in-place across an RGBA pixel buffer
+ * so deep obsidian and smooth pastel gradients export free of 8-bit contour steps.
+ */
+export function ditherImageData(data: Uint8ClampedArray, width: number, height: number): void {
+  const kernel = getDitherKernel();
+  for (let y = 0; y < height; y++) {
+    const rowK = (y & 63) << 6;
+    const rowPx = y * width;
+    for (let x = 0; x < width; x++) {
+      const o = (rowPx + x) << 2;
+      if ((data[o + 3] ?? 0) === 0) continue;
+      const d = kernel[rowK + (x & 63)]!;
+      if (d === 0) continue;
+      data[o] = Math.max(0, Math.min(255, (data[o] ?? 0) + d));
+      data[o + 1] = Math.max(0, Math.min(255, (data[o + 1] ?? 0) + d));
+      data[o + 2] = Math.max(0, Math.min(255, (data[o + 2] ?? 0) + d));
+    }
+  }
+}
+
+/**
+ * Synthesizes ShotCandy's seamless procedural surface tile (`paper`, `canvas`, or `halftone`)
+ * encoding light and dark luminance deviations into transparent black/white pixels so a single
+ * tile adapts harmoniously across bright paper cards and midnight gradients.
+ */
+export function getCachedTextureTile(
+  kind: Exclude<BackdropTextureId, 'none'>,
+  size = 256
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const key = `${kind}:${size}`;
+  const hit = cachedTextureTiles.get(key);
+  if (hit) return hit;
+
+  const tile = document.createElement('canvas');
+  tile.width = size;
+  tile.height = size;
+  const ctx = tile.getContext('2d');
+  if (!ctx) return null;
+
+  const rng = mulberry32(kind === 'paper' ? 11 : kind === 'canvas' ? 29 : 47);
+  const v = new Float32Array(size * size);
+
+  if (kind === 'paper') {
+    const fine = createValueNoise(size, 24, rng);
+    const med = createValueNoise(size, 6, rng);
+    for (let i = 0; i < v.length; i++) {
+      v[i] = ((fine[i]! - 0.5) * 14 + (med[i]! - 0.5) * 9 + (rng() - 0.5) * 6);
+    }
+    // Delicate cotton paper fibres wrapping seamlessly around tile boundaries
+    for (let f = 0; f < 42; f++) {
+      const x0 = rng() * size;
+      const y0 = rng() * size;
+      const ang = rng() * Math.PI * 2;
+      const len = 8 + rng() * 14;
+      const amp = (rng() > 0.5 ? 1 : -1) * 7;
+      for (let s = 0; s <= len; s += 1) {
+        const xi = Math.floor(x0 + Math.cos(ang) * s + size) % size;
+        const yi = Math.floor(y0 + Math.sin(ang) * s + size) % size;
+        const fade = Math.sin((s / len) * Math.PI);
+        const idx = yi * size + xi;
+        v[idx] = (v[idx] ?? 0) + amp * fade * 0.5;
+      }
+    }
+  } else if (kind === 'canvas') {
+    const period = 4;
+    const n = createValueNoise(size, 8, rng);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const wx = Math.cos((2 * Math.PI * x) / period);
+        const wy = Math.cos((2 * Math.PI * y) / period);
+        const i = y * size + x;
+        v[i] = (wx > 0 === wy > 0 ? 1 : -1) * Math.abs(wx * wy) * 9 + (n[i]! - 0.5) * 6 + (rng() - 0.5) * 4;
+      }
+    }
+  } else {
+    // 45-degree rotated halftone screen with smooth organic radius drift
+    const cell = 14;
+    const n = createValueNoise(size, 4, rng);
+    const c = Math.SQRT1_2;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const u = (x * c + y * c) / cell;
+        const w = (-x * c + y * c) / cell;
+        const dist = Math.hypot(u - Math.round(u), w - Math.round(w));
+        const i = y * size + x;
+        const r = 0.28 + n[i]! * 0.12;
+        v[i] = dist < r ? -14 : dist < r + 0.08 ? -14 * (1 - (dist - r) / 0.08) : 0;
+      }
+    }
+  }
+
+  const img = ctx.createImageData(size, size);
+  const out = img.data;
+  for (let i = 0; i < v.length; i++) {
+    const d = v[i]!;
+    const o = i << 2;
+    const lum = d < 0 ? 0 : 255;
+    out[o] = lum;
+    out[o + 1] = lum;
+    out[o + 2] = lum;
+    out[o + 3] = Math.min(255, Math.abs(d) * (d < 0 ? 1.7 : 1.9));
+  }
+  ctx.putImageData(img, 0, 0);
+  cachedTextureTiles.set(key, tile);
+  return tile;
+}
 
 /**
  * Generates a tileable 256x256 OffscreenCanvas monochrome grain tile centered around 128 (Section 5.3).
@@ -225,6 +387,29 @@ export function drawBackdrop(
     grad.addColorStop(1, c2);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
+  } else if (config.mode === 'conic') {
+    const cx = width * (config.conicCenterX ?? 0.5);
+    const cy = height * (config.conicCenterY ?? 0.5);
+    const startRad = (((config.conicAngle ?? 0) - 90) * Math.PI) / 180;
+    const stops =
+      config.conicStops && config.conicStops.length >= 2
+        ? config.conicStops
+        : config.linearStops.length >= 2
+          ? config.linearStops
+          : [
+              { color: config.solidColor || '#FF6B9D', offset: 0 },
+              { color: config.meshBaseColor || '#312E81', offset: 1 },
+            ];
+    if (typeof ctx.createConicGradient === 'function') {
+      const conic = ctx.createConicGradient(startRad, cx, cy);
+      stops.forEach((s) => conic.addColorStop(Math.max(0, Math.min(1, s.offset)), s.color));
+      ctx.fillStyle = conic;
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, width, height);
+      stops.forEach((s) => grad.addColorStop(Math.max(0, Math.min(1, s.offset)), s.color));
+      ctx.fillStyle = grad;
+    }
+    ctx.fillRect(0, 0, width, height);
   } else if (config.mode === 'wallpaper') {
     ctx.save();
     if (config.imageBlur > 0) {
@@ -260,6 +445,39 @@ export function drawBackdrop(
     }
   }
 
+  // Procedural ShotCandy paper / linen canvas / halftone micro-texture layer
+  const texKind = config.texture ?? 'none';
+  const texOpacity = Math.max(0, Math.min(1, config.textureOpacity ?? 0.35));
+  if (texKind !== 'none' && texOpacity > 0.01) {
+    const texTile = getCachedTextureTile(texKind, 256);
+    if (texTile) {
+      const pattern = ctx.createPattern(texTile, 'repeat');
+      if (pattern) {
+        ctx.save();
+        ctx.globalAlpha = texOpacity;
+        ctx.fillStyle = pattern;
+        ctx.fillRect(0, 0, width, height);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Optional radial subject spotlight (soft-light wash illuminating center stage)
+  const spot = Math.max(0, Math.min(1, config.spotlightIntensity ?? 0));
+  if (spot > 0.01) {
+    ctx.save();
+    const sr = Math.max(width, height) * 0.62;
+    const sg = ctx.createRadialGradient(width * 0.5, height * 0.45, 0, width * 0.5, height * 0.45, sr);
+    const a = spot * 0.55;
+    sg.addColorStop(0, `rgba(255, 255, 255, ${a})`);
+    sg.addColorStop(0.45, `rgba(255, 255, 255, ${a * 0.42})`);
+    sg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
   // Optional Vignette
   if (config.vignetteOpacity > 0) {
     const vig = ctx.createRadialGradient(
@@ -281,12 +499,34 @@ export function drawBackdrop(
     const baseHex =
       config.mode === 'linear'
         ? config.linearStops[0]?.color ?? config.meshBaseColor
-        : config.mode === 'solid' || config.mode === 'pattern'
-          ? config.solidColor
-          : config.meshBaseColor;
+        : config.mode === 'conic'
+          ? config.conicStops?.[0]?.color ?? config.meshBaseColor
+          : config.mode === 'solid' || config.mode === 'pattern'
+            ? config.solidColor
+            : config.meshBaseColor;
     const baseRgb = hexToRgb(baseHex);
     const isLight = relativeLuminance(baseRgb.r, baseRgb.g, baseRgb.b) > 0.44;
     drawVfxOverlay(ctx, width, height, config.vfxOverlay, config.vfxIntensity ?? 0.65, isLight);
+  }
+
+  // ShotCandy triangular LSB dither in raw device pixels (ignores ctx.scale CTM safely)
+  const devW = ctx.canvas?.width || width;
+  const devH = ctx.canvas?.height || height;
+  if (
+    config.dither &&
+    (config.mode === 'linear' || config.mode === 'radial' || config.mode === 'conic' || config.mode === 'mesh') &&
+    typeof ctx.getImageData === 'function' &&
+    devW > 0 &&
+    devH > 0 &&
+    devW * devH <= 3_000_000
+  ) {
+    try {
+      const imgData = ctx.getImageData(0, 0, devW, devH);
+      ditherImageData(imgData.data, devW, devH);
+      ctx.putImageData(imgData, 0, 0);
+    } catch {
+      // Ignore tainted canvas contexts when an external origin bitmap was used
+    }
   }
 
   // Anti-banding tileable 256x256 film grain (Section 5.3)

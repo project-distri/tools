@@ -64,6 +64,10 @@ interface CommandPaletteProps {
   onRunAutoRedact: () => void;
   /** Randomizes backdrop preset (excluding the currently active preset). */
   onShuffle: () => void;
+  /** Opens Candy Jar live style gallery modal (`G`). */
+  onOpenCandyJar?: () => void;
+  /** Exports portable `.studio.json` launch project. */
+  onExportProject?: () => void;
   /** Renders and copies PNG to clipboard. */
   onCopy: () => void;
   /** Renders and downloads active export format. */
@@ -86,6 +90,8 @@ export function CommandPalette({
   onRunAutoVibe,
   onRunAutoRedact,
   onShuffle,
+  onOpenCandyJar,
+  onExportProject,
   onCopy,
   onDownload,
 }: CommandPaletteProps) {
@@ -108,8 +114,12 @@ export function CommandPalette({
       { id: 'act-balance', label: 'Run Auto-Balance Margins', group: 'Smart Actions', run: onRunAutoBalance },
       { id: 'act-vibe', label: 'Run Auto-Vibe (Match Shot Colors)', group: 'Smart Actions', run: onRunAutoVibe },
       { id: 'act-ocr', label: 'Auto-Redact Secrets via Local OCR', group: 'Privacy', run: onRunAutoRedact },
-      { id: 'act-shuffle', label: 'Shuffle Backdrop Preset', group: 'Style', shortcut: 'S', run: onShuffle },
+      { id: 'act-shuffle', label: 'Shuffle Full Style Look', group: 'Style', shortcut: 'S', run: onShuffle },
+      ...(onOpenCandyJar ? [{ id: 'act-candyjar', label: 'Open Live Style Gallery (Candy Jar)', group: 'Style', shortcut: 'G', run: onOpenCandyJar }] : []),
+      ...(onExportProject ? [{ id: 'act-proj', label: 'Save Launch Project (.studio.json)', group: 'Project', run: onExportProject }] : []),
       { id: 'mode-ss', label: 'Switch Mode: Screenshot Studio', group: 'Modes', run: () => onSwitchMode('screenshot') },
+      { id: 'mode-post', label: 'Switch Mode: Social Post & 5★ Testimonial Card', group: 'Modes', run: () => onSwitchMode('post') },
+      { id: 'mode-appstore', label: 'Switch Mode: App Store & Play Slide Set', group: 'Modes', run: () => onSwitchMode('appstore') },
       { id: 'mode-code', label: 'Switch Mode: Code-to-Image (Shiki)', group: 'Modes', run: () => onSwitchMode('code') },
       { id: 'mode-multi', label: 'Switch Mode: Multi-Screen Layouts', group: 'Modes', run: () => onSwitchMode('multi') },
       { id: 'mode-motion', label: 'Switch Mode: Motion & Screen Video', group: 'Modes', run: () => onSwitchMode('motion') },
@@ -123,6 +133,7 @@ export function CommandPalette({
       { id: 'tool-text', label: 'Tool: Text Label', group: 'Annotate', shortcut: 'T', run: () => onSelectTool('text') },
       { id: 'tool-loupe', label: 'Tool: Zoom Loupe', group: 'Annotate', shortcut: 'Z', run: () => onSelectTool('loupe') },
       { id: 'frame-mac-auto', label: 'Frame: macOS Auto-Tint', group: 'Frames', run: () => onSetFrameStyle('macos-autotint') },
+      { id: 'frame-design', label: 'Frame: Design Canvas Artboard', group: 'Frames', run: () => onSetFrameStyle('design-canvas') },
       { id: 'frame-arc-dark', label: 'Frame: Arc Browser Dark', group: 'Frames', run: () => onSetFrameStyle('arc-dark') },
       { id: 'frame-win', label: 'Frame: Windows 11 Fluent', group: 'Frames', run: () => onSetFrameStyle('windows11-dark') },
       { id: 'frame-iphone', label: 'Frame: iPhone 17 Pro', group: 'Frames', run: () => onSetFrameStyle('device-iphone-17-pro') },
@@ -171,6 +182,8 @@ export function CommandPalette({
     onSelectTool,
     onSetFrameStyle,
     onShuffle,
+    onOpenCandyJar,
+    onExportProject,
     onSwitchMode,
   ]);
 

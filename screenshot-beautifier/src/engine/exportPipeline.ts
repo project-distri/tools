@@ -16,7 +16,7 @@
  */
 import type { AppMode, FrameStyle, HeaderOverlayConfig, StudioDocumentState } from '../types/studio';
 import { clampCrop, computeSubjectLayout } from './geometry';
-import { renderScene, type LoadedAssetEntry } from './renderer2d';
+import { renderScene, resolveModeSubjectSurface, type LoadedAssetEntry } from './renderer2d';
 import {
   encodeStore24BitRgbPng,
   encodeWebpWasm,
@@ -258,6 +258,7 @@ export async function renderExportBlob(
   options: {
     overrideFormat?: StudioDocumentState['exportPrefs']['format'];
     codeCanvas?: CanvasImageSource | null;
+    postCanvas?: CanvasImageSource | null;
     customWallpaper?: CanvasImageSource | null;
     nativeWebpSupported?: boolean;
     webglTiltHook?: (
@@ -278,15 +279,8 @@ export async function renderExportBlob(
   const format = options.overrideFormat ?? doc.exportPrefs.format;
   const scale = doc.exportPrefs.scale;
   const baseSubject = doc.subjects[0]!;
-  const codeEl = doc.mode === 'code' && options.codeCanvas ? (options.codeCanvas as HTMLCanvasElement) : null;
-  const subject = codeEl
-    ? {
-        ...baseSubject,
-        naturalWidth: Math.max(16, codeEl.width),
-        naturalHeight: Math.max(16, codeEl.height),
-        crop: { x: 0, y: 0, w: 1, h: 1 },
-      }
-    : baseSubject;
+  const resolvedSurface = resolveModeSubjectSurface(doc, baseSubject, options);
+  const subject = resolvedSurface.subject;
   const layout = computeSubjectLayout(subject, doc, scale);
 
   const clamped = clampExportDimensions(
@@ -306,15 +300,9 @@ export async function renderExportBlob(
   let usedLanczos = false;
 
   const asset = assets.get(subject.assetId);
-  const rawImg = doc.mode === 'code' && options.codeCanvas ? options.codeCanvas : asset?.source;
-  const rawW =
-    doc.mode === 'code' && options.codeCanvas
-      ? ((options.codeCanvas as HTMLCanvasElement).width || subject.naturalWidth)
-      : (asset?.width ?? subject.naturalWidth);
-  const rawH =
-    doc.mode === 'code' && options.codeCanvas
-      ? ((options.codeCanvas as HTMLCanvasElement).height || subject.naturalHeight)
-      : (asset?.height ?? subject.naturalHeight);
+  const rawImg = resolvedSurface.overrideSource ?? asset?.source;
+  const rawW = resolvedSurface.overrideWidth ?? (asset?.width ?? subject.naturalWidth);
+  const rawH = resolvedSurface.overrideHeight ?? (asset?.height ?? subject.naturalHeight);
 
   const targetImgW = Math.round(layout.imageWidth * effectiveScale);
   const targetImgH = Math.round(layout.imageHeight * effectiveScale);
@@ -365,6 +353,7 @@ export async function renderExportBlob(
     fastMode: false,
     resampledSubjectImage,
     codeCanvas: options.codeCanvas,
+    postCanvas: options.postCanvas,
     customWallpaper: options.customWallpaper,
     webglTiltHook: options.webglTiltHook,
   });

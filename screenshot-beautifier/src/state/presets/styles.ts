@@ -319,33 +319,182 @@ const RAW_MESHES: Array<{
       [0.2, 0.82, 0.58, '#292524'],
     ],
   },
+  {
+    id: 'sherbet',
+    name: 'Sherbet Mesh',
+    base: '#FFC7B8',
+    linear: ['#FFB4C6', '#FFD9A8'],
+    blobs: [
+      [0.15, 0.2, 0.6, '#FFB4C6'],
+      [0.9, 0.15, 0.55, '#FFD9A8'],
+      [0.7, 0.85, 0.65, '#FF9EBB'],
+      [0.2, 0.82, 0.55, '#FFE8D6'],
+    ],
+  },
+  {
+    id: 'sea-glass',
+    name: 'Sea Glass',
+    base: '#CDEFE6',
+    linear: ['#A9C8FF', '#A6EBCF'],
+    blobs: [
+      [0.1, 0.1, 0.6, '#A9C8FF'],
+      [0.9, 0.2, 0.6, '#A6EBCF'],
+      [0.6, 0.95, 0.6, '#E2D9FF'],
+    ],
+  },
+  {
+    id: 'bubblegum',
+    name: 'Bubblegum Mesh',
+    base: '#FFD1E3',
+    linear: ['#FF8FC8', '#A9C8FF'],
+    blobs: [
+      [0.2, 0.3, 0.55, '#FF8FC8'],
+      [0.85, 0.7, 0.6, '#A9C8FF'],
+      [0.6, 0.05, 0.5, '#FFE9F2'],
+    ],
+  },
+  {
+    id: 'candy-silk',
+    name: 'Candy Silk',
+    base: '#FFD9CF',
+    linear: ['#FF9DB8', '#FFB4D0'],
+    blobs: [
+      [0.05, 0.1, 0.5, '#FF9DB8'],
+      [0.55, 0.02, 0.5, '#FFE3B3'],
+      [0.95, 0.25, 0.5, '#FFB4D0'],
+      [0.35, 0.9, 0.55, '#D7C4FF'],
+    ],
+  },
+  {
+    id: 'aurora-pop',
+    name: 'Aurora Pop',
+    base: '#1E1633',
+    linear: ['#8B6CFF', '#FF4F7B'],
+    blobs: [
+      [0.2, 0.2, 0.6, '#8B6CFF'],
+      [0.85, 0.3, 0.55, '#FF4F7B'],
+      [0.5, 0.98, 0.6, '#5FD4A8'],
+    ],
+  },
+  {
+    id: 'blue-hour',
+    name: 'Blue Hour',
+    base: '#0F1424',
+    linear: ['#2B3A8C', '#1E6E8C'],
+    blobs: [
+      [0.1, 0.05, 0.55, '#2B3A8C'],
+      [0.95, 0.2, 0.5, '#6B3FD6'],
+      [0.7, 0.98, 0.6, '#1E6E8C'],
+    ],
+  },
 ];
 
-/** Two-stop directional linear gradient presets expanded from `[id, name, angleDeg, startHex, endHex]`. */
+/** Two-stop & diagonal split linear gradient presets. */
 const LINEAR_PRESETS: StylePresetDefinition[] = [
-  ['ray-candy', 'Ray Candy', 135, '#FF6B9D', '#4F46E5'],
-  ['ray-sunset', 'Ray Sunset', 120, '#F59E0B', '#EF4444'],
-  ['ray-ocean', 'Ray Lagoon', 135, '#06B6D4', '#3B82F6'],
-  ['ray-lime', 'Electric Lime', 135, '#84CC16', '#059669'],
-  ['ray-chrome', 'Chrome Mist', 145, '#E2E8F0', '#94A3B8'],
-  ['ray-ink', 'Nightfall', 140, '#111827', '#1E3A8A'],
-].map(([id, name, angle, c1, c2]) => ({
-  id: id as string,
-  name: name as string,
-  category: 'gradient',
-  swatchCss: `linear-gradient(${angle}deg, ${c1}, ${c2})`,
-  patch: {
-    mode: 'linear',
-    presetId: id as string,
-    linearAngle: angle as number,
-    linearStops: [
-      { color: c1 as string, offset: 0 },
-      { color: c2 as string, offset: 1 },
-    ],
-    // Seed meshBaseColor so backdrop-tinted shadows inherit the primary gradient hue
-    meshBaseColor: c1 as string,
+  ...([
+    ['ray-candy', 'Ray Candy', 135, '#FF6B9D', '#4F46E5'],
+    ['ray-sunset', 'Ray Sunset', 120, '#F59E0B', '#EF4444'],
+    ['ray-ocean', 'Ray Lagoon', 135, '#06B6D4', '#3B82F6'],
+    ['ray-lime', 'Electric Lime', 135, '#84CC16', '#059669'],
+    ['ray-chrome', 'Chrome Mist', 145, '#E2E8F0', '#94A3B8'],
+    ['ray-ink', 'Nightfall', 140, '#111827', '#1E3A8A'],
+    ['lemonade', 'Lemonade', 150, '#FFF6C9', '#FFD84D'],
+    ['mint-julep', 'Mint Julep', 135, '#C8F7E1', '#5FD4A8'],
+    ['cotton-candy', 'Cotton Candy', 120, '#FFC6DA', '#B9D4FF'],
+    ['grape-soda', 'Grape Soda', 160, '#2B2440', '#8B6CFF'],
+  ].map(([id, name, angle, c1, c2]) => ({
+    id: id as string,
+    name: name as string,
+    category: 'gradient' as const,
+    swatchCss: `linear-gradient(${angle}deg, ${c1}, ${c2})`,
+    patch: {
+      mode: 'linear' as const,
+      presetId: id as string,
+      linearAngle: angle as number,
+      linearStops: [
+        { color: c1 as string, offset: 0 },
+        { color: c2 as string, offset: 1 },
+      ],
+      meshBaseColor: c1 as string,
+    },
+  }))),
+  {
+    id: 'split-cherry',
+    name: 'Cherry Split',
+    category: 'gradient',
+    swatchCss: 'linear-gradient(118deg, #FF5E7E 0%, #FF5E7E 51.85%, #FFE9B0 52.15%, #FFE9B0 100%)',
+    patch: {
+      mode: 'linear',
+      presetId: 'split-cherry',
+      linearAngle: 118,
+      linearStops: [
+        { color: '#FF5E7E', offset: 0 },
+        { color: '#FF5E7E', offset: 0.5185 },
+        { color: '#FFE9B0', offset: 0.5215 },
+        { color: '#FFE9B0', offset: 1 },
+      ],
+      meshBaseColor: '#5A0F22',
+    },
   },
-}));
+  {
+    id: 'split-ink',
+    name: 'Ink Split',
+    category: 'gradient',
+    swatchCss: 'linear-gradient(150deg, #1B1520 0%, #1B1520 61.85%, #FF6A8F 62.15%, #FF6A8F 100%)',
+    patch: {
+      mode: 'linear',
+      presetId: 'split-ink',
+      linearAngle: 150,
+      linearStops: [
+        { color: '#1B1520', offset: 0 },
+        { color: '#1B1520', offset: 0.6185 },
+        { color: '#FF6A8F', offset: 0.6215 },
+        { color: '#FF6A8F', offset: 1 },
+      ],
+      meshBaseColor: '#1B1520',
+    },
+  },
+  {
+    id: 'split-mint',
+    name: 'Mint Split',
+    category: 'gradient',
+    swatchCss: 'linear-gradient(200deg, #E9FBF3 0%, #E9FBF3 57.85%, #5FD4A8 58.15%, #5FD4A8 100%)',
+    patch: {
+      mode: 'linear',
+      presetId: 'split-mint',
+      linearAngle: 200,
+      linearStops: [
+        { color: '#E9FBF3', offset: 0 },
+        { color: '#E9FBF3', offset: 0.5785 },
+        { color: '#5FD4A8', offset: 0.5815 },
+        { color: '#5FD4A8', offset: 1 },
+      ],
+      meshBaseColor: '#1B7B5C',
+    },
+  },
+  {
+    id: 'candy-wheel',
+    name: 'Candy Wheel',
+    category: 'gradient',
+    swatchCss: 'conic-gradient(from 200deg at 50% 50%, #FF4F7B, #FF9A3C, #FFD84D, #5FD4A8, #6B5CFF, #FF4F7B)',
+    patch: {
+      mode: 'conic',
+      presetId: 'candy-wheel',
+      conicAngle: 200,
+      conicCenterX: 0.5,
+      conicCenterY: 0.5,
+      conicStops: [
+        { color: '#FF4F7B', offset: 0 },
+        { color: '#FF9A3C', offset: 0.2 },
+        { color: '#FFD84D', offset: 0.4 },
+        { color: '#5FD4A8', offset: 0.6 },
+        { color: '#6B5CFF', offset: 0.8 },
+        { color: '#FF4F7B', offset: 1 },
+      ],
+      meshBaseColor: '#4F46E5',
+    },
+  },
+];
 
 /** Solid single-color studio backdrops expanded from `[id, name, hex]`. */
 const SOLID_PRESETS: StylePresetDefinition[] = [
@@ -355,6 +504,10 @@ const SOLID_PRESETS: StylePresetDefinition[] = [
   ['solid-emerald', 'SaaS Emerald', '#059669'],
   ['solid-alabaster', 'Alabaster', '#F8FAFC'],
   ['solid-warm', 'Warm Stone', '#F5F5F4'],
+  ['solid-paper', 'Paper Cream', '#FBF7F1'],
+  ['solid-tangerine', 'Tangerine', '#FF9A3C'],
+  ['solid-lavender', 'Soft Lavender', '#EDE9FE'],
+  ['solid-softgrey', 'Soft Grey', '#EFECE8'],
 ].map(([id, name, hex]) => ({
   id: id!,
   name: name!,

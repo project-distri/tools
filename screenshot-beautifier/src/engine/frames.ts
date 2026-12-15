@@ -415,6 +415,63 @@ export function drawDeviceForegroundOverlay(
     ctx.restore();
   }
 
+  // Figma-style Artboard / Design Canvas selection frame, label, corner handles, and W×H badge
+  if (subject.frameStyle === 'design-canvas') {
+    const accent = '#0D99FF';
+    const r = Math.max(0, Math.min(box.outerRadius, box.frameWidth / 2, box.frameHeight / 2));
+    const title = (subject.windowTitle || '').trim() || 'Frame 1';
+    const dimText = `${Math.round(box.imageWidth)} × ${Math.round(box.imageHeight)}`;
+
+    ctx.save();
+    // Crisp vector selection perimeter
+    ctx.beginPath();
+    traceSquircleRect(ctx, box.frameX, box.frameY, box.frameWidth, box.frameHeight, r, subject.squircleSmoothing);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = accent;
+    ctx.stroke();
+
+    // 4 square resize corner handles
+    const hs = 7;
+    const corners: Array<[number, number]> = [
+      [box.frameX, box.frameY],
+      [box.frameX + box.frameWidth, box.frameY],
+      [box.frameX + box.frameWidth, box.frameY + box.frameHeight],
+      [box.frameX, box.frameY + box.frameHeight],
+    ];
+    for (const [cx, cy] of corners) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(cx - hs / 2, cy - hs / 2, hs, hs);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - hs / 2, cy - hs / 2, hs, hs);
+    }
+
+    // Artboard title above top-left corner
+    ctx.font = '600 13px Inter, -apple-system, sans-serif';
+    ctx.fillStyle = accent;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(title, box.frameX + 2, box.frameY - 8, Math.max(60, box.frameWidth));
+
+    // Dimension pill tag centered beneath bottom edge
+    ctx.font = '600 11px Inter, ui-monospace, monospace';
+    const tw = ctx.measureText(dimText).width;
+    const tagW = tw + 14;
+    const tagH = 20;
+    const tagX = box.frameX + box.frameWidth / 2 - tagW / 2;
+    const tagY = box.frameY + box.frameHeight + 8;
+    ctx.beginPath();
+    traceSquircleRect(ctx, tagX, tagY, tagW, tagH, 5, 0.25);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(dimText, tagX + tagW / 2, tagY + tagH / 2 + 0.5);
+    ctx.restore();
+    return;
+  }
+
   const spec = isHardwareDeviceFrame(subject.frameStyle)
     ? DEVICE_FRAME_SPECS[subject.frameStyle]
     : undefined;

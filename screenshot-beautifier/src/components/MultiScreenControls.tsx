@@ -29,6 +29,9 @@ interface MultiScreenControlsProps {
 /** Supported multi-screen composition presets rendered by `renderer2d` in `'multi'` mode. */
 const MULTI_TEMPLATES: Array<{ id: MultiLayoutId; label: string }> = [
   { id: 'side-by-side', label: 'Side-by-Side' },
+  { id: 'overlap', label: 'Overlap' },
+  { id: 'hero', label: 'Hero Showcase' },
+  { id: 'cascade', label: 'Cascade Stack' },
   { id: 'before-after', label: 'Before / After' },
   { id: 'fan', label: 'Angled Fan' },
   { id: 'bento', label: 'Bento Grid' },
@@ -41,6 +44,12 @@ const MULTI_TEMPLATES: Array<{ id: MultiLayoutId; label: string }> = [
  */
 export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControlsProps) {
   const multiLayout = useStudioStore((s) => s.multiLayout);
+  const multiParams = useStudioStore((s) => s.multiParams) ?? {
+    spacing: 0.38,
+    overlap: 0.38,
+    angleDeg: -26,
+    spread: 0.55,
+  };
   const subjects = useStudioStore((s) => s.subjects);
   const activeSubjectId = useStudioStore((s) => s.ui.activeSubjectId);
   const updateDoc = useStudioStore((s) => s.updateDoc);
@@ -98,11 +107,25 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
             <button
               key={tpl.id}
               type="button"
-              onClick={() =>
+              onClick={() => {
                 updateDoc((d) => {
                   d.multiLayout = tpl.id;
-                })
-              }
+                  // Auto-seed 3rd subject when selecting Hero Showcase with only 2 screens
+                  if (tpl.id === 'hero' && d.subjects.length < 3) {
+                    d.subjects.push(
+                      createDefaultSubject({
+                        id: `subject-hero-${Date.now().toString(36)}`,
+                        assetId: 'sample-mobile',
+                        name: 'Feature Card',
+                        naturalWidth: 780,
+                        naturalHeight: 1520,
+                        declaredPpi: 144,
+                        frameStyle: 'device-iphone-17-pro',
+                      })
+                    );
+                  }
+                });
+              }}
               className="studio-focus h-7 rounded-md px-2 text-[11px] font-medium"
               style={{
                 backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
@@ -114,6 +137,76 @@ export function MultiScreenControls({ onAddScreenshotClick }: MultiScreenControl
             </button>
           );
         })}
+
+        {/* Layout-Specific ShotCandy Tuners */}
+        {(multiLayout === 'overlap' || multiLayout === 'cascade') && (
+          <div className="ml-1 flex items-center gap-2 border-l pl-2 text-[10px]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}>
+            <label className="inline-flex items-center gap-1">
+              <span>Overlap</span>
+              <input
+                type="range"
+                min={10}
+                max={80}
+                value={Math.round(multiParams.overlap * 100)}
+                onChange={(e) =>
+                  updateDoc((d) => {
+                    d.multiParams = { ...(d.multiParams ?? multiParams), overlap: Number(e.target.value) / 100 };
+                  })
+                }
+                className="w-14"
+              />
+            </label>
+            <label className="inline-flex items-center gap-1">
+              <span>Angle</span>
+              <input
+                type="range"
+                min={-180}
+                max={180}
+                value={Math.round(multiParams.angleDeg)}
+                onChange={(e) =>
+                  updateDoc((d) => {
+                    d.multiParams = { ...(d.multiParams ?? multiParams), angleDeg: Number(e.target.value) };
+                  })
+                }
+                className="w-14"
+              />
+            </label>
+          </div>
+        )}
+        {(multiLayout === 'hero' || multiLayout === 'side-by-side' || multiLayout === 'panorama' || multiLayout === 'bento') && (
+          <label className="ml-1 inline-flex items-center gap-1 border-l pl-2 text-[10px]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}>
+            <span>Spacing</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(multiParams.spacing * 100)}
+              onChange={(e) =>
+                updateDoc((d) => {
+                  d.multiParams = { ...(d.multiParams ?? multiParams), spacing: Number(e.target.value) / 100 };
+                })
+              }
+              className="w-14"
+            />
+          </label>
+        )}
+        {multiLayout === 'fan' && (
+          <label className="ml-1 inline-flex items-center gap-1 border-l pl-2 text-[10px]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}>
+            <span>Fan Spread</span>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              value={Math.round(multiParams.spread * 100)}
+              onChange={(e) =>
+                updateDoc((d) => {
+                  d.multiParams = { ...(d.multiParams ?? multiParams), spread: Number(e.target.value) / 100 };
+                })
+              }
+              className="w-14"
+            />
+          </label>
+        )}
       </div>
 
       {/* Right: Subject slot selector chips, rotation, and sample/upload add buttons */}

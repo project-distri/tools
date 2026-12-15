@@ -29,6 +29,7 @@
  *   collapse to zero dimensions or divide by zero.
  */
 import type {
+  CanvasAnchorId,
   FrameStyle,
   HeaderOverlayConfig,
   MockupSubject,
@@ -182,7 +183,7 @@ export function traceSquircleRect(
  */
 export function getTitleBarHeight(subject: MockupSubject): number {
   const style: FrameStyle = subject.frameStyle;
-  if (style === 'none' || style === 'outline' || isHardwareDeviceFrame(style)) {
+  if (style === 'none' || style === 'outline' || style === 'design-canvas' || isHardwareDeviceFrame(style)) {
     return 0;
   }
   if (style === 'windows11-light' || style === 'windows11-dark') {
@@ -209,6 +210,58 @@ export function clampCrop(crop: { x: number; y: number; w: number; h: number }) 
   const y = Math.max(0, Math.min(1 - h, crop.y));
   return { x, y, w, h };
 }
+
+/**
+ * Resolves effective normalized source crop for ShotCandy's Tall Capture handling:
+ * ultra-tall captures (`height / width > 2.4` in `'auto'`, or `> 1.55` in `'top'`)
+ * are cleanly capped to a hero viewport with an automatic soft bottom edge fade.
+ */
+export function resolveEffectiveSubjectCrop(subject: MockupSubject): {
+  crop: { x: number; y: number; w: number; h: number };
+  wasTallCapped: boolean;
+  fadeAmount: number;
+} {
+  const safe = clampCrop(subject.crop);
+  const tallMode = subject.tallMode ?? 'auto';
+  const isDevice = isHardwareDeviceFrame(subject.frameStyle);
+  const rawW = Math.max(1, subject.naturalWidth * safe.w);
+  const rawH = Math.max(1, subject.naturalHeight * safe.h);
+  const aspect = rawH / rawW;
+
+  const shouldCap =
+    !isDevice &&
+    tallMode !== 'full' &&
+    ((tallMode === 'top' && aspect > 1.55) || (tallMode === 'auto' && aspect > 2.4));
+
+  if (shouldCap) {
+    const capH = Math.round(rawW * 1.45);
+    const ratio = capH / rawH;
+    const cappedH = Math.max(0.05, safe.h * ratio);
+    return {
+      crop: { x: safe.x, y: safe.y, w: safe.w, h: cappedH },
+      wasTallCapped: true,
+      fadeAmount: subject.bottomFade && subject.bottomFade > 0 ? subject.bottomFade : 0.24,
+    };
+  }
+
+  return {
+    crop: safe,
+    wasTallCapped: false,
+    fadeAmount: subject.bottomFade ?? 0,
+  };
+}
+
+const ANCHOR_VECTORS: Record<CanvasAnchorId, [number, number]> = {
+  center: [0, 0],
+  top: [0, -1],
+  bottom: [0, 1],
+  left: [-1, 0],
+  right: [1, 0],
+  'top-left': [-1, -1],
+  'top-right': [1, -1],
+  'bottom-left': [-1, 1],
+  'bottom-right': [1, 1],
+};
 
 /**
  * Computes the quadratic Bezier control point `(cx, cy)` from endpoints `P1=(x1,y1)`,
@@ -384,7 +437,7 @@ export function computeSubjectLayout(
   doc: StudioDocumentState,
   exportScale = 1
 ): SubjectRenderBox {
-  const safeCrop = clampCrop(subject.crop);
+  const { crop: safeCrop } = resolveEffectiveSubjectCrop(subject);
   const croppedW = Math.max(16, Math.round(subject.naturalWidth * safeCrop.w));
   const croppedH = Math.max(16, Math.round(subject.naturalHeight * safeCrop.h));
 
@@ -431,16 +484,31 @@ export function computeSubjectLayout(
   let fitScale = subject.position.scale;
   let headerBand: HeaderReservedBand;
 
+  const anchorId = doc.canvas.canvasAnchor ?? 'center';
+  let [ax, ay] = ANCHOR_VECTORS[anchorId] ?? [0, 0];
+  const bleed = Math.max(0, Math.min(0.7, doc.canvas.edgeBleed ?? 0));
+  if (bleed > 0 && ax === 0 && ay === 0) {
+    // Center anchor + non-zero bleed peeks upward cleanly from bottom edge (Mint Peek convention)
+    ay = 1;
+  }
+  const bleedX = ax !== 0 && bleed > 0;
+  const bleedY = ay !== 0 && bleed > 0;
+  const canvasFit = doc.canvas.canvasFit ?? 'contain';
+
   if (isAutoCanvas) {
-    // Auto canvas tightly wraps scaled subject frame plus symmetrical outer padding + header band
+    // Auto canvas tightly wraps scaled subject frame plus symmetrical outer padding (or asymmetric edge bleed) + header band
     const pad = Math.max(0, doc.canvas.padding);
-    const baseW = Math.max(320, Math.round(naturalFrameW * subject.position.scale + pad * 2));
-    const baseH = Math.max(240, Math.round(naturalFrameH * subject.position.scale + pad * 2));
+    const scaledW = naturalFrameW * subject.position.scale;
+    const scaledH = naturalFrameH * subject.position.scale;
+    const rawW = bleedX ? scaledW * (1 - bleed) + pad : scaledW + pad * 2;
+    const rawH = bleedY ? scaledH * (1 - bleed) + pad : scaledH + pad * 2;
+    const baseW = Math.max(320, Math.round(rawW));
+    const baseH = Math.max(240, Math.round(rawH));
     headerBand = computeHeaderReservedBand(doc.header, baseW, baseH, true);
     canvasWidth = baseW + headerBand.leftReserve;
     canvasHeight = baseH + headerBand.topReserve + headerBand.bottomReserve;
   } else {
-    // Fixed platform preset: carve out header band & padding first, then fit subject in remaining box
+    // Fixed platform preset: carve out header band & padding first, then fit subject per contain/auto/fill/bleed rules
     headerBand = computeHeaderReservedBand(doc.header, canvasWidth, canvasHeight, false);
     const pad = Math.max(8, doc.canvas.padding);
     const availW = Math.max(80, canvasWidth - headerBand.leftReserve - pad * 2);
@@ -448,28 +516,72 @@ export function computeSubjectLayout(
       80,
       canvasHeight - headerBand.topReserve - headerBand.bottomReserve - pad * 2
     );
-    fitScale = Math.min(availW / naturalFrameW, availH / naturalFrameH) * subject.position.scale;
+    const containScale = Math.min(availW / naturalFrameW, availH / naturalFrameH);
+    const fillScale = Math.max(availW / naturalFrameW, availH / naturalFrameH);
+    if (canvasFit === 'fill') {
+      fitScale = fillScale * subject.position.scale;
+    } else if (canvasFit === 'auto' && fillScale / containScale > 1.28) {
+      fitScale = Math.min(fillScale, containScale * 1.42) * subject.position.scale;
+    } else if (bleed > 0) {
+      const targetScale =
+        bleedX && !bleedY
+          ? availH / naturalFrameH
+          : bleedY && !bleedX
+            ? availW / naturalFrameW
+            : Math.min(fillScale, containScale * 1.24);
+      fitScale = targetScale * subject.position.scale;
+    } else {
+      fitScale = containScale * subject.position.scale;
+    }
   }
 
   const frameWidth = naturalFrameW * fitScale;
   const frameHeight = naturalFrameH * fitScale;
 
-  // Map normalized pan [-1, 1] across 90% of available margin inside the non-header content rect
+  // Resolve horizontal & vertical frame coordinates supporting centered pan, edge-pin, and Edge Peek bleed
   const contentW = Math.max(1, canvasWidth - headerBand.leftReserve);
   const contentH = Math.max(1, canvasHeight - headerBand.topReserve - headerBand.bottomReserve);
+  const padFixed = Math.max(8, doc.canvas.padding);
   const freeX = Math.max(0, (contentW - frameWidth) / 2);
   const freeY = Math.max(0, (contentH - frameHeight) / 2);
-  const cx =
-    headerBand.leftReserve +
-    contentW / 2 +
-    Math.max(-1, Math.min(1, subject.position.x)) * freeX * 0.9;
-  const cy =
-    headerBand.topReserve +
-    contentH / 2 +
-    Math.max(-1, Math.min(1, subject.position.y)) * freeY * 0.9;
 
-  let frameX = cx - frameWidth / 2;
-  let frameY = cy - frameHeight / 2;
+  let frameX: number;
+  if (bleedX) {
+    frameX =
+      ax > 0
+        ? headerBand.leftReserve + contentW - frameWidth * (1 - bleed)
+        : headerBand.leftReserve - frameWidth * bleed;
+    frameX += Math.max(-1, Math.min(1, subject.position.x)) * contentW * 0.18;
+  } else if (ax !== 0 && !isAutoCanvas) {
+    const minX = headerBand.leftReserve + Math.min(padFixed, Math.max(0, contentW - frameWidth));
+    const maxX = headerBand.leftReserve + Math.max(0, contentW - padFixed - frameWidth);
+    frameX = (ax < 0 ? minX : maxX) + Math.max(-1, Math.min(1, subject.position.x)) * freeX * 0.4;
+  } else {
+    const cx =
+      headerBand.leftReserve +
+      contentW / 2 +
+      Math.max(-1, Math.min(1, subject.position.x)) * freeX * 0.9;
+    frameX = cx - frameWidth / 2;
+  }
+
+  let frameY: number;
+  if (bleedY) {
+    frameY =
+      ay > 0
+        ? headerBand.topReserve + contentH - frameHeight * (1 - bleed)
+        : headerBand.topReserve - frameHeight * bleed;
+    frameY += Math.max(-1, Math.min(1, subject.position.y)) * contentH * 0.18;
+  } else if (ay !== 0 && !isAutoCanvas) {
+    const minY = headerBand.topReserve + Math.min(padFixed, Math.max(0, contentH - frameHeight));
+    const maxY = headerBand.topReserve + Math.max(0, contentH - padFixed - frameHeight);
+    frameY = (ay < 0 ? minY : maxY) + Math.max(-1, Math.min(1, subject.position.y)) * freeY * 0.4;
+  } else {
+    const cy =
+      headerBand.topReserve +
+      contentH / 2 +
+      Math.max(-1, Math.min(1, subject.position.y)) * freeY * 0.9;
+    frameY = cy - frameHeight / 2;
+  }
 
   let screenX: number;
   let screenY: number;

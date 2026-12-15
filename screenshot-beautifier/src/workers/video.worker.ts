@@ -19,33 +19,65 @@ import {
   WebMOutputFormat,
 } from 'mediabunny';
 import { applyPalette, GIFEncoder, quantize } from 'gifenc';
-import type { MotionPresetId, StudioDocumentState, VideoMotionState } from '../types/studio';
+import type {
+  MotionEasingId,
+  MotionLoopMode,
+  MotionPresetId,
+  StudioDocumentState,
+  VideoMotionState,
+} from '../types/studio';
 import { renderScene, type LoadedAssetEntry } from '../engine/renderer2d';
 import { renderWebglTiltedQuad } from '../engine/webglTilt';
+
+/** Evaluates normalized easing profile `t -> u` matching ShotCandy smooth/snappy/gentle/bounce feels. */
+export function applyMotionEasing(t: number, easing: MotionEasingId = 'smooth'): number {
+  const x = Math.max(0, Math.min(1, t));
+  if (easing === 'snappy') return 1 - Math.pow(1 - x, 3);
+  if (easing === 'gentle') return -(Math.cos(Math.PI * x) - 1) / 2;
+  if (easing === 'bounce') {
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+  }
+  return x * x * (3 - 2 * x);
+}
+
+/** Converts linear loop progress `[0, 1]` via loop mode (`loop`, `boomerang`, `once`). */
+export function applyMotionLoopPhase(progress: number, loopMode: MotionLoopMode = 'loop'): number {
+  const p = Math.max(0, Math.min(1, progress));
+  if (loopMode === 'boomerang') {
+    return p <= 0.5 ? p * 2 : (1 - p) * 2;
+  }
+  return p;
+}
 
 /**
  * Evaluates normalized animation progress (`0..1`) + keyframe zoom pulses into per-frame
  * subject offsets, scale multipliers, and perspective 3D tilt deltas consumed by `renderer2d`.
- *
- * @param preset - Active motion preset (`float`, `tilt-reveal`, `punch-zoom`, `scroll-pan`, `soft-reveal`).
- * @param progress - Normalized loop progress `[0, 1)`.
- * @param durationSec - Total loop duration in seconds (used to match `zoomEvents` timestamps).
- * @param zoomEvents - User-placed spotlight zoom keyframes (`timeSec`, `durationSec`, `scale`, `x`, `y`).
  */
 export function computeMotionFrameTransform(
   preset: MotionPresetId,
   progress: number,
   durationSec = 4,
-  zoomEvents: VideoMotionState['zoomEvents'] = []
+  zoomEvents: VideoMotionState['zoomEvents'] = [],
+  opts: {
+    loopMode?: MotionLoopMode;
+    easing?: MotionEasingId;
+    revealAnnotations?: boolean;
+  } = {}
 ): {
   dx?: number;
   dy?: number;
   scaleMult?: number;
   tiltXDelta?: number;
   tiltYDelta?: number;
+  annotationProgress?: number;
 } {
-  // Cubic ease-out clamped early (at progress ~0.71) so hero settle feels decisive
-  const easeOnce = 1 - Math.pow(1 - Math.min(1, progress * 1.4), 3);
+  const loopMode = opts.loopMode ?? 'loop';
+  const easing = opts.easing ?? 'smooth';
+  const phased = applyMotionLoopPhase(progress, loopMode);
+  const u = applyMotionEasing(phased, easing);
+  const easeOnce = applyMotionEasing(Math.min(1, progress * 1.35), easing === 'smooth' ? 'snappy' : easing);
   const timeSec = progress * durationSec;
 
   // Evaluate active ScreenStudio-style zoom keyframes; envelope peaks smoothly mid-event via sin(pi*t)
@@ -63,6 +95,10 @@ export function computeMotionFrameTransform(
     }
   }
 
+  const annotationProgress = opts.revealAnnotations
+    ? Math.max(0, Math.min(1, (progress - 0.15) / 0.65))
+    : undefined;
+
   switch (preset) {
     case 'float':
       // Smooth seamless vertical bobbing + subtle yaw oscillation over full 2π cycle
@@ -71,6 +107,7 @@ export function computeMotionFrameTransform(
         dy: Math.sin(progress * Math.PI * 2) * 0.045 + panDy,
         scaleMult: zoomScale,
         tiltYDelta: Math.sin(progress * Math.PI * 2) * 3,
+        annotationProgress,
       };
     case 'tilt-reveal':
       // Enters slightly zoomed out & angled, rotating smoothly into resting orientation
@@ -80,34 +117,60 @@ export function computeMotionFrameTransform(
         scaleMult: (0.9 + 0.1 * easeOnce) * zoomScale,
         tiltXDelta: (1 - easeOnce) * 14,
         tiltYDelta: (1 - easeOnce) * -16,
+        annotationProgress,
       };
     case 'punch-zoom': {
-      // Linear triangle envelope: swells cleanly to +6% mid-clip then settles back
-      const ease = progress < 0.5 ? progress * 2 : 2 - progress * 2;
+      // Swells cleanly mid-clip then settles back
+      const ease = applyMotionLoopPhase(progress, 'boomerang');
       return {
         dx: panDx,
         dy: panDy,
-        scaleMult: (0.94 + 0.12 * ease) * zoomScale,
+        scaleMult: (0.94 + 0.12 * applyMotionEasing(ease, easing)) * zoomScale,
+        annotationProgress,
       };
     }
+    case 'focus': {
+      // ShotCandy Focus: pushes smoothly toward focal point (`zoomEvents[0]` or upper-center hero)
+      const fx = zoomEvents[0]?.x ?? 0.5;
+      const fy = zoomEvents[0]?.y ?? 0.42;
+      const pushU = loopMode === 'loop' ? applyMotionEasing(applyMotionLoopPhase(progress, 'boomerang'), easing) : u;
+      return {
+        dx: -(fx - 0.5) * 0.32 * pushU + panDx,
+        dy: -(fy - 0.5) * 0.32 * pushU + panDy,
+        scaleMult: (1 + 0.38 * pushU) * zoomScale,
+        annotationProgress,
+      };
+    }
+    case 'hero-orbit':
+      // Cinematic figure-8 perspective orbit showcase
+      return {
+        dx: Math.sin(progress * Math.PI * 2) * 0.03 + panDx,
+        dy: Math.cos(progress * Math.PI * 2) * 0.02 + panDy,
+        scaleMult: zoomScale,
+        tiltXDelta: Math.cos(progress * Math.PI * 2) * 5,
+        tiltYDelta: Math.sin(progress * Math.PI * 2) * 11,
+        annotationProgress,
+      };
     case 'scroll-pan':
       // Gentle horizontal dolly sweep while oversized (`1.08x`) to keep edges framed
       return {
-        dx: (0.5 - progress) * 0.16 + panDx,
+        dx: (0.5 - phased) * 0.16 + panDx,
         dy: panDy,
         scaleMult: 1.08 * zoomScale,
+        annotationProgress,
       };
     case 'soft-reveal': {
       // Rises upward gently into final vertical lock
-      const ease = Math.min(1, progress * 1.6);
+      const riseU = loopMode === 'boomerang' ? u : easeOnce;
       return {
         dx: panDx,
-        dy: (1 - ease) * 0.1 + panDy,
-        scaleMult: (0.96 + 0.04 * ease) * zoomScale,
+        dy: (1 - riseU) * 0.1 + panDy,
+        scaleMult: (0.96 + 0.04 * riseU) * zoomScale,
+        annotationProgress,
       };
     }
     default:
-      return { dx: panDx, dy: panDy, scaleMult: zoomScale };
+      return { dx: panDx, dy: panDy, scaleMult: zoomScale, annotationProgress };
   }
 }
 
@@ -212,7 +275,12 @@ export async function exportMotionVideoOrGif(
         doc.motion.preset,
         t,
         duration,
-        doc.motion.zoomEvents
+        doc.motion.zoomEvents,
+        {
+          loopMode: doc.motion.loopMode,
+          easing: doc.motion.easing,
+          revealAnnotations: doc.motion.revealAnnotations,
+        }
       );
       fCtx.clearRect(0, 0, evenW, evenH);
       renderScene(fCtx, doc, assets, {
@@ -276,7 +344,17 @@ export async function exportMotionVideoOrGif(
     }
 
     const t = i / totalFrames;
-    const tr = computeMotionFrameTransform(doc.motion.preset, t);
+    const tr = computeMotionFrameTransform(
+      doc.motion.preset,
+      t,
+      duration,
+      doc.motion.zoomEvents,
+      {
+        loopMode: doc.motion.loopMode,
+        easing: doc.motion.easing,
+        revealAnnotations: doc.motion.revealAnnotations,
+      }
+    );
     fCtx.clearRect(0, 0, evenW, evenH);
     renderScene(fCtx, doc, assets, {
       scale: renderScale,

@@ -24,11 +24,11 @@ import { analyzeImageSource, hexToRgb, relativeLuminance } from './analysis';
 import { drawBackdrop } from './backgrounds';
 import { drawDeviceForegroundOverlay, drawWindowAndDeviceShell } from './frames';
 import {
-  clampCrop,
   computeBezierMidpoint,
   computeChordBezierControl,
   computeHeaderReservedBand,
   computeSubjectLayout,
+  resolveEffectiveSubjectCrop,
   traceSquircleRect,
   type SubjectRenderBox,
 } from './geometry';
@@ -64,6 +64,7 @@ export interface RenderSceneOptions {
   fastMode?: boolean;
   resampledSubjectImage?: CanvasImageSource | null;
   codeCanvas?: CanvasImageSource | null;
+  postCanvas?: CanvasImageSource | null;
   customWallpaper?: CanvasImageSource | null;
   webglTiltHook?: WebglTiltHook;
   motionTransform?: {
@@ -72,6 +73,8 @@ export interface RenderSceneOptions {
     scaleMult?: number;
     tiltXDelta?: number;
     tiltYDelta?: number;
+    /** Optional `[0, 1]` staggered annotation reveal progress in `motion` mode. */
+    annotationProgress?: number;
   };
 }
 
@@ -370,7 +373,140 @@ export function computeStrokeBoundingBox(
  * shadow stack -> window/hardware chrome -> squircle screen clip -> screenshot/code/video bitmap ->
  * pixel-level irreversible redactions (when active) -> spotlight dimmer -> zoom loupes -> glare/notch overlay.
  */
-export function drawSingleFramedSubject(
+export /** Linearly mixes `hexA` toward `hexB` by `t` in `[0, 1]` for subtle ghost stack layering. */
+function mixHex(hexA: string, hexB: string, t: number): string {
+  const a = hexToRgb(hexA);
+  const b = hexToRgb(hexB);
+  const clamped = Math.max(0, Math.min(1, t));
+  const ch = (x: number, y: number) => Math.round(x + (y - x) * clamped).toString(16).padStart(2, '0');
+  return `#${ch(a.r, b.r)}${ch(a.g, b.g)}${ch(a.b, b.b)}`;
+}
+
+/**
+ * Renders 1..3 fanned ghost cards behind the primary subject frame (`Sea Glass Stack`,
+ * `Photo Pile`, `Aurora Stack`), matching ShotCandy's multi-card silhouette shadows and borders.
+ */
+function drawStackedGhostCards(
+  ctx: CanvasRenderingContext2D,
+  subject: MockupSubject,
+  doc: StudioDocumentState,
+  box: SubjectRenderBox,
+  autoTopHex: string,
+  fastMode: boolean
+): void {
+  const stack = subject.stack;
+  if (!stack || stack.count <= 0) return;
+
+  const count = Math.min(3, Math.max(0, Math.round(stack.count)));
+  const fcx = box.frameX + box.frameWidth / 2;
+  const fcy = box.frameY + box.frameHeight / 2;
+  const baseHex = !stack.color || stack.color === 'auto' ? autoTopHex || '#F8FAFC' : stack.color;
+  const ghostShadow = {
+    ...doc.shadow,
+    opacity: doc.shadow.opacity * 0.65,
+  };
+
+  for (let i = count; i >= 1; i--) {
+    const scaleStep = Math.max(0.5, 1 - stack.shrink * i);
+    const layerRotRad = (stack.rotateDeg * i * Math.PI) / 180;
+    ctx.save();
+    ctx.translate(fcx + stack.offsetX * i, fcy + stack.offsetY * i);
+    if (layerRotRad !== 0) ctx.rotate(layerRotRad);
+    ctx.scale(scaleStep, scaleStep);
+    ctx.translate(-fcx, -fcy);
+
+    drawSixLayerShadow(
+      ctx,
+      box.frameX,
+      box.frameY,
+      box.frameWidth,
+      box.frameHeight,
+      box.outerRadius,
+      subject.squircleSmoothing,
+      ghostShadow,
+      doc.background.meshBaseColor,
+      false,
+      box.canvasWidth,
+      box.canvasHeight,
+      fastMode
+    );
+
+    ctx.beginPath();
+    traceSquircleRect(
+      ctx,
+      box.frameX,
+      box.frameY,
+      box.frameWidth,
+      box.frameHeight,
+      box.outerRadius,
+      subject.squircleSmoothing
+    );
+    ctx.fillStyle = mixHex(baseHex, '#000000', 0.04 * i);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
+ * Canonical resolver mapping `doc.mode` + injected offscreen surfaces (`codeCanvas` / `postCanvas`)
+ * onto a normalized `MockupSubject` so Stage preview, `renderScene`, and `renderExportBlob` never
+ * diverge on dimensions, crop reset, or clean Post Card framing.
+ */
+export function resolveModeSubjectSurface(
+  doc: StudioDocumentState,
+  baseSubject: MockupSubject,
+  options: { codeCanvas?: CanvasImageSource | null; postCanvas?: CanvasImageSource | null }
+): {
+  subject: MockupSubject;
+  overrideSource: CanvasImageSource | null;
+  overrideWidth: number | null;
+  overrideHeight: number | null;
+} {
+  const overrideEl =
+    doc.mode === 'code' && options.codeCanvas
+      ? (options.codeCanvas as HTMLCanvasElement)
+      : doc.mode === 'post' && options.postCanvas
+        ? (options.postCanvas as HTMLCanvasElement)
+        : null;
+
+  if (!overrideEl) {
+    return {
+      subject: baseSubject,
+      overrideSource: null,
+      overrideWidth: null,
+      overrideHeight: null,
+    };
+  }
+
+  const w = Math.max(16, overrideEl.width || baseSubject.naturalWidth);
+  const h = Math.max(16, overrideEl.height || baseSubject.naturalHeight);
+  const isPostMode = doc.mode === 'post';
+  // Social & Testimonial cards look crispest on borderless/outline cards without desktop traffic-light bars
+  const stripWindowBar =
+    isPostMode &&
+    baseSubject.frameStyle !== 'none' &&
+    baseSubject.frameStyle !== 'outline' &&
+    baseSubject.frameStyle !== 'design-canvas';
+
+  return {
+    subject: {
+      ...baseSubject,
+      naturalWidth: w,
+      naturalHeight: h,
+      crop: { x: 0, y: 0, w: 1, h: 1 },
+      frameStyle: stripWindowBar ? 'none' : baseSubject.frameStyle,
+      outerRadius: isPostMode ? Math.max(18, baseSubject.outerRadius) : baseSubject.outerRadius,
+    },
+    overrideSource: overrideEl,
+    overrideWidth: w,
+    overrideHeight: h,
+  };
+}
+
+function drawSingleFramedSubject(
   ctx: CanvasRenderingContext2D,
   subject: MockupSubject,
   doc: StudioDocumentState,
@@ -378,17 +514,12 @@ export function drawSingleFramedSubject(
   assets: Map<string, LoadedAssetEntry>,
   options: RenderSceneOptions = {}
 ): void {
-  const { fastMode = false, resampledSubjectImage, codeCanvas } = options;
+  const { fastMode = false, resampledSubjectImage } = options;
+  const resolved = resolveModeSubjectSurface(doc, subject, options);
   const asset = assets.get(subject.assetId);
-  const srcImg = doc.mode === 'code' && codeCanvas ? codeCanvas : asset?.source;
-  const srcW =
-    doc.mode === 'code' && codeCanvas
-      ? ((codeCanvas as HTMLCanvasElement).width || subject.naturalWidth)
-      : (asset?.width ?? subject.naturalWidth);
-  const srcH =
-    doc.mode === 'code' && codeCanvas
-      ? ((codeCanvas as HTMLCanvasElement).height || subject.naturalHeight)
-      : (asset?.height ?? subject.naturalHeight);
+  const srcImg = resolved.overrideSource ?? asset?.source;
+  const srcW = resolved.overrideWidth ?? (asset?.width ?? subject.naturalWidth);
+  const srcH = resolved.overrideHeight ?? (asset?.height ?? subject.naturalHeight);
 
   let autoTopHex = asset?.topBarColor ?? '#18191D';
   if (!asset?.topBarColor && srcImg && typeof document !== 'undefined') {
@@ -411,6 +542,11 @@ export function drawSingleFramedSubject(
     ctx.translate(-fcx, -fcy);
   }
 
+  // Paint optional ShotCandy fanned ghost cards directly behind the active mockup shadow/frame
+  if (subject.stack && subject.stack.count > 0 && doc.mode !== 'multi') {
+    drawStackedGhostCards(ctx, subject, doc, box, autoTopHex, fastMode);
+  }
+
   drawSixLayerShadow(
     ctx,
     box.frameX,
@@ -430,7 +566,13 @@ export function drawSingleFramedSubject(
   drawWindowAndDeviceShell(ctx, subject, box, autoTopHex);
 
   if (srcImg) {
-    const safeCrop = clampCrop(subject.crop);
+    const { crop: safeCrop, fadeAmount } = resolveEffectiveSubjectCrop(subject);
+    const shouldSmooth =
+      subject.imageSampling === 'pixel'
+        ? false
+        : subject.imageSampling === 'smooth'
+          ? true
+          : !box.isPixelExactEligible;
     const visibleRedacts = doc.layers.filter(
       (l): l is Extract<AnnotationLayer, { type: 'redact' }> => l.type === 'redact' && l.visible
     );
@@ -462,8 +604,8 @@ export function drawSingleFramedSubject(
         if (resampledSubjectImage) {
           pCtx.drawImage(resampledSubjectImage, 0, 0, pw, ph);
         } else {
-          pCtx.imageSmoothingEnabled = !box.isPixelExactEligible;
-          pCtx.imageSmoothingQuality = 'high';
+          pCtx.imageSmoothingEnabled = shouldSmooth;
+          pCtx.imageSmoothingQuality = shouldSmooth ? 'high' : 'low';
           pCtx.drawImage(
             srcImg,
             safeCrop.x * srcW,
@@ -484,8 +626,8 @@ export function drawSingleFramedSubject(
     } else if (resampledSubjectImage) {
       ctx.drawImage(resampledSubjectImage, box.imageX, box.imageY, box.imageWidth, box.imageHeight);
     } else {
-      ctx.imageSmoothingEnabled = !box.isPixelExactEligible;
-      ctx.imageSmoothingQuality = 'high';
+      ctx.imageSmoothingEnabled = shouldSmooth;
+      ctx.imageSmoothingQuality = shouldSmooth ? 'high' : 'low';
       ctx.drawImage(
         srcImg,
         safeCrop.x * srcW,
@@ -497,6 +639,19 @@ export function drawSingleFramedSubject(
         box.imageWidth,
         box.imageHeight
       );
+    }
+
+    // Soft bottom edge dissolve for ultra-tall captures capped to top hero viewport or manual bottomFade
+    if (fadeAmount > 0.01) {
+      const clampedFade = Math.max(0.05, Math.min(0.5, fadeAmount));
+      const fadeY0 = box.screenY + box.screenHeight * (1 - clampedFade);
+      const { r, g, b } = hexToRgb(autoTopHex || '#FFFFFF');
+      const fadeGrad = ctx.createLinearGradient(0, fadeY0, 0, box.screenY + box.screenHeight);
+      fadeGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0)`);
+      fadeGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.72)`);
+      fadeGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 1)`);
+      ctx.fillStyle = fadeGrad;
+      ctx.fillRect(box.screenX, fadeY0, box.screenWidth, box.screenY + box.screenHeight - fadeY0);
     }
 
     if (subject.progressiveBlur && subject.progressiveBlur !== 'none') {
@@ -544,16 +699,8 @@ export function renderScene(
   } = options;
 
   const baseSubject = doc.subjects[0]!;
-  const codeCanvasEl =
-    doc.mode === 'code' && options.codeCanvas ? (options.codeCanvas as HTMLCanvasElement) : null;
-  const normalizedBase = codeCanvasEl
-    ? {
-        ...baseSubject,
-        naturalWidth: Math.max(16, codeCanvasEl.width),
-        naturalHeight: Math.max(16, codeCanvasEl.height),
-        crop: { x: 0, y: 0, w: 1, h: 1 },
-      }
-    : baseSubject;
+  const resolved = resolveModeSubjectSurface(doc, baseSubject, options);
+  const normalizedBase = resolved.subject;
   const activeSubject: MockupSubject = motionTransform
     ? {
         ...normalizedBase,
@@ -650,12 +797,22 @@ export function renderScene(
     drawFloorReflection(ctx, activeSubject, doc, box, assets, options);
   }
 
-  // 4. Render above-frame annotations in strict layer stacking order
-  for (const layer of doc.layers) {
-    if (layer.zPlacement !== 'below') {
+  // 4. Render above-frame annotations cleanly (supporting staggered sequential Motion reveal)
+  const aboveLayers = doc.layers.filter((l) => l.zPlacement !== 'below' && l.visible);
+  const annProg = motionTransform?.annotationProgress;
+  aboveLayers.forEach((layer, lIdx) => {
+    if (typeof annProg === 'number') {
+      const start = (lIdx / Math.max(1, aboveLayers.length)) * 0.65;
+      const alpha = Math.max(0, Math.min(1, (annProg - start) / 0.35));
+      if (alpha <= 0.01) return;
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      drawAnnotationLayer(ctx, layer, box, assets);
+      ctx.restore();
+    } else {
       drawAnnotationLayer(ctx, layer, box, assets);
     }
-  }
+  });
 
   // 5. Optional opt-in bottom-right corner signature (custom Brand Kit handle or default credit)
   if (doc.canvas.optInWatermark) {
@@ -905,10 +1062,175 @@ function drawFloorReflection(
   ctx.restore();
 }
 
+/** Slot geometry descriptor resolved by `computeMultiSlotSpecs` for multi-screen rendering & testing. */
+export interface MultiSlotRectSpec {
+  index: number;
+  slotX: number;
+  slotY: number;
+  slotW: number;
+  slotH: number;
+  rotateDelta: number;
+  /** Painter stacking order (`higher` draws later in front of siblings). */
+  z: number;
+}
+
 /**
- * Computes parametric bounding boxes and renders 2–6 screenshots simultaneously across Multi-Screen
- * presets (`before-after`, `fan`, `bento`, `desktop-mobile`, `side-by-side`, `store-panorama`).
- * Hardware device presets scale proportionally inside each slot while chrome windows derive titlebar height.
+ * Pure parametric multi-screen slot geometry covering all 9 ShotCandy & Bento presets:
+ * `side-by-side`, `overlap`, `hero`, `cascade`, `before-after`, `fan`, `bento`, `desktop-mobile`, `panorama`.
+ */
+export function computeMultiSlotSpecs(
+  layoutId: StudioDocumentState['multiLayout'],
+  count: number,
+  availX: number,
+  availY: number,
+  availW: number,
+  availH: number,
+  params: StudioDocumentState['multiParams'] = {
+    spacing: 0.38,
+    overlap: 0.38,
+    angleDeg: -26,
+    spread: 0.55,
+  }
+): MultiSlotRectSpec[] {
+  const safeCount = Math.max(1, count);
+  const gap = Math.round(12 + (params.spacing ?? 0.38) * 32);
+  const specs: MultiSlotRectSpec[] = [];
+
+  for (let idx = 0; idx < safeCount; idx++) {
+    let slotX = availX;
+    let slotY = availY;
+    let slotW = availW;
+    let slotH = availH;
+    let rotateDelta = 0;
+    let z = idx;
+
+    if (layoutId === 'before-after' && safeCount >= 2) {
+      const halfW = (availW - gap) / 2;
+      slotX = idx % 2 === 0 ? availX : availX + halfW + gap;
+      slotW = halfW;
+      slotH = availH;
+      z = idx;
+    } else if (layoutId === 'overlap' && safeCount >= 2) {
+      // ShotCandy Overlap: front centerpiece (idx 0) at z=10, offset back card behind along angle
+      const rad = ((params.angleDeg ?? -26) * Math.PI) / 180;
+      const ov = Math.max(0.1, Math.min(0.85, params.overlap ?? 0.38));
+      const baseW = availW * 0.68;
+      const baseH = availH * 0.78;
+      if (idx === 0) {
+        slotW = baseW;
+        slotH = baseH;
+        slotX = availX + availW * 0.38 - baseW * 0.45;
+        slotY = availY + availH * 0.52 - baseH * 0.5;
+        z = 10;
+      } else {
+        const backScale = 0.88;
+        slotW = baseW * backScale;
+        slotH = baseH * backScale;
+        const shift = (1 - ov) * Math.min(availW * 0.45, availH * 0.45) + 40;
+        slotX = availX + availW * 0.56 - slotW * 0.5 + Math.cos(rad) * shift * idx;
+        slotY = availY + availH * 0.46 - slotH * 0.5 + Math.sin(rad) * shift * idx;
+        z = 5 - idx;
+      }
+    } else if (layoutId === 'hero') {
+      // ShotCandy Hero: large central screen up front, left/right smaller companions flanking behind
+      const heroW = availW * 0.62;
+      const heroH = availH * 0.9;
+      if (idx === 0) {
+        slotW = heroW;
+        slotH = heroH;
+        slotX = availX + (availW - heroW) / 2;
+        slotY = availY + (availH - heroH) / 2;
+        z = 10;
+      } else {
+        const sideRatio = 0.56 + 0.16 * (params.spacing ?? 0.38);
+        slotW = heroW * sideRatio;
+        slotH = heroH * sideRatio;
+        const dir = idx % 2 === 1 ? -1 : 1;
+        const stepOut = availW * (0.28 + 0.12 * (params.spacing ?? 0.38));
+        slotX = availX + availW / 2 - slotW / 2 + dir * stepOut;
+        slotY = availY + (availH - slotH) / 2 + Math.floor((idx - 1) / 2) * 20;
+        rotateDelta = dir * 4;
+        z = 5 - idx;
+      }
+    } else if (layoutId === 'cascade') {
+      // ShotCandy Cascade: diagonal staircase stepping away diagonally with front-most on top
+      const rad = ((params.angleDeg ?? -26) * Math.PI) / 180;
+      const stepFactor = Math.max(0.14, 1 - (params.overlap ?? 0.38) * 0.72);
+      slotW = availW * 0.64;
+      slotH = availH * 0.72;
+      const stepDist = Math.min(availW, availH) * 0.22 * stepFactor;
+      const totalSpanX = (safeCount - 1) * stepDist * Math.cos(rad);
+      const totalSpanY = (safeCount - 1) * stepDist * Math.sin(rad);
+      slotX = availX + (availW - slotW - Math.abs(totalSpanX)) / 2 - Math.min(0, totalSpanX) + idx * stepDist * Math.cos(rad);
+      slotY = availY + (availH - slotH - Math.abs(totalSpanY)) / 2 - Math.min(0, totalSpanY) + idx * stepDist * Math.sin(rad);
+      z = safeCount - idx;
+    } else if (layoutId === 'fan') {
+      const spreadAmount = 0.4 + 0.6 * (params.spread ?? 0.55);
+      const spread = idx - (safeCount - 1) / 2;
+      slotW = availW * 0.52;
+      slotH = availH * 0.74;
+      slotX = availX + availW / 2 - slotW / 2 + spread * (availW * 0.14 * spreadAmount);
+      slotY = availY + availH / 2 - slotH / 2 + Math.abs(spread) * 20;
+      rotateDelta = spread * 7 * spreadAmount;
+      z = 10 - Math.abs(spread) * 2 - idx * 0.01;
+    } else if (layoutId === 'bento') {
+      if (idx === 0) {
+        slotW = availW * 0.58 - gap / 2;
+        slotH = availH;
+        slotX = availX;
+        slotY = availY;
+      } else {
+        const rightCount = safeCount - 1;
+        const rowH = (availH - gap * (rightCount - 1)) / rightCount;
+        slotW = availW * 0.42 - gap / 2;
+        slotH = rowH;
+        slotX = availX + availW * 0.58 + gap / 2;
+        slotY = availY + (idx - 1) * (rowH + gap);
+      }
+      z = idx;
+    } else if (layoutId === 'desktop-mobile') {
+      if (idx === 0) {
+        slotW = availW * 0.8;
+        slotH = availH * 0.88;
+        slotX = availX;
+        slotY = availY;
+        z = 1;
+      } else {
+        slotW = availW * 0.28;
+        slotH = availH * 0.75;
+        slotX = availX + availW - slotW;
+        slotY = availY + availH - slotH;
+        z = 2 + idx;
+      }
+    } else if (layoutId === 'panorama') {
+      slotW = (availW - gap * (safeCount - 1)) / safeCount;
+      slotH = availH;
+      slotX = availX + idx * (slotW + gap);
+      slotY = availY;
+      z = idx;
+    } else {
+      // Balanced Side-by-Side row / grid
+      const cols = safeCount <= 3 ? safeCount : Math.ceil(safeCount / 2);
+      const rows = Math.ceil(safeCount / cols);
+      const c = idx % cols;
+      const r = Math.floor(idx / cols);
+      slotW = (availW - gap * (cols - 1)) / cols;
+      slotH = (availH - gap * (rows - 1)) / rows;
+      slotX = availX + c * (slotW + gap);
+      slotY = availY + r * (slotH + gap);
+      z = idx;
+    }
+
+    specs.push({ index: idx, slotX, slotY, slotW, slotH, rotateDelta, z });
+  }
+
+  return specs;
+}
+
+/**
+ * Multi-subject parametric compositor supporting all 9 arrangement presets (`side-by-side`,
+ * `overlap`, `hero`, `cascade`, `before-after`, `fan`, `bento`, `desktop-mobile`, `panorama`).
+ * Sorts computed slot specs back-to-front (`z` ascending) so overlapping screenshots stack accurately.
  */
 function renderMultiSubjectsFallback(
   ctx: CanvasRenderingContext2D,
@@ -932,67 +1254,26 @@ function renderMultiSubjectsFallback(
   const availY = pad + headerBand.topReserve;
   const availW = Math.max(120, masterBox.canvasWidth - headerBand.leftReserve - pad * 2);
   const availH = Math.max(120, masterBox.canvasHeight - headerBand.topReserve - headerBand.bottomReserve - pad * 2);
-  const gap = 24;
 
-  outBoxes.length = 0;
+  const rawSpecs = computeMultiSlotSpecs(
+    doc.multiLayout,
+    count,
+    availX,
+    availY,
+    availW,
+    availH,
+    doc.multiParams
+  );
 
-  subs.forEach((sub, idx) => {
-    let slotX = availX;
-    let slotY = availY;
-    let slotW = availW;
-    let slotH = availH;
-    let rot = sub.rotationDeg;
+  // Paint in back-to-front painter order (`z` ascending) while recording outBoxes by original subject index
+  const paintOrder = [...rawSpecs].sort((a, b) => a.z - b.z || a.index - b.index);
+  const computedByIndex = new Array<SubjectRenderBox>(count);
 
-    if (doc.multiLayout === 'before-after' && count >= 2) {
-      const halfW = (availW - gap) / 2;
-      slotX = idx % 2 === 0 ? availX : availX + halfW + gap;
-      slotW = halfW;
-      slotH = availH;
-    } else if (doc.multiLayout === 'fan') {
-      const spread = (idx - (count - 1) / 2);
-      slotW = availW * 0.52;
-      slotH = availH * 0.72;
-      slotX = availX + availW / 2 - slotW / 2 + spread * (availW * 0.14);
-      slotY = availY + availH / 2 - slotH / 2 + Math.abs(spread) * 18;
-      rot = spread * 6;
-    } else if (doc.multiLayout === 'bento') {
-      if (idx === 0) {
-        slotW = availW * 0.58 - gap / 2;
-        slotH = availH;
-        slotX = availX;
-        slotY = availY;
-      } else {
-        const rightCount = count - 1;
-        const rowH = (availH - gap * (rightCount - 1)) / rightCount;
-        slotW = availW * 0.42 - gap / 2;
-        slotH = rowH;
-        slotX = availX + availW * 0.58 + gap / 2;
-        slotY = availY + (idx - 1) * (rowH + gap);
-      }
-    } else if (doc.multiLayout === 'desktop-mobile') {
-      if (idx === 0) {
-        slotW = availW * 0.8;
-        slotH = availH * 0.88;
-        slotX = availX;
-        slotY = availY;
-      } else {
-        slotW = availW * 0.28;
-        slotH = availH * 0.75;
-        slotX = availX + availW - slotW;
-        slotY = availY + availH - slotH;
-      }
-    } else {
-      // Side-by-Side or Store Panorama
-      const cols = count <= 3 ? count : Math.ceil(count / 2);
-      const rows = Math.ceil(count / cols);
-      const c = idx % cols;
-      const r = Math.floor(idx / cols);
-      slotW = (availW - gap * (cols - 1)) / cols;
-      slotH = (availH - gap * (rows - 1)) / rows;
-      slotX = availX + c * (slotW + gap);
-      slotY = availY + r * (slotH + gap);
-    }
-
+  paintOrder.forEach((spec) => {
+    const idx = spec.index;
+    const sub = subs[idx]!;
+    const { slotX, slotY, slotW, slotH } = spec;
+    const rot = sub.rotationDeg + spec.rotateDelta;
     const isDevice = isHardwareDeviceFrame(sub.frameStyle);
     const devSpec = isDevice ? DEVICE_FRAME_SPECS[sub.frameStyle] : undefined;
 
@@ -1037,7 +1318,7 @@ function renderMultiSubjectsFallback(
         isPixelExactEligible: false,
       };
     } else {
-      const titleNat = sub.frameStyle === 'none' || sub.frameStyle === 'outline' ? 0 : 38;
+      const titleNat = sub.frameStyle === 'none' || sub.frameStyle === 'outline' || sub.frameStyle === 'design-canvas' ? 0 : 38;
       const fit = Math.min(slotW / sub.naturalWidth, slotH / (sub.naturalHeight + titleNat));
       const iw = sub.naturalWidth * fit;
       const ih = sub.naturalHeight * fit;
@@ -1069,7 +1350,7 @@ function renderMultiSubjectsFallback(
       };
     }
 
-    outBoxes.push(slotBox);
+    computedByIndex[idx] = slotBox;
     drawSingleFramedSubject(
       ctx,
       { ...sub, rotationDeg: rot },
@@ -1089,6 +1370,11 @@ function renderMultiSubjectsFallback(
       );
     }
   });
+
+  outBoxes.length = 0;
+  for (const boxItem of computedByIndex) {
+    if (boxItem) outBoxes.push(boxItem);
+  }
 
   // Render crisp vertical comparison split divider between Before and After frames
   if (doc.multiLayout === 'before-after' && count >= 2) {
