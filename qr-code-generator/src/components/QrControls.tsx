@@ -1,12 +1,19 @@
+/**
+ * @module components/QrControls
+ * Left Tabbed QR Studio Configuration Panel (`Link & UTMs` | `Design & Photo QR`)
+ * supporting both Classic Vector QR Styling and Client-Side 3x3 Submodule Photo QR Blending.
+ */
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Download,
   Hash,
+  Image as ImageIcon,
   ImagePlus,
   Link2,
   Palette,
+  Sparkles,
   Tag,
   Trash2,
   X,
@@ -14,16 +21,20 @@ import {
 import {
   CORNER_STYLE_OPTIONS,
   DOT_STYLE_OPTIONS,
+  PHOTO_ART_BACKDROPS,
   QR_COLOR_PRESETS,
   UTM_SURFACE_PRESETS,
 } from '../data/presets';
 import { evaluateQrScannability } from '../lib/contrast';
-import { readLogoFileToDataUrl } from '../lib/logoLoader';
+import { readLogoFileToDataUrl, readPhotoFileToDataUrl } from '../lib/logoLoader';
+import type { QrMatrixSnapshot } from '../lib/matrixAnalyzer';
 import { sanitizeUtmTag, type UrlBuildResult } from '../lib/urlBuilder';
 import type {
   ExportPngSize,
+  HalftoneDotShape,
   LogoMode,
   MarginPreset,
+  QrErrorCorrectionSetting,
   QrStyleConfig,
   UtmConfig,
   UtmSurfacePreset,
@@ -36,6 +47,7 @@ interface QrControlsProps {
   destinationUrl: string;
   utm: UtmConfig;
   style: QrStyleConfig;
+  matrix: QrMatrixSnapshot;
   exportSize: ExportPngSize;
   downloadFilename: string;
   urlResult: UrlBuildResult;
@@ -48,11 +60,26 @@ interface QrControlsProps {
   onDownload: (ext: 'svg' | 'png') => void;
 }
 
+const EC_OPTIONS: Array<{ id: QrErrorCorrectionSetting; label: string; hint: string }> = [
+  { id: 'auto', label: 'Auto', hint: 'Smart' },
+  { id: 'L', label: 'L', hint: '7%' },
+  { id: 'M', label: 'M', hint: '15%' },
+  { id: 'Q', label: 'Q', hint: '25%' },
+  { id: 'H', label: 'H', hint: '30%' },
+];
+
+const HALFTONE_SHAPES: Array<{ id: HalftoneDotShape; label: string }> = [
+  { id: 'dot', label: 'Circles' },
+  { id: 'rounded', label: 'Rounded' },
+  { id: 'square', label: 'Squares' },
+];
+
 export function QrControls({
   activeTab,
   destinationUrl,
   utm,
   style,
+  matrix,
   exportSize,
   downloadFilename,
   urlResult,
@@ -65,14 +92,19 @@ export function QrControls({
   onDownload,
 }: QrControlsProps) {
   const [logoError, setLogoError] = useState<string | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [isDraggingLogo, setIsDraggingLogo] = useState(false);
+  const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
 
+  const logoFileInputRef = useRef<HTMLInputElement>(null);
+  const photoFileInputRef = useRef<HTMLInputElement>(null);
+
+  const isPhotoMode = style.renderMode === 'photo';
   const scannability = evaluateQrScannability(
-    style.fgColor,
-    style.fgColor2,
-    style.fgGradientEnabled,
-    style.bgColor
+    isPhotoMode ? style.photoDarkTint : style.fgColor,
+    isPhotoMode ? style.photoDarkTint : style.fgColor2,
+    !isPhotoMode && style.fgGradientEnabled,
+    isPhotoMode ? style.photoLightTint : style.bgColor
   );
 
   const handleLogoFile = async (file: File | undefined) => {
@@ -90,15 +122,19 @@ export function QrControls({
     }
   };
 
-  const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
-    void handleLogoFile(e.target.files?.[0]);
-    e.target.value = '';
-  };
-
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragging(false);
-    void handleLogoFile(e.dataTransfer.files?.[0]);
+  const handlePhotoFile = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoError(null);
+    try {
+      const dataUrl = await readPhotoFileToDataUrl(file);
+      onStyleChange({
+        ...style,
+        renderMode: 'photo',
+        photoDataUrl: dataUrl,
+      });
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Could not read background image.');
+    }
   };
 
   const applySurfacePreset = (preset: UtmSurfacePreset) => {
@@ -113,12 +149,12 @@ export function QrControls({
 
   const tabs: Array<{ id: QrEditorTab; label: string; icon: typeof Link2 }> = [
     { id: 'link', label: 'Link & UTMs', icon: Link2 },
-    { id: 'style', label: 'Style & Logo', icon: Palette },
+    { id: 'style', label: 'Design & Photo QR', icon: Palette },
   ];
 
   return (
     <section className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900/75">
-      {/* Clean 2-Tab Switcher */}
+      {/* Top 2-Tab Switcher */}
       <div className="border-b border-zinc-100 px-4 pt-3.5 pb-3 dark:border-zinc-800">
         <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-950">
           {tabs.map((tab) => {
@@ -149,12 +185,18 @@ export function QrControls({
           <div className="space-y-4">
             {/* Destination URL */}
             <div className="space-y-1.5">
-              <label
-                htmlFor="qr-url-input"
-                className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
-              >
-                Destination URL
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="qr-url-input"
+                  className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                >
+                  Destination URL
+                </label>
+                <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
+                  V{matrix.version} · {matrix.moduleCount}×{matrix.moduleCount}
+                </span>
+              </div>
+
               <div className="relative">
                 <Link2 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
                 <input
@@ -208,6 +250,15 @@ export function QrControls({
                       {urlResult.hashValue}
                     </span>
                   )}
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                      matrix.densityTier === 'dense'
+                        ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                    }`}
+                  >
+                    {matrix.densityLabel}
+                  </span>
                 </div>
               )}
             </div>
@@ -376,175 +427,462 @@ export function QrControls({
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Color Presets */}
+            {/* Render Engine Mode Switcher: Classic Vector vs 3x3 Halftone Photo QR */}
             <div>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                  Color Theme
-                </span>
-                {scannability.warning && (
-                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-                    <AlertTriangle className="h-3 w-3" />
-                    Low scan contrast
-                  </span>
-                )}
-              </div>
-              <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
-                {QR_COLOR_PRESETS.map((preset) => {
-                  const active =
-                    style.fgColor.toLowerCase() === preset.fgColor.toLowerCase() &&
-                    style.bgColor.toLowerCase() === preset.bgColor.toLowerCase() &&
-                    style.fgGradientEnabled === preset.fgGradientEnabled;
+              <span className="mb-1.5 block text-[11px] font-semibold tracking-wide text-zinc-500 uppercase dark:text-zinc-400">
+                QR Rendering Engine
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onStyleChange({ ...style, renderMode: 'classic' })}
+                  className={`rounded-xl border px-3 py-2 text-left transition ${
+                    !isPhotoMode
+                      ? 'border-indigo-600 bg-indigo-50/80 dark:border-indigo-400 dark:bg-indigo-500/15'
+                      : 'border-zinc-200 bg-white hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900'
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    Classic Vector
+                  </div>
+                  <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                    Crisp geometric SVG/PNG
+                  </div>
+                </button>
 
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() =>
-                        onStyleChange({
-                          ...style,
-                          fgColor: preset.fgColor,
-                          fgGradientEnabled: preset.fgGradientEnabled,
-                          fgColor2: preset.fgColor2,
-                          bgColor: preset.bgColor,
-                        })
-                      }
-                      title={preset.name}
-                      aria-label={`Apply ${preset.name} colors`}
-                      className={`relative flex h-9 w-full items-center justify-center rounded-xl border transition ${
-                        active
-                          ? 'border-indigo-500 ring-2 ring-indigo-500/35'
-                          : 'border-zinc-300 hover:scale-105 dark:border-zinc-700'
-                      }`}
-                      style={{ backgroundColor: preset.bgColor }}
-                    >
-                      <span
-                        className="h-4 w-4 rounded-md"
-                        style={{
-                          background: preset.fgGradientEnabled
-                            ? `linear-gradient(135deg, ${preset.fgColor}, ${preset.fgColor2})`
-                            : preset.fgColor,
-                        }}
-                      />
-                    </button>
-                  );
-                })}
+                <button
+                  type="button"
+                  onClick={() => onStyleChange({ ...style, renderMode: 'photo' })}
+                  className={`rounded-xl border px-3 py-2 text-left transition ${
+                    isPhotoMode
+                      ? 'border-indigo-600 bg-indigo-50/80 dark:border-indigo-400 dark:bg-indigo-500/15'
+                      : 'border-zinc-200 bg-white hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    <Sparkles className="h-3 w-3 text-indigo-500" />
+                    <span>Photo / Art QR</span>
+                  </div>
+                  <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                    3×3 center-probed halftone
+                  </div>
+                </button>
               </div>
             </div>
 
-            {/* Custom Color Pickers */}
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              <div>
-                <label
-                  htmlFor="qr-fg-color"
-                  className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                >
-                  Foreground
-                </label>
-                <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-950">
-                  <input
-                    id="qr-fg-color"
-                    name="qrFgColor"
-                    type="color"
-                    value={style.fgColor}
-                    onChange={(e) => onStyleChange({ ...style, fgColor: e.target.value })}
-                    className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
-                  />
-                  <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
-                    {style.fgColor}
-                  </span>
-                </div>
-              </div>
-
-              {style.fgGradientEnabled && (
+            {isPhotoMode ? (
+              <div className="space-y-3.5 rounded-xl border border-indigo-200/70 bg-indigo-50/35 p-3.5 dark:border-indigo-500/25 dark:bg-indigo-950/20">
+                {/* Art Scene Presets */}
                 <div>
-                  <label
-                    htmlFor="qr-fg-color-2"
-                    className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                  >
-                    Gradient End
-                  </label>
-                  <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-950">
-                    <input
-                      id="qr-fg-color-2"
-                      name="qrFgColor2"
-                      type="color"
-                      value={style.fgColor2}
-                      onChange={(e) => onStyleChange({ ...style, fgColor2: e.target.value })}
-                      className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
-                    />
-                    <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
-                      {style.fgColor2}
-                    </span>
+                  <span className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    Art Backdrop Scene
+                  </span>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {PHOTO_ART_BACKDROPS.map((scene) => {
+                      const active = !style.photoDataUrl && style.photoPresetId === scene.id;
+                      return (
+                        <button
+                          key={scene.id}
+                          type="button"
+                          onClick={() =>
+                            onStyleChange({
+                              ...style,
+                              photoPresetId: scene.id,
+                              photoDataUrl: '',
+                              photoDarkTint: scene.suggestedDarkTint,
+                              photoLightTint: scene.suggestedLightTint,
+                            })
+                          }
+                          title={`${scene.name} — ${scene.tagline}`}
+                          aria-label={`Apply ${scene.name} backdrop`}
+                          className={`group relative flex h-11 flex-col items-center justify-end overflow-hidden rounded-xl border p-1 transition ${
+                            active
+                              ? 'border-indigo-600 ring-2 ring-indigo-500/35'
+                              : 'border-zinc-300 hover:scale-105 dark:border-zinc-700'
+                          }`}
+                          style={{
+                            background: `linear-gradient(135deg, ${scene.palette[0]}, ${scene.palette[1]}, ${scene.palette[2]})`,
+                          }}
+                        >
+                          <span className="w-full truncate rounded bg-black/45 px-1 py-0.5 text-[9px] font-medium text-white backdrop-blur-2xs">
+                            {scene.name.split(' ')[0]}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              )}
 
-              <div>
-                <label
-                  htmlFor="qr-bg-color"
-                  className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                >
-                  Background
-                </label>
-                <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-950">
+                {/* Custom Background Photo Dropzone */}
+                <div>
                   <input
-                    id="qr-bg-color"
-                    name="qrBgColor"
-                    type="color"
-                    value={style.bgColor}
-                    onChange={(e) => onStyleChange({ ...style, bgColor: e.target.value })}
-                    className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                    ref={photoFileInputRef}
+                    id="qr-photo-file"
+                    name="qrPhotoFile"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                      void handlePhotoFile(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
                   />
-                  <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
-                    {style.bgColor}
-                  </span>
-                </div>
-              </div>
-            </div>
 
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={style.fgGradientEnabled}
-                onChange={(e) =>
-                  onStyleChange({ ...style, fgGradientEnabled: e.target.checked })
-                }
-                className="h-3.5 w-3.5 rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
-              />
-              <span className="text-xs text-zinc-700 dark:text-zinc-300">
-                Use gradient foreground
-              </span>
-            </label>
-
-            {/* Dot Style */}
-            <div>
-              <span className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                Dot Style
-              </span>
-              <div className="grid grid-cols-5 gap-1.5">
-                {DOT_STYLE_OPTIONS.map((dot) => (
-                  <button
-                    key={dot.id}
-                    type="button"
-                    onClick={() => onStyleChange({ ...style, dotType: dot.id })}
-                    className={`rounded-xl border px-2 py-1.5 text-[11px] font-medium transition ${
-                      style.dotType === dot.id
-                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-950/60 dark:text-indigo-200'
-                        : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-900'
+                  <div
+                    onDragOver={(e: DragEvent<HTMLDivElement>) => {
+                      e.preventDefault();
+                      setIsDraggingPhoto(true);
+                    }}
+                    onDragLeave={() => setIsDraggingPhoto(false)}
+                    onDrop={(e: DragEvent<HTMLDivElement>) => {
+                      e.preventDefault();
+                      setIsDraggingPhoto(false);
+                      void handlePhotoFile(e.dataTransfer.files?.[0]);
+                    }}
+                    className={`flex items-center justify-between gap-2.5 rounded-xl border border-dashed p-2.5 transition ${
+                      isDraggingPhoto
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40'
+                        : 'border-zinc-300 bg-white/80 dark:border-zinc-700 dark:bg-zinc-900/70'
                     }`}
                   >
-                    {dot.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+                    <div className="flex min-w-0 items-center gap-2">
+                      {style.photoDataUrl ? (
+                        <img
+                          src={style.photoDataUrl}
+                          alt="Custom Photo QR backdrop"
+                          className="h-9 w-9 shrink-0 rounded-lg object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-400 dark:border-zinc-700 dark:bg-zinc-950">
+                          <ImageIcon className="h-4 w-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                          {style.photoDataUrl ? 'Custom image blended' : 'Upload your own photo'}
+                        </div>
+                        <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                          Processed 100% locally in Canvas
+                        </div>
+                      </div>
+                    </div>
 
-            {/* Corners, Margin, Export Resolution */}
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => photoFileInputRef.current?.click()}
+                        className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                      >
+                        {style.photoDataUrl ? 'Change' : 'Upload'}
+                      </button>
+                      {style.photoDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => onStyleChange({ ...style, photoDataUrl: '' })}
+                          aria-label="Remove background photo"
+                          className="rounded-lg p-1.5 text-zinc-400 hover:text-rose-500"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {photoError && (
+                    <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{photoError}</p>
+                  )}
+                </div>
+
+                {/* 3x3 Halftone Physics Controls */}
+                <div className="space-y-2.5">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-[11px]">
+                      <label htmlFor="qr-halftone-scale" className="font-medium text-zinc-700 dark:text-zinc-300">
+                        Center Dot Aperture ({Math.round(style.halftoneDotScale * 100)}%)
+                      </label>
+                      <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                        Smaller = more artwork · Larger = safer scan
+                      </span>
+                    </div>
+                    <input
+                      id="qr-halftone-scale"
+                      name="qrHalftoneDotScale"
+                      type="range"
+                      min="0.36"
+                      max="0.68"
+                      step="0.02"
+                      value={style.halftoneDotScale}
+                      onChange={(e) =>
+                        onStyleChange({ ...style, halftoneDotScale: Number(e.target.value) })
+                      }
+                      className="h-1.5 w-full cursor-pointer accent-indigo-600"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-[11px]">
+                      <label htmlFor="qr-photo-opacity" className="font-medium text-zinc-700 dark:text-zinc-300">
+                        Photo Intensity ({Math.round(style.photoOpacity * 100)}%)
+                      </label>
+                    </div>
+                    <input
+                      id="qr-photo-opacity"
+                      name="qrPhotoOpacity"
+                      type="range"
+                      min="0.35"
+                      max="1"
+                      step="0.05"
+                      value={style.photoOpacity}
+                      onChange={(e) =>
+                        onStyleChange({ ...style, photoOpacity: Number(e.target.value) })
+                      }
+                      className="h-1.5 w-full cursor-pointer accent-indigo-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {HALFTONE_SHAPES.map((shape) => (
+                      <button
+                        key={shape.id}
+                        type="button"
+                        onClick={() => onStyleChange({ ...style, halftoneShape: shape.id })}
+                        className={`rounded-lg border py-1 text-[11px] font-medium transition ${
+                          style.halftoneShape === shape.id
+                            ? 'border-indigo-500 bg-indigo-600 text-white'
+                            : 'border-zinc-200 bg-white text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
+                        }`}
+                      >
+                        {shape.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="qr-photo-dark"
+                        className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+                      >
+                        Dark Dot Ink
+                      </label>
+                      <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2 py-1 dark:border-zinc-800 dark:bg-zinc-900">
+                        <input
+                          id="qr-photo-dark"
+                          name="qrPhotoDarkTint"
+                          type="color"
+                          value={style.photoDarkTint}
+                          onChange={(e) =>
+                            onStyleChange({ ...style, photoDarkTint: e.target.value })
+                          }
+                          className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                        />
+                        <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
+                          {style.photoDarkTint}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="qr-photo-light"
+                        className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+                      >
+                        Light Dot / Margin
+                      </label>
+                      <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2 py-1 dark:border-zinc-800 dark:bg-zinc-900">
+                        <input
+                          id="qr-photo-light"
+                          name="qrPhotoLightTint"
+                          type="color"
+                          value={style.photoLightTint}
+                          onChange={(e) =>
+                            onStyleChange({ ...style, photoLightTint: e.target.value })
+                          }
+                          className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                        />
+                        <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
+                          {style.photoLightTint}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Classic Vector Color Presets */}
+                <div>
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                      Color Theme
+                    </span>
+                    {scannability.warning && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                        <AlertTriangle className="h-3 w-3" />
+                        Low scan contrast
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+                    {QR_COLOR_PRESETS.map((preset) => {
+                      const active =
+                        style.fgColor.toLowerCase() === preset.fgColor.toLowerCase() &&
+                        style.bgColor.toLowerCase() === preset.bgColor.toLowerCase() &&
+                        style.fgGradientEnabled === preset.fgGradientEnabled;
+
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            onStyleChange({
+                              ...style,
+                              fgColor: preset.fgColor,
+                              fgGradientEnabled: preset.fgGradientEnabled,
+                              fgColor2: preset.fgColor2,
+                              bgColor: preset.bgColor,
+                            })
+                          }
+                          title={preset.name}
+                          aria-label={`Apply ${preset.name} colors`}
+                          className={`relative flex h-9 w-full items-center justify-center rounded-xl border transition ${
+                            active
+                              ? 'border-indigo-500 ring-2 ring-indigo-500/35'
+                              : 'border-zinc-300 hover:scale-105 dark:border-zinc-700'
+                          }`}
+                          style={{ backgroundColor: preset.bgColor }}
+                        >
+                          <span
+                            className="h-4 w-4 rounded-md"
+                            style={{
+                              background: preset.fgGradientEnabled
+                                ? `linear-gradient(135deg, ${preset.fgColor}, ${preset.fgColor2})`
+                                : preset.fgColor,
+                            }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Custom Color Pickers */}
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="qr-fg-color"
+                      className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+                    >
+                      Foreground
+                    </label>
+                    <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-950">
+                      <input
+                        id="qr-fg-color"
+                        name="qrFgColor"
+                        type="color"
+                        value={style.fgColor}
+                        onChange={(e) => onStyleChange({ ...style, fgColor: e.target.value })}
+                        className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                      />
+                      <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
+                        {style.fgColor}
+                      </span>
+                    </div>
+                  </div>
+
+                  {style.fgGradientEnabled && (
+                    <div>
+                      <label
+                        htmlFor="qr-fg-color-2"
+                        className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+                      >
+                        Gradient End
+                      </label>
+                      <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-950">
+                        <input
+                          id="qr-fg-color-2"
+                          name="qrFgColor2"
+                          type="color"
+                          value={style.fgColor2}
+                          onChange={(e) => onStyleChange({ ...style, fgColor2: e.target.value })}
+                          className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                        />
+                        <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
+                          {style.fgColor2}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="qr-bg-color"
+                      className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+                    >
+                      Background
+                    </label>
+                    <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-950">
+                      <input
+                        id="qr-bg-color"
+                        name="qrBgColor"
+                        type="color"
+                        value={style.bgColor}
+                        onChange={(e) => onStyleChange({ ...style, bgColor: e.target.value })}
+                        className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                      />
+                      <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
+                        {style.bgColor}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <label htmlFor="qr-gradient-toggle" className="flex cursor-pointer items-center gap-2">
+                  <input
+                    id="qr-gradient-toggle"
+                    name="qrFgGradientEnabled"
+                    type="checkbox"
+                    checked={style.fgGradientEnabled}
+                    onChange={(e) =>
+                      onStyleChange({ ...style, fgGradientEnabled: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span className="text-xs text-zinc-700 dark:text-zinc-300">
+                    Use gradient foreground
+                  </span>
+                </label>
+
+                {/* Classic Vector Dot Style */}
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    Dot Style
+                  </span>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {DOT_STYLE_OPTIONS.map((dot) => (
+                      <button
+                        key={dot.id}
+                        type="button"
+                        onClick={() => onStyleChange({ ...style, dotType: dot.id })}
+                        className={`rounded-xl border px-2 py-1.5 text-[11px] font-medium transition ${
+                          style.dotType === dot.id
+                            ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-950/60 dark:text-indigo-200'
+                            : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-900'
+                        }`}
+                      >
+                        {dot.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Shared Corners, Quiet Margin, Error Correction, PNG Resolution */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <span className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
-                  Corners
+                  Finder Corners
                 </span>
                 <div className="flex rounded-xl border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-950">
                   {CORNER_STYLE_OPTIONS.map((corner) => {
@@ -596,6 +934,34 @@ export function QrControls({
               </div>
 
               <div className="sm:col-span-2">
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                    Reed-Solomon Error Correction
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
+                    Active: {matrix.ecLevel} ({matrix.recoveryPct}% damage recovery)
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1 rounded-xl border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-950">
+                  {EC_OPTIONS.map((ec) => (
+                    <button
+                      key={ec.id}
+                      type="button"
+                      onClick={() => onStyleChange({ ...style, ecLevel: ec.id })}
+                      className={`rounded-lg py-1 text-[11px] font-medium transition ${
+                        style.ecLevel === ec.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      {ec.label}{' '}
+                      <span className="text-[9px] opacity-75">({ec.hint})</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="sm:col-span-2">
                 <span className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
                   PNG Export Size
                 </span>
@@ -637,7 +1003,7 @@ export function QrControls({
                       type="button"
                       onClick={() => {
                         if (mode === 'uploaded' && !style.uploadedLogoDataUrl) {
-                          fileInputRef.current?.click();
+                          logoFileInputRef.current?.click();
                           return;
                         }
                         onStyleChange({ ...style, logoMode: mode });
@@ -655,24 +1021,31 @@ export function QrControls({
               </div>
 
               <input
-                ref={fileInputRef}
+                ref={logoFileInputRef}
                 id="qr-logo-file"
                 name="qrLogoFile"
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                onChange={handleFileInputChange}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                  void handleLogoFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
                 className="hidden"
               />
 
               <div
-                onDragOver={(e) => {
+                onDragOver={(e: DragEvent<HTMLDivElement>) => {
                   e.preventDefault();
-                  setIsDragging(true);
+                  setIsDraggingLogo(true);
                 }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={handleDrop}
+                onDragLeave={() => setIsDraggingLogo(false)}
+                onDrop={(e: DragEvent<HTMLDivElement>) => {
+                  e.preventDefault();
+                  setIsDraggingLogo(false);
+                  void handleLogoFile(e.dataTransfer.files?.[0]);
+                }}
                 className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed p-3 transition ${
-                  isDragging
+                  isDraggingLogo
                     ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
                     : 'border-zinc-300 bg-zinc-50/70 dark:border-zinc-700 dark:bg-zinc-950/60'
                 }`}
@@ -694,7 +1067,7 @@ export function QrControls({
                       {style.uploadedLogoDataUrl ? 'Custom logo ready' : 'Drop logo here'}
                     </div>
                     <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                      PNG, SVG, JPG or WebP
+                      Keep under 30% for max print reliability
                     </div>
                   </div>
                 </div>
@@ -702,7 +1075,7 @@ export function QrControls({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => logoFileInputRef.current?.click()}
                     className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
                   >
                     {style.uploadedLogoDataUrl ? 'Replace' : 'Browse'}
@@ -776,6 +1149,7 @@ export function QrControls({
         <button
           type="button"
           onClick={() => onDownload('svg')}
+          aria-label="Download SVG"
           className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
         >
           <Download className="h-3.5 w-3.5" />
@@ -785,6 +1159,7 @@ export function QrControls({
         <button
           type="button"
           onClick={() => onDownload('png')}
+          aria-label="Download PNG"
           className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:from-indigo-700 hover:to-violet-700"
         >
           <Download className="h-3.5 w-3.5" />

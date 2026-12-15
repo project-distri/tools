@@ -75,6 +75,10 @@ export function encodeStateToHash(state: QrToolState): string {
         state.style.logoMode === 'uploaded' && state.style.uploadedLogoDataUrl.length > 2048
           ? 'sample'
           : state.style.logoMode,
+      photoDataUrl:
+        state.style.photoDataUrl.length <= 2048
+          ? state.style.photoDataUrl
+          : '',
     },
   };
   return `${HASH_PREFIX}${encodeUtf8Base64Url(JSON.stringify(hashSafeState))}`;

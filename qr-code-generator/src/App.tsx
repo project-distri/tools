@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+/**
+ * @module App
+ * Root Application Shell for Never-Expiring Static QR & Photo QR Studio.
+ * Coordinates URL/UTM building, ISO/IEC 18004 matrix analysis, bitmap decoding for Photo QR & logos,
+ * closed-loop 6-axis jsQR stress verification, and SVG/PNG downloads.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DistriDashBridge } from './components/DistriDashBridge';
 import { Header } from './components/Header';
 import { QrControls, type QrEditorTab } from './components/QrControls';
@@ -8,7 +14,18 @@ import {
   createInitialToolState,
   SAMPLE_PREVIEW_URL,
 } from './data/presets';
-import { copyTextToClipboard, downloadQrFile } from './lib/export';
+import {
+  copyTextToClipboard,
+  downloadQrFile,
+  renderQrToRgbaForVerification,
+} from './lib/export';
+import { createSampleCenterLogoDataUrl, loadImageElement } from './lib/logoLoader';
+import { analyzeQrMatrix, resolveEffectiveEcLevel } from './lib/matrixAnalyzer';
+import {
+  runScanStressVerification,
+  type FixActionKind,
+  type ScanStressReport,
+} from './lib/scanVerifier';
 import {
   getEmbedBookmarkBaseUrl,
   isEmbedMode,
@@ -30,8 +47,14 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
   const [activeTab, setActiveTab] = useState<QrEditorTab>('link');
   const [bookmarkCopied, setBookmarkCopied] = useState(false);
-  const embed = isEmbedMode();
 
+  const [photoImg, setPhotoImg] = useState<HTMLImageElement | null>(null);
+  const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null);
+  const [stressReport, setStressReport] = useState<ScanStressReport | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verifyNonce, setVerifyNonce] = useState(0);
+
+  const embed = isEmbedMode();
   const shellRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => subscribeToParentTheme(setTheme), []);
@@ -54,15 +77,130 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [state]);
 
+  // Decode Photo QR background bitmap cleanly when uploaded
+  useEffect(() => {
+    let active = true;
+    const src = state.style.renderMode === 'photo' ? state.style.photoDataUrl : '';
+    if (!src) {
+      setPhotoImg(null);
+      return;
+    }
+    loadImageElement(src).then((img) => {
+      if (active) setPhotoImg(img);
+    });
+    return () => {
+      active = false;
+    };
+  }, [state.style.renderMode, state.style.photoDataUrl]);
+
+  // Decode center brand logo bitmap cleanly for Photo QR Canvas overlay
+  useEffect(() => {
+    let active = true;
+    const { logoMode, uploadedLogoDataUrl, renderMode, photoDarkTint, fgColor } = state.style;
+    const logoSrc =
+      logoMode === 'uploaded' && uploadedLogoDataUrl
+        ? uploadedLogoDataUrl
+        : logoMode === 'sample'
+          ? createSampleCenterLogoDataUrl(renderMode === 'photo' ? photoDarkTint : fgColor)
+          : '';
+    if (!logoSrc) {
+      setLogoImg(null);
+      return;
+    }
+    loadImageElement(logoSrc).then((img) => {
+      if (active) setLogoImg(img);
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    state.style.logoMode,
+    state.style.uploadedLogoDataUrl,
+    state.style.renderMode,
+    state.style.photoDarkTint,
+    state.style.fgColor,
+  ]);
+
   const urlResult = useMemo(
     () => buildQrTargetUrl(state.destinationUrl, state.utm),
     [state.destinationUrl, state.utm]
   );
 
   const encodedUrl = urlResult.isValid ? urlResult.finalUrl : '';
+  const targetData = encodedUrl || SAMPLE_PREVIEW_URL;
+
+  const resolvedEc = resolveEffectiveEcLevel(state.style.ecLevel, state.style);
+  const matrixSnapshot = useMemo(
+    () => analyzeQrMatrix(targetData, resolvedEc),
+    [targetData, resolvedEc]
+  );
+
+  // Debounced closed-loop 6-axis jsQR verification after style/URL settles
+  useEffect(() => {
+    let cancelled = false;
+    setIsVerifying(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const sizePx = 512;
+        const rgba = await renderQrToRgbaForVerification(
+          targetData,
+          state.style,
+          sizePx,
+          matrixSnapshot
+        );
+        if (cancelled) return;
+        const report = runScanStressVerification(
+          rgba,
+          sizePx,
+          targetData,
+          state.style,
+          matrixSnapshot
+        );
+        if (!cancelled) {
+          setStressReport(report);
+        }
+      } catch {
+        // Ignore transient raster failures in restricted test environments
+      } finally {
+        if (!cancelled) {
+          setIsVerifying(false);
+        }
+      }
+    }, 240);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [targetData, state.style, matrixSnapshot, photoImg, logoImg, verifyNonce]);
+
+  const handleApplyStressFix = useCallback((fix: FixActionKind) => {
+    setState((prev) => {
+      const next = { ...prev.style };
+      if (fix === 'boost-contrast') {
+        if (next.renderMode === 'photo') {
+          next.photoDarkTint = '#09090b';
+          next.photoLightTint = '#ffffff';
+        } else {
+          next.fgColor = '#09090b';
+          next.fgColor2 = '#1e1b4b';
+          next.bgColor = '#ffffff';
+        }
+      } else if (fix === 'restore-margin') {
+        next.marginPreset = 'standard';
+      } else if (fix === 'reduce-logo') {
+        next.logoScale = 0.26;
+      } else if (fix === 'boost-ec-high') {
+        next.ecLevel = 'H';
+      } else if (fix === 'sharpen-halftone') {
+        next.halftoneDotScale = Math.min(0.68, Math.max(next.halftoneDotScale + 0.06, 0.62));
+        next.photoOpacity = Math.min(next.photoOpacity, 0.78);
+      }
+      return { ...prev, style: next };
+    });
+  }, []);
 
   const handleDownload = async (ext: 'svg' | 'png') => {
-    const targetData = encodedUrl || SAMPLE_PREVIEW_URL;
     await downloadQrFile(
       targetData,
       state.style,
@@ -103,13 +241,14 @@ export function App() {
 
       <main className={embed ? 'w-full px-[4px] pb-4' : 'mx-auto max-w-7xl px-4 py-6 sm:px-6'}>
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-          {/* Left Tabbed Editor */}
+          {/* Left Tabbed Studio Editor */}
           <div className="lg:col-span-5">
             <QrControls
               activeTab={activeTab}
               destinationUrl={state.destinationUrl}
               utm={state.utm}
               style={state.style}
+              matrix={matrixSnapshot}
               exportSize={state.exportSize}
               downloadFilename={state.downloadFilename}
               urlResult={urlResult}
@@ -129,15 +268,22 @@ export function App() {
             />
           </div>
 
-          {/* Right Studio Preview Stage & Bridge */}
+          {/* Right Preview Stage + 6-Axis Verifier + DistriDash Bridge */}
           <div className="space-y-5 lg:col-span-7">
             <QrPreviewStage
               encodedUrl={encodedUrl}
               hasCustomUrl={urlResult.isValid}
               style={state.style}
               exportSize={state.exportSize}
+              matrix={matrixSnapshot}
+              photoImg={photoImg}
+              logoImg={logoImg}
+              stressReport={stressReport}
+              isVerifying={isVerifying}
               onDownload={handleDownload}
               onLoadExample={() => setState(createExampleToolState())}
+              onRerunStressCheck={() => setVerifyNonce((n) => n + 1)}
+              onApplyStressFix={handleApplyStressFix}
             />
 
             <DistriDashBridge />

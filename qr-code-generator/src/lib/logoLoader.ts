@@ -72,3 +72,65 @@ export async function readLogoFileToDataUrl(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+/**
+ * Decodes any DataURL/URL string safely into an HTMLImageElement for HTML5 Canvas composition.
+ */
+export function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  if (!src || typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+/**
+ * Reads a user-selected Photo QR background image (`<= 12 MB`), downscaling oversized camera files
+ * cleanly to `<= 1024px` max dimension so live Canvas halftone blending stays instantaneous and safe.
+ */
+export async function readPhotoFileToDataUrl(file: File): Promise<string> {
+  const allowed = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
+  if (!allowed.has(file.type)) {
+    throw new Error('Upload a PNG, JPG, WebP, or SVG image for Photo QR.');
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    throw new Error('Background image must be 12 MB or smaller.');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      typeof reader.result === 'string'
+        ? resolve(reader.result)
+        : reject(new Error('Could not read image file.'));
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (file.type === 'image/svg+xml' || typeof document === 'undefined') {
+    return rawDataUrl;
+  }
+
+  const img = await loadImageElement(rawDataUrl);
+  if (!img || img.naturalWidth === 0 || img.naturalHeight === 0) {
+    return rawDataUrl;
+  }
+
+  const maxSide = 1024;
+  if (img.naturalWidth <= maxSide && img.naturalHeight <= maxSide) {
+    return rawDataUrl;
+  }
+
+  const scale = maxSide / Math.max(img.naturalWidth, img.naturalHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return rawDataUrl;
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/webp', 0.88);
+}

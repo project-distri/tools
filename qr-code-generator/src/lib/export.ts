@@ -1,5 +1,15 @@
+/**
+ * @module lib/export
+ * Unified SVG/PNG Renderer, Clipboard Copy, and 512px RGBA Pixel Buffer Extractor for Stress Verification.
+ */
 import QRCodeStyling from 'qr-code-styling';
 import type { QrStyleConfig } from '../types/qr';
+import {
+  buildEmbeddedPhotoQrSvgString,
+  renderPhotoQrToCanvas,
+} from './halftoneQrRenderer';
+import { createSampleCenterLogoDataUrl, loadImageElement } from './logoLoader';
+import type { QrMatrixSnapshot } from './matrixAnalyzer';
 import { buildQrStylingOptions } from './qrOptions';
 
 function cleanFilename(raw: string): string {
@@ -11,12 +21,112 @@ function cleanFilename(raw: string): string {
   return cleaned || 'qr-code';
 }
 
+async function resolveStyleBitmaps(style: QrStyleConfig): Promise<{
+  photoImg: HTMLImageElement | null;
+  logoImg: HTMLImageElement | null;
+}> {
+  const logoSrc =
+    style.logoMode === 'uploaded' && style.uploadedLogoDataUrl
+      ? style.uploadedLogoDataUrl
+      : style.logoMode === 'sample'
+        ? createSampleCenterLogoDataUrl(style.renderMode === 'photo' ? style.photoDarkTint : style.fgColor)
+        : '';
+
+  const [photoImg, logoImg] = await Promise.all([
+    style.renderMode === 'photo' && style.photoDataUrl
+      ? loadImageElement(style.photoDataUrl)
+      : Promise.resolve(null),
+    logoSrc ? loadImageElement(logoSrc) : Promise.resolve(null),
+  ]);
+
+  return { photoImg, logoImg };
+}
+
+/**
+ * Renders the current classic OR Photo QR symbol onto a `sizePx × sizePx` offscreen Canvas and extracts
+ * exact RGBA pixels for the closed-loop 6-axis `jsQR` stress verifier.
+ */
+export async function renderQrToRgbaForVerification(
+  encodedUrl: string,
+  style: QrStyleConfig,
+  sizePx: number,
+  snapshot: QrMatrixSnapshot
+): Promise<Uint8ClampedArray> {
+  const canvas = document.createElement('canvas');
+  canvas.width = sizePx;
+  canvas.height = sizePx;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error('Canvas 2D context unavailable for verification');
+  }
+
+  if (style.renderMode === 'photo') {
+    const { photoImg, logoImg } = await resolveStyleBitmaps(style);
+    renderPhotoQrToCanvas(ctx, {
+      encodedData: encodedUrl,
+      style,
+      sizePx,
+      photoImg,
+      logoImg,
+      snapshot,
+    });
+    return ctx.getImageData(0, 0, sizePx, sizePx).data;
+  }
+
+  // Render classic vector QR via qr-code-styling onto a PNG blob, then decode cleanly onto offscreen canvas
+  const options = buildQrStylingOptions(encodedUrl, style, sizePx, 'canvas');
+  const instance = new QRCodeStyling(options);
+  const raw = await instance.getRawData('png');
+  if (!raw) {
+    throw new Error('Could not rasterize QR symbol for verification');
+  }
+  const blob = raw instanceof Blob ? raw : new Blob([new Uint8Array(raw)], { type: 'image/png' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await loadImageElement(url);
+    if (!img) throw new Error('Raster image decode failed');
+    ctx.fillStyle = style.bgColor || '#ffffff';
+    ctx.fillRect(0, 0, sizePx, sizePx);
+    ctx.drawImage(img, 0, 0, sizePx, sizePx);
+    return ctx.getImageData(0, 0, sizePx, sizePx).data;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 async function renderQrBlob(
   encodedUrl: string,
   style: QrStyleConfig,
   sizePx: number,
   extension: 'svg' | 'png'
 ): Promise<Blob | null> {
+  if (style.renderMode === 'photo') {
+    const canvas = document.createElement('canvas');
+    canvas.width = sizePx;
+    canvas.height = sizePx;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    const { photoImg, logoImg } = await resolveStyleBitmaps(style);
+    renderPhotoQrToCanvas(ctx, {
+      encodedData: encodedUrl,
+      style,
+      sizePx,
+      photoImg,
+      logoImg,
+    });
+
+    if (extension === 'svg') {
+      const pngUrl = canvas.toDataURL('image/png');
+      const svgMarkup = buildEmbeddedPhotoQrSvgString(pngUrl, sizePx);
+      return new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+    }
+
+    return new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), 'image/png');
+    });
+  }
+
   const options = buildQrStylingOptions(
     encodedUrl,
     style,
@@ -50,7 +160,7 @@ export async function downloadQrFile(
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(objectUrl);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1200);
   return true;
 }
 
@@ -64,11 +174,13 @@ export async function copyQrPngToClipboard(
   }
 
   try {
-    const blob = await renderQrBlob(encodedUrl, style, sizePx, 'png');
-    if (!blob) {
-      return false;
-    }
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    const item = new ClipboardItem({
+      'image/png': renderQrBlob(encodedUrl, style, sizePx, 'png').then((b) => {
+        if (!b) throw new Error('PNG render failed');
+        return b;
+      }),
+    });
+    await navigator.clipboard.write([item]);
     return true;
   } catch {
     return false;
