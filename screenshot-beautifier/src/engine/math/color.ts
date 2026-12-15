@@ -172,6 +172,10 @@ export function colorToOklch(color: string): OKLCH {
   return oklabToOklch(rgbToOklab(c.r, c.g, c.b));
 }
 
+export function deltaE(a: OKLab, b: OKLab): number {
+  return Math.hypot(a.L - b.L, a.a - b.a, a.b - b.b);
+}
+
 function inGamut([r, g, b]: [number, number, number], eps = 1e-4): boolean {
   return r >= -eps && r <= 1 + eps && g >= -eps && g <= 1 + eps && b >= -eps && b <= 1 + eps;
 }

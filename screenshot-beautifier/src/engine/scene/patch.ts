@@ -36,7 +36,7 @@ export function applyStylePatch(scene: Scene, patch: StylePatch, presetId?: stri
   const merged = deepMerge(scene, patch as unknown as Partial<Scene>);
   const next: Scene = {
     ...merged,
-    background: dropCleared(merged.background, ["texture", "vignette"]),
+    background: dropCleared(merged.background, ["texture", "vignette", "overlay"]),
     card: dropCleared(merged.card, ["stack", "reflection"]),
   };
   return presetId ? { ...next, meta: { ...next.meta, stylePresetId: presetId } } : next;
@@ -57,6 +57,7 @@ export function extractStylePatch(scene: Scene): StylePatch {
       ...background,
       texture: background.texture ?? null,
       vignette: background.vignette ?? null,
+      overlay: background.overlay ?? null,
     },
     card: {
       frame: { ...card.frame },

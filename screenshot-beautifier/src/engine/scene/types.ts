@@ -70,7 +70,7 @@ export interface MeshPoint {
   radius: number;
 }
 
-export type AutoBackgroundStyle = "mesh" | "linear" | "soft" | "solid";
+export type AutoBackgroundStyle = "mesh" | "linear" | "radial" | "soft" | "solid";
 
 export type BackgroundFill =
   | { kind: "none" }
@@ -108,6 +108,14 @@ export interface BackgroundPatternSpec {
   color: string;
 }
 
+export interface OverlayShadowSpec {
+  id: string;
+  opacity: number;
+  rotation?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+}
+
 export interface BackgroundSpec {
   fill: BackgroundFill;
   grain: GrainSpec;
@@ -115,6 +123,7 @@ export interface BackgroundSpec {
   texture?: TextureSpec | null;
   vignette?: VignetteSpec | null;
   pattern?: BackgroundPatternSpec;
+  overlay?: OverlayShadowSpec | null;
   span?: { count: number; index: number };
 }
 

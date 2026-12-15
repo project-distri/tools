@@ -31,7 +31,6 @@ import {
   exportSceneBlob,
   triggerBlobDownload,
 } from "../../engine/export/export";
-import { ALL_BACKGROUNDS } from "../../engine/presets/backgrounds";
 import { formatSizeLabel, SIZE_PRESETS } from "../../engine/scene/defaults";
 import type { StudioMode, ThemePreference } from "../../engine/scene/types";
 import { isEmbedMode } from "../../lib/embed";
@@ -106,7 +105,8 @@ export function Header() {
   const theme = useStudioStore((s) => s.theme);
   const setTheme = useStudioStore((s) => s.setTheme);
   const setSceneField = useStudioStore((s) => s.setSceneField);
-  const preloadBackgroundAsset = useStudioStore((s) => s.preloadBackgroundAsset);
+  const setGalleryOpen = useStudioStore((s) => s.setGalleryOpen);
+  const shuffleComposition = useStudioStore((s) => s.shuffleComposition);
   const resetSceneToEmpty = useStudioStore((s) => s.resetSceneToEmpty);
   const pushToast = useStudioStore((s) => s.pushToast);
 
@@ -140,13 +140,7 @@ export function Header() {
   };
 
   const handleQuickShuffle = () => {
-    const idx = Math.floor(Math.random() * ALL_BACKGROUNDS.length);
-    const chosen = ALL_BACKGROUNDS[idx]!;
-    if (chosen.fill.kind === "image") {
-      void preloadBackgroundAsset(chosen.fill.assetId);
-    }
-    setSceneField(["background", "fill"], chosen.fill);
-    pushToast(`Applied "${chosen.label}" backdrop`, "info");
+    shuffleComposition();
   };
 
   const handleCopy = async () => {
@@ -292,14 +286,24 @@ export function Header() {
         </button>
       </div>
 
-      {/* Quick Backdrop Shuffle */}
+      {/* Candy Jar Style Gallery */}
+      <button
+        type="button"
+        className="icon-btn hidden sm:inline-grid"
+        onClick={() => setGalleryOpen(true)}
+        title="Candy Jar Style Gallery (G)"
+        aria-label="Open Style Gallery"
+      >
+        <Sparkles size={15} />
+      </button>
+
+      {/* Art-Directed Smart Shuffle */}
       <button
         type="button"
         className="icon-btn hidden md:inline-grid"
-        disabled={!hasContent}
         onClick={handleQuickShuffle}
-        title="Shuffle backdrop (S)"
-        aria-label="Shuffle backdrop"
+        title="Smart Shuffle look (S)"
+        aria-label="Shuffle look"
       >
         <Shuffle size={15} />
       </button>

@@ -5,6 +5,7 @@
  */
 import { useEffect } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
+import { CandyJarModal } from "./components/editor/CandyJarModal";
 import { Header } from "./components/editor/Header";
 import { LeftRail, LeftRailContent } from "./components/editor/LeftRail";
 import { StageShell } from "./components/editor/StageShell";
@@ -20,6 +21,8 @@ export function App() {
   const setMobileSheetOpen = useStudioStore((s) => s.setMobileSheetOpen);
   const toasts = useStudioStore((s) => s.toasts);
   const hydrateDraft = useStudioStore((s) => s.hydrateDraft);
+  const setGalleryOpen = useStudioStore((s) => s.setGalleryOpen);
+  const shuffleComposition = useStudioStore((s) => s.shuffleComposition);
 
   // Sync theme attribute on mount and subscribe when hosted inside iframe embed
   useEffect(() => {
@@ -61,8 +64,18 @@ export function App() {
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
-      if (e.key.toLowerCase() === "z") {
+      const lower = e.key.toLowerCase();
+      if (!mod) {
+        if (lower === "g") {
+          e.preventDefault();
+          setGalleryOpen(!useStudioStore.getState().galleryOpen);
+        } else if (lower === "s" && !useStudioStore.getState().galleryOpen) {
+          e.preventDefault();
+          shuffleComposition();
+        }
+        return;
+      }
+      if (lower === "z") {
         e.preventDefault();
         if (e.shiftKey) {
           useStudioStore.temporal.getState().redo();
@@ -78,7 +91,7 @@ export function App() {
       window.removeEventListener("paste", onPaste);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [importFiles]);
+  }, [importFiles, setGalleryOpen, shuffleComposition]);
 
   // Global drag-and-drop file ingestion
   useEffect(() => {
@@ -130,6 +143,7 @@ export function App() {
       <Header />
       <LeftRail />
       <StageShell />
+      <CandyJarModal />
 
       {/* Mobile Drawer Toggle (<768px) */}
       <button

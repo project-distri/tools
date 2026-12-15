@@ -23,6 +23,7 @@ export function StageShell() {
   const assetsVersion = useStudioStore((s) => s.assetsVersion);
   const preloadBackgroundAsset = useStudioStore((s) => s.preloadBackgroundAsset);
   const preloadHardwareAssets = useStudioStore((s) => s.preloadHardwareAssets);
+  const preloadOverlayAsset = useStudioStore((s) => s.preloadOverlayAsset);
 
   const stageRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -49,6 +50,12 @@ export function StageShell() {
       void preloadHardwareAssets(scene.card.frame.id);
     }
   }, [scene.card.frame.id, preloadHardwareAssets]);
+
+  useEffect(() => {
+    if (scene.background.overlay?.id) {
+      void preloadOverlayAsset(scene.background.overlay.id);
+    }
+  }, [scene.background.overlay?.id, preloadOverlayAsset]);
 
   useEffect(() => {
     const el = stageRef.current;

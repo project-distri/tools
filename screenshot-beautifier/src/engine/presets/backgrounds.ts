@@ -171,6 +171,12 @@ export const ALL_BACKGROUNDS: readonly BackgroundPreset[] = [
   ...SOLID_ITEMS,
 ];
 
+const byBgId = new Map<string, BackgroundPreset>(ALL_BACKGROUNDS.map((b) => [b.id, b]));
+
+export function getBackgroundPreset(id: string): BackgroundPreset | undefined {
+  return byBgId.get(id);
+}
+
 export function resolveBuiltinBackgroundUrl(assetId: string): string | null {
   if (assetId.startsWith("builtin:")) {
     return `./backgrounds/${assetId.slice("builtin:".length)}.webp`;

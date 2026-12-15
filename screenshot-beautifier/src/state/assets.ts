@@ -3,11 +3,13 @@
  * Inspired by ShotCandy's content-addressed library + Screenshot-Studio draft storage.
  */
 import { del, get, set } from "idb-keyval";
-import type { AssetResolver, AssetSource } from "../engine/assets/types";
+import type { AssetResolver, AssetSource, EnginePalette } from "../engine/assets/types";
 import { validateImageBytes } from "../engine/input/input";
 import { hashBytes } from "../engine/math/random";
 import { resolveHardwareAssetUrl, resolveHardwareFrame } from "../engine/frames/hardware";
+import { extractPalette } from "../engine/palette/extract";
 import { resolveBuiltinBackgroundUrl } from "../engine/presets/backgrounds";
+import { resolveOverlayAssetUrl } from "../engine/presets/overlays";
 
 export interface StoredAssetRecord {
   id: string;
@@ -23,6 +25,7 @@ export interface LoadedAsset extends StoredAssetRecord {
   objectUrl: string;
   bitmap: ImageBitmap | null;
   imgElement: HTMLImageElement | null;
+  palette?: EnginePalette;
 }
 
 const ASSET_KEY_PREFIX = "distri-studio:asset:";
@@ -92,6 +95,28 @@ async function decodeDimensions(
  * Validate, deduplicate by content hash (`img_<hash>`), persist in IndexedDB,
  * and register in memory for instant Stage/Worker rendering.
  */
+function extractPaletteFromImage(
+  img: CanvasImageSource | null,
+  w: number,
+  h: number,
+): EnginePalette | undefined {
+  if (!img || typeof document === "undefined") return undefined;
+  try {
+    const pw = Math.min(128, Math.max(1, w));
+    const ph = Math.max(1, Math.round((pw * h) / Math.max(1, w)));
+    const c = document.createElement("canvas");
+    c.width = pw;
+    c.height = ph;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    if (!g) return undefined;
+    g.drawImage(img, 0, 0, pw, ph);
+    const data = g.getImageData(0, 0, pw, ph).data;
+    return extractPalette({ data, width: pw, height: ph });
+  } catch {
+    return undefined;
+  }
+}
+
 export async function ingestBlobAsset(
   input: Blob,
   name = "screenshot.png",
@@ -108,6 +133,7 @@ export async function ingestBlobAsset(
   const blob = input.type === mime ? input : new Blob([bytes], { type: mime });
   const { width, height, bitmap, imgElement } = await decodeDimensions(blob);
   const objectUrl = URL.createObjectURL(blob);
+  const palette = extractPaletteFromImage(bitmap ?? imgElement, width, height);
   const record: LoadedAsset = {
     id,
     mime,
@@ -119,6 +145,7 @@ export async function ingestBlobAsset(
     objectUrl,
     bitmap,
     imgElement,
+    palette,
   };
 
   registry.set(id, record);
@@ -159,6 +186,7 @@ export async function hydrateStoredAsset(id: string): Promise<LoadedAsset | unde
       objectUrl: URL.createObjectURL(rec.blob),
       bitmap,
       imgElement,
+      palette: extractPaletteFromImage(bitmap ?? imgElement, width, height),
     };
     registry.set(id, loaded);
     return loaded;
@@ -224,6 +252,11 @@ export async function ensureHardwareMockupAssets(frameId: string): Promise<boole
   return bodyOk && maskOk;
 }
 
+export async function ensureOverlayAsset(overlayId: string): Promise<boolean> {
+  const assetId = overlayId.startsWith("overlay:") ? overlayId : `overlay:${overlayId}`;
+  return ensureStaticUrlAsset(assetId, resolveOverlayAssetUrl(assetId));
+}
+
 export function getEngineAssetResolver(): AssetResolver {
   return {
     get(id: string): AssetSource | undefined {
@@ -238,6 +271,7 @@ export function getEngineAssetResolver(): AssetResolver {
         width: user.width,
         height: user.height,
         images: [{ image: img, width: user.width, height: user.height }],
+        palette: user.palette,
       };
     },
   };

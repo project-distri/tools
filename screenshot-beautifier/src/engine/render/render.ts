@@ -6,9 +6,11 @@
  *   -> flat card or supersampled inverse-homography 3D warp -> optional corner mark.
  */
 import { themeForLightness, topBandLightness } from "../analysis/tone";
-import type { AssetResolver } from "../assets/types";
+import { type AssetResolver, type EnginePalette, pickImage } from "../assets/types";
 import { type SceneLayout, type Shape, computeLayout, effectiveCrop, outputSize } from "../layout/layout";
-import { type Point, boundsOfPoints, expandRadii, rectCorners } from "../math/geometry";
+import { type Point, boundsOfPoints, coverRect, degToRad, expandRadii, rectCorners } from "../math/geometry";
+import { OVERLAY_ASSET_PREFIX } from "../presets/overlays";
+import { extractPalette } from "../palette/extract";
 import {
   type Mat3,
   applyMat3,
@@ -372,13 +374,32 @@ export function renderScene(
     y: ((quad[0].y + quad[1].y + quad[2].y + quad[3].y) / 4) * scale,
   };
 
+  const c = scene.content;
+  const contentSrc = c.kind === "image" && c.assetId ? assets.get(c.assetId) : undefined;
+  let activePalette: EnginePalette | null = contentSrc?.palette ?? null;
+  if (!activePalette && contentSrc && c.kind === "image") {
+    const img = pickImage(contentSrc, 128);
+    if (img) {
+      activePalette = cache.get(`palette:${contentSrc.id}`, () => {
+        const pw = Math.min(128, Math.max(1, img.width));
+        const ph = Math.max(1, Math.round((pw * img.height) / Math.max(1, img.width)));
+        const pc = env.createCanvas(pw, ph);
+        const pg = get2d(pc, { willReadFrequently: true });
+        pg.drawImage(img.image, 0, 0, pw, ph);
+        const data = pg.getImageData(0, 0, pw, ph).data;
+        const pal = extractPalette({ data, width: pw, height: ph });
+        return { value: pal, bytes: 1024 };
+      });
+    }
+  }
+
   drawBackground(
     ctx,
     scene.background.fill,
     scene.background.grain,
     W,
     H,
-    { env, cache, assets, unit, scale },
+    { env, cache, assets, unit, scale, palette: activePalette },
     {
       blur: scene.background.blur,
       texture: scene.background.texture,
@@ -389,6 +410,31 @@ export function renderScene(
   );
 
   drawCardPass(ctx, scene, layout, scale, W, H, deps);
+
+  // Optical Sunlight & Foliage Shadow Overlay (drawn cleanly over backdrop + card)
+  const overlay = scene.background.overlay;
+  if (overlay && overlay.opacity > 0) {
+    const overlaySrc = assets.get(`${OVERLAY_ASSET_PREFIX}${overlay.id}`);
+    const overlayImg = overlaySrc ? pickImage(overlaySrc, Math.max(W, H)) : undefined;
+    if (overlayImg && overlaySrc) {
+      const dest = coverRect(overlaySrc, { x: 0, y: 0, width: W, height: H });
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, overlay.opacity));
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.translate(W / 2, H / 2);
+      if (overlay.rotation) ctx.rotate(degToRad(overlay.rotation));
+      ctx.scale(overlay.flipX ? -1 : 1, overlay.flipY ? -1 : 1);
+      ctx.drawImage(
+        overlayImg.image,
+        dest.x - W / 2,
+        dest.y - H / 2,
+        dest.width,
+        dest.height,
+      );
+      ctx.restore();
+    }
+  }
 
   // Optional corner badge ONLY when explicitly enabled by the user
   const wm = scene.canvas.watermark;

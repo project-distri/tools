@@ -61,3 +61,26 @@ export class MapAssetResolver implements AssetResolver {
 }
 
 export const EMPTY_ASSETS: AssetResolver = { get: () => undefined };
+
+/** Collect external/builtin asset IDs referenced by a scene (used by thumbnail worker preloaders). */
+export function sceneAssetIds(scene: {
+  content: { kind: string; assetId?: string | null };
+  background: { fill: { kind: string; assetId?: string }; overlay?: { id: string } | null };
+  card: { frame: { id: string } };
+}): string[] {
+  const ids: string[] = [];
+  if (scene.content.kind === "image" && scene.content.assetId) {
+    ids.push(scene.content.assetId);
+  }
+  if (scene.background.fill.kind === "image" && scene.background.fill.assetId) {
+    ids.push(scene.background.fill.assetId);
+  }
+  if (scene.background.overlay?.id) {
+    ids.push(`overlay:${scene.background.overlay.id}`);
+  }
+  if (scene.card.frame.id.startsWith("hw:")) {
+    const bare = scene.card.frame.id.slice(3);
+    ids.push(`hw-body:${bare}`, `hw-mask:${bare}`);
+  }
+  return ids;
+}

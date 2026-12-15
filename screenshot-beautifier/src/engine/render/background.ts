@@ -3,11 +3,12 @@
  * Renders solid, linear, radial, conic, OKLab radial-basis mesh, Screenshot-Studio CSS multi-layer
  * Magic/Mesh stacks, blurred image wallpapers, seeded film grain, textures, patterns, and vignette.
  */
-import { type AssetResolver, pickImage } from "../assets/types";
+import { type AssetResolver, type EnginePalette, pickImage } from "../assets/types";
 import { gaussianBlurRGBA } from "../math/blur";
 import { type OKLab, linearToSrgbByte, oklabToLinearRgb, parseColor, rgbToOklab, toCss } from "../math/color";
 import { containRect, coverRect, degToRad } from "../math/geometry";
 import { mulberry32, stableStringify } from "../math/random";
+import { resolveAutoFill } from "../palette/suggest";
 import type {
   BackgroundFill,
   BackgroundPatternSpec,
@@ -28,6 +29,7 @@ export interface BackgroundDeps {
   assets: AssetResolver;
   unit: number;
   scale: number;
+  palette?: EnginePalette | null;
 }
 
 export interface BackdropExtras {
@@ -81,20 +83,21 @@ export function drawBackground(
 ): void {
   const W = Math.round(w);
   const H = Math.round(h);
-  if (fill.kind === "none" || W <= 0 || H <= 0) return;
+  const resolvedFill = fill.kind === "auto" ? resolveAutoFill(fill, deps.palette) : fill;
+  if (resolvedFill.kind === "none" || W <= 0 || H <= 0) return;
 
-  if (bands(fill) && W * H <= 40e6) {
-    const key = `bgfill:${W}x${H}:${stableStringify(fill)}`;
+  if (bands(resolvedFill) && W * H <= 40e6) {
+    const key = `bgfill:${W}x${H}:${stableStringify(resolvedFill)}`;
     const cachedCanvas = deps.cache.get(key, () => {
       const c = deps.env.createCanvas(W, H);
       const g = get2d(c, { willReadFrequently: true });
-      drawFill(g, fill, W, H, extras.blur ?? 0, deps);
+      drawFill(g, resolvedFill, W, H, extras.blur ?? 0, deps);
       ditherRegion(g, W, H);
       return { value: c, bytes: W * H * 4 };
     });
     ctx.drawImage(cachedCanvas, 0, 0);
   } else {
-    drawFill(ctx, fill, W, H, extras.blur ?? 0, deps);
+    drawFill(ctx, resolvedFill, W, H, extras.blur ?? 0, deps);
   }
 
   if (extras.pattern && extras.pattern.kind !== "none") {
@@ -157,14 +160,10 @@ function drawFill(
       drawImageFill(ctx, fill, w, h, bgBlur, deps);
       return;
     case "auto": {
-      // Auto palette gradient resolution plugs into Step 4 palette analysis;
-      // fall back cleanly to Signature Sherbet Glow here.
-      const l = linearGradientLine(135, w, h);
-      ctx.fillStyle = addStops(ctx.createLinearGradient(l.x0, l.y0, l.x1, l.y1), [
-        { offset: 0, color: "#ffb38a" },
-        { offset: 1, color: "#ff6f91" },
-      ]);
-      ctx.fillRect(0, 0, w, h);
+      const resolved = resolveAutoFill(fill, deps.palette);
+      if (resolved.kind !== "auto") {
+        drawFill(ctx, resolved, w, h, bgBlur, deps);
+      }
       return;
     }
   }

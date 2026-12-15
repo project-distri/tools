@@ -15,9 +15,14 @@ import type {
   StylePatch,
   ThemePreference,
 } from "../engine/scene/types";
+import { shuffleScene } from "../engine/palette/beautify";
+import { ALL_BACKGROUNDS } from "../engine/presets/backgrounds";
+import { STYLE_PRESETS } from "../engine/presets/styles";
 import {
   ensureBuiltinBackgroundAsset,
   ensureHardwareMockupAssets,
+  ensureOverlayAsset,
+  getLoadedAsset,
   hydrateStoredAsset,
   ingestBlobAsset,
   loadSampleImageAsset,
@@ -49,6 +54,8 @@ export interface StudioState extends StudioHistorySlice {
   dragActive: boolean;
   importing: boolean;
   mobileSheetOpen: boolean;
+  galleryOpen: boolean;
+  shuffleCount: number;
   theme: ThemePreference;
   assetsVersion: number;
   toasts: ToastItem[];
@@ -63,7 +70,9 @@ export interface StudioState extends StudioHistorySlice {
   resetView: () => void;
   setDragActive: (active: boolean) => void;
   setMobileSheetOpen: (open: boolean) => void;
+  setGalleryOpen: (open: boolean) => void;
   setTheme: (theme: ThemePreference) => void;
+  shuffleComposition: () => void;
 
   updateScene: (recipe: (prev: Scene) => Scene, opts?: UpdateOpts) => void;
   setSceneField: (path: readonly (string | number)[], value: unknown, opts?: UpdateOpts) => void;
@@ -76,6 +85,7 @@ export interface StudioState extends StudioHistorySlice {
   ) => Promise<void>;
   preloadBackgroundAsset: (assetId: string) => Promise<void>;
   preloadHardwareAssets: (frameId: string) => Promise<void>;
+  preloadOverlayAsset: (overlayId: string) => Promise<void>;
   hydrateDraft: () => Promise<void>;
 
   pushToast: (message: string, tone?: ToastItem["tone"]) => void;
@@ -143,6 +153,8 @@ export const useStudioStore = create<StudioState>()(
       dragActive: false,
       importing: false,
       mobileSheetOpen: false,
+      galleryOpen: false,
+      shuffleCount: 1,
       theme: getInitialTheme(),
       assetsVersion: 0,
       toasts: [],
@@ -170,6 +182,40 @@ export const useStudioStore = create<StudioState>()(
       resetView: () => setState({ zoom: "fit", panX: 0, panY: 0 }),
       setDragActive: (dragActive) => setState({ dragActive }),
       setMobileSheetOpen: (mobileSheetOpen) => setState({ mobileSheetOpen }),
+      setGalleryOpen: (galleryOpen) => setState({ galleryOpen }),
+
+      shuffleComposition: () => {
+        const s = getState();
+        const seed = Date.now() ^ (s.shuffleCount * 2654435761);
+        const c = s.scene.content;
+        const asset = c.kind === "image" && c.assetId ? getLoadedAsset(c.assetId) : undefined;
+        const curated = ALL_BACKGROUNDS.filter(
+          (b) => b.category === "gradient" || b.category === "mesh" || b.category === "magic",
+        );
+        const result = shuffleScene(s.scene, {
+          seed,
+          size: asset ? { width: asset.width, height: asset.height } : null,
+          palette: asset?.palette ?? null,
+          curatedFills: curated,
+          presets: STYLE_PRESETS,
+          currentStyleId: s.scene.meta.stylePresetId,
+        });
+        if (result.scene.background.fill.kind === "image") {
+          void ensureBuiltinBackgroundAsset(result.scene.background.fill.assetId).then((ok) => {
+            if (ok) setState((prev) => ({ assetsVersion: prev.assetsVersion + 1 }));
+          });
+        }
+        if (result.scene.card.frame.id.startsWith("hw:")) {
+          void ensureHardwareMockupAssets(result.scene.card.frame.id).then((ok) => {
+            if (ok) setState((prev) => ({ assetsVersion: prev.assetsVersion + 1 }));
+          });
+        }
+        setState((prev) => {
+          schedulePersistDraft(result.scene, prev.mode);
+          return { scene: result.scene, shuffleCount: prev.shuffleCount + 1 };
+        });
+        getState().pushToast(result.summary || "Shuffled studio look", "info");
+      },
 
       setTheme: (theme) => {
         applyDocumentTheme(theme);
@@ -337,6 +383,13 @@ export const useStudioStore = create<StudioState>()(
         }
       },
 
+      preloadOverlayAsset: async (overlayId) => {
+        const ok = await ensureOverlayAsset(overlayId);
+        if (ok) {
+          setState((s) => ({ assetsVersion: s.assetsVersion + 1 }));
+        }
+      },
+
       hydrateDraft: async () => {
         if (typeof indexedDB === "undefined") return;
         try {
@@ -350,6 +403,9 @@ export const useStudioStore = create<StudioState>()(
           }
           if (draft.scene.card.frame.id.startsWith("hw:")) {
             await ensureHardwareMockupAssets(draft.scene.card.frame.id);
+          }
+          if (draft.scene.background.overlay?.id) {
+            await ensureOverlayAsset(draft.scene.background.overlay.id);
           }
           useStudioStore.temporal.getState().clear();
           setState((s) => ({

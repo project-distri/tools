@@ -17,12 +17,18 @@ import {
   Sparkles,
 } from "lucide-react";
 import { HARDWARE_MOCKUPS, isHardwareFrameId } from "../../engine/frames/hardware";
+import { generateBeautifyLooks } from "../../engine/palette/beautify";
+import { NEUTRAL_PALETTE, suggestMixed } from "../../engine/palette/suggest";
 import { ALL_BACKGROUNDS, type BackgroundCategory } from "../../engine/presets/backgrounds";
+import { OVERLAY_SHADOW_PRESETS } from "../../engine/presets/overlays";
 import { SHADOW_PRESETS } from "../../engine/presets/shadows";
+import { STYLE_PRESETS } from "../../engine/presets/styles";
 import { DEFAULT_FILTERS, DEFAULT_PATTERN } from "../../engine/scene/defaults";
 import type { CanvasAnchor, CanvasFit, FrameTheme, LeftRailTab } from "../../engine/scene/types";
+import { getEngineAssetResolver } from "../../state/assets";
 import { useStudioStore } from "../../state/store";
 import { CandySlider, SectionTray, Segmented } from "../ui/Controls";
+import { StyleThumb } from "../ui/StyleThumb";
 import { TiltJoystick, TransformPreview } from "../ui/TiltJoystick";
 import { TransformsGallery } from "../ui/TransformsGallery";
 import { openFilesPicker } from "./EmptyState";
@@ -78,6 +84,11 @@ export function LeftRailContent() {
   const importFiles = useStudioStore((s) => s.importFiles);
   const preloadBackgroundAsset = useStudioStore((s) => s.preloadBackgroundAsset);
   const preloadHardwareAssets = useStudioStore((s) => s.preloadHardwareAssets);
+  const preloadOverlayAsset = useStudioStore((s) => s.preloadOverlayAsset);
+  const applyStyle = useStudioStore((s) => s.applyStyle);
+  const setGalleryOpen = useStudioStore((s) => s.setGalleryOpen);
+  const assetsVersion = useStudioStore((s) => s.assetsVersion);
+  const pushToast = useStudioStore((s) => s.pushToast);
 
   const [bgCat, setBgCat] = useState<BackgroundCategory>("gradient");
   const [frameGroup, setFrameGroup] = useState<FrameGroup>(() => {
@@ -88,6 +99,15 @@ export function LeftRailContent() {
   });
 
   const hasImage = scene.content.kind === "image" && Boolean(scene.content.assetId);
+  const activeAsset =
+    scene.content.kind === "image" && scene.content.assetId
+      ? (void assetsVersion, getEngineAssetResolver().get(scene.content.assetId))
+      : undefined;
+  const activePalette = activeAsset?.palette ?? null;
+  const shotAspect = activeAsset ? activeAsset.width / Math.max(1, activeAsset.height) : 1.6;
+  const autoLooks = generateBeautifyLooks(activePalette, shotAspect);
+  const autoPaletteSwatches = activePalette ? suggestMixed(activePalette) : suggestMixed(NEUTRAL_PALETTE);
+  const quickStyles = STYLE_PRESETS.slice(0, 6);
   const filteredBgs = ALL_BACKGROUNDS.filter((b) => b.category === bgCat);
   const pattern = scene.background.pattern ?? DEFAULT_PATTERN;
 
@@ -125,6 +145,110 @@ export function LeftRailContent() {
                     ? scene.meta.name
                     : "Drop, paste (⌘/Ctrl+V), or upload any screenshot."}
                 </p>
+              </SectionTray>
+
+              {/* 1-Click Contrast-Guarded OKLCH Auto-Beautify */}
+              <SectionTray
+                title="Auto-Beautify Looks"
+                right={
+                  activePalette && (
+                    <span className="flex items-center gap-1" title="Extracted screenshot palette">
+                      {[activePalette.vibrant, activePalette.dominant, activePalette.muted].map((hex, i) => (
+                        <span
+                          key={i}
+                          className="w-2.5 h-2.5 rounded-full border"
+                          style={{ background: hex, borderColor: "var(--sc-line-strong)" }}
+                        />
+                      ))}
+                    </span>
+                  )
+                }
+              >
+                <div className="grid grid-cols-3 gap-1.5">
+                  {autoLooks.map((look) => (
+                    <button
+                      key={look.id}
+                      type="button"
+                      onClick={() => {
+                        applyStyle(look.patch, `auto:${look.id}`);
+                        pushToast(`Applied "${look.name}" OKLCH look`, "info");
+                      }}
+                      className="rounded-lg overflow-hidden text-left transition-transform hover:-translate-y-0.5 border"
+                      style={{
+                        background: "var(--sc-well)",
+                        borderColor:
+                          scene.meta.stylePresetId === `auto:${look.id}`
+                            ? "var(--sc-accent)"
+                            : "var(--sc-line)",
+                      }}
+                      title={`${look.name} (OKLab contrast-guarded)`}
+                    >
+                      <div className="h-7 w-full" style={{ background: look.previewCss }} />
+                      <div
+                        className="px-1.5 py-1 text-[10px] font-semibold truncate"
+                        style={{ color: "var(--sc-ink-2)" }}
+                      >
+                        {look.name}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </SectionTray>
+
+              {/* Live Asynchronous Worker Style Strip + Candy Jar Trigger */}
+              <SectionTray
+                title="Style Presets"
+                right={
+                  <button
+                    type="button"
+                    onClick={() => setGalleryOpen(true)}
+                    className="text-[11px] font-semibold"
+                    style={{ color: "var(--sc-accent-text)" }}
+                  >
+                    All ({STYLE_PRESETS.length}) →
+                  </button>
+                }
+              >
+                <div className="grid grid-cols-3 gap-1.5">
+                  {quickStyles.map((st, idx) => {
+                    const active = scene.meta.stylePresetId === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => {
+                          const f = st.patch.background?.fill;
+                          if (f && f.kind === "image") void preloadBackgroundAsset(f.assetId);
+                          const fr = st.patch.card?.frame?.id;
+                          if (fr && fr.startsWith("hw:")) void preloadHardwareAssets(fr);
+                          applyStyle(st.patch, st.id);
+                        }}
+                        className="rounded-lg overflow-hidden border transition-all hover:scale-[1.03]"
+                        style={{
+                          borderColor: active ? "var(--sc-accent)" : "var(--sc-line)",
+                          boxShadow: active ? "0 0 0 2px var(--sc-accent-soft)" : "none",
+                        }}
+                        title={st.description}
+                      >
+                        <div className="aspect-[4/3] w-full">
+                          <StyleThumb
+                            styleKey={st.id}
+                            patch={st.patch}
+                            aspect={[4, 3]}
+                            target={96}
+                            priority={10 - idx}
+                          />
+                        </div>
+                        <div
+                          className="px-1 py-1 text-[9.5px] font-semibold truncate text-center"
+                          style={{ background: "var(--sc-surface)", color: "var(--sc-ink-2)" }}
+                        >
+                          {st.name}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </SectionTray>
 
               <SectionTray title="Spacing & Corners">
@@ -806,6 +930,35 @@ export function LeftRailContent() {
 
           {leftTab === "background" && (
             <>
+              <SectionTray title="Matched to Your Shot">
+                <div className="grid grid-cols-6 gap-1.5">
+                  {autoPaletteSwatches.map((sw, idx) => {
+                    const active = JSON.stringify(scene.background.fill) === JSON.stringify(sw.fill);
+                    const css =
+                      sw.fill.kind === "linear"
+                        ? `linear-gradient(${sw.fill.angle}deg, ${sw.fill.stops.map((s) => s.color).join(", ")})`
+                        : sw.fill.kind === "radial"
+                          ? `radial-gradient(${sw.fill.stops.map((s) => s.color).join(", ")})`
+                          : sw.fill.kind === "mesh"
+                            ? `radial-gradient(at 20% 20%, ${sw.fill.points[0]?.color ?? sw.fill.base}, ${sw.fill.points[1]?.color ?? sw.fill.base})`
+                            : "var(--sc-well)";
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        title={sw.label}
+                        onClick={() => setSceneField(["background", "fill"], sw.fill)}
+                        className="aspect-square rounded-lg transition-transform hover:scale-105"
+                        style={{
+                          background: css,
+                          boxShadow: active ? "var(--sc-selected-ring)" : "var(--sc-shadow-swatch)",
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </SectionTray>
+
               <SectionTray title="Studio Backdrops">
                 <div className="flex flex-wrap gap-1 mb-3">
                   {BG_CATEGORIES.map((cat) => {
@@ -973,6 +1126,123 @@ export function LeftRailContent() {
                 </div>
               </SectionTray>
 
+              <SectionTray title="Optical Shadow Overlays" defaultOpen={false}>
+                <div className="grid grid-cols-4 gap-1.5 max-h-44 overflow-y-auto p-0.5 mb-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setSceneField(["background", "overlay"], null)}
+                    className="aspect-[4/3] rounded-lg text-[10px] font-semibold flex items-center justify-center"
+                    style={{
+                      background: !scene.background.overlay ? "var(--sc-ink)" : "var(--sc-well)",
+                      color: !scene.background.overlay ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                    }}
+                  >
+                    None
+                  </button>
+                  {OVERLAY_SHADOW_PRESETS.map((ov) => {
+                    const active = scene.background.overlay?.id === ov.id;
+                    return (
+                      <button
+                        key={ov.id}
+                        type="button"
+                        title={ov.label}
+                        onClick={() => {
+                          void preloadOverlayAsset(ov.id);
+                          setSceneField(["background", "overlay"], {
+                            id: ov.id,
+                            opacity: scene.background.overlay?.opacity ?? 0.45,
+                            rotation: scene.background.overlay?.rotation ?? 0,
+                            flipX: scene.background.overlay?.flipX ?? false,
+                            flipY: scene.background.overlay?.flipY ?? false,
+                          });
+                        }}
+                        className="aspect-[4/3] rounded-lg overflow-hidden relative"
+                        style={{
+                          background: "#f2ebe2",
+                          boxShadow: active ? "var(--sc-selected-ring)" : "var(--sc-shadow-swatch)",
+                        }}
+                      >
+                        <img
+                          src={ov.src}
+                          alt={ov.label}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {scene.background.overlay && (
+                  <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: "var(--sc-line)" }}>
+                    <CandySlider
+                      label="Strength"
+                      value={Math.round(scene.background.overlay.opacity * 100)}
+                      min={10}
+                      max={95}
+                      step={5}
+                      unit="%"
+                      onChange={(v) =>
+                        setSceneField(
+                          ["background", "overlay", "opacity"],
+                          v / 100,
+                          { coalesce: "ov-op" },
+                        )
+                      }
+                    />
+                    <CandySlider
+                      label="Rotate"
+                      value={scene.background.overlay.rotation ?? 0}
+                      min={-180}
+                      max={180}
+                      step={5}
+                      unit="°"
+                      onChange={(v) =>
+                        setSceneField(
+                          ["background", "overlay", "rotation"],
+                          v,
+                          { coalesce: "ov-rot" },
+                        )
+                      }
+                    />
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSceneField(
+                            ["background", "overlay", "flipX"],
+                            !scene.background.overlay?.flipX,
+                          )
+                        }
+                        className="py-1 rounded-md text-[11px] font-semibold"
+                        style={{
+                          background: scene.background.overlay.flipX ? "var(--sc-ink)" : "var(--sc-well)",
+                          color: scene.background.overlay.flipX ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                        }}
+                      >
+                        Flip Horiz
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSceneField(
+                            ["background", "overlay", "flipY"],
+                            !scene.background.overlay?.flipY,
+                          )
+                        }
+                        className="py-1 rounded-md text-[11px] font-semibold"
+                        style={{
+                          background: scene.background.overlay.flipY ? "var(--sc-ink)" : "var(--sc-well)",
+                          color: scene.background.overlay.flipY ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                        }}
+                      >
+                        Flip Vert
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </SectionTray>
+
               <SectionTray title="Canvas Corners" defaultOpen={false}>
                 <CandySlider
                   label="Outer R"
@@ -1110,6 +1380,33 @@ export function LeftRailContent() {
                     setSceneField(["card", "inset", "width"], v, { coalesce: "inset-w" })
                   }
                 />
+                {scene.card.inset.width > 0 && (
+                  <div className="grid grid-cols-3 gap-1 pt-2">
+                    {(
+                      [
+                        { id: "auto", label: "Auto Edge" },
+                        { id: "#ffffff", label: "Pure White" },
+                        { id: "#16161a", label: "Ink Black" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = scene.card.inset.color === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setSceneField(["card", "inset", "color"], opt.id)}
+                          className="py-1 rounded-md text-[10.5px] font-semibold"
+                          style={{
+                            background: active ? "var(--sc-ink)" : "var(--sc-well)",
+                            color: active ? "var(--sc-on-ink)" : "var(--sc-ink-2)",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </SectionTray>
 
               <SectionTray title="Export Credit">
