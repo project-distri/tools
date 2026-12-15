@@ -28,7 +28,11 @@
  *   because 3D tilted subjects apply ACES filmic glare inside `engine/webglTilt.ts`.
  */
 import type { MockupSubject } from '../types/studio';
-import { DEVICE_FRAME_SPECS, isHardwareDeviceFrame } from '../state/presets/devices';
+import {
+  DEVICE_FRAME_SPECS,
+  HARDWARE_FINISH_PALETTES,
+  isHardwareDeviceFrame,
+} from '../state/presets/devices';
 import { hexToRgb, relativeLuminance } from './analysis';
 import { traceSquircleRect, type SubjectRenderBox } from './geometry';
 
@@ -56,14 +60,22 @@ export function resolveEffectiveTheme(
 
   const lightStyles = new Set([
     'macos-light',
+    'arc-light',
     'browser-minimal-light',
     'browser-full-light',
     'windows11-light',
   ]);
   const isDark = !lightStyles.has(style);
+  const isArc = style === 'arc-light' || style === 'arc-dark';
   return {
     isDark,
-    titleBg: isDark ? '#1E1F23' : '#F6F7F9',
+    titleBg: isArc
+      ? isDark
+        ? '#1A1B24'
+        : '#ECEFF5'
+      : isDark
+        ? '#1E1F23'
+        : '#F6F7F9',
     textHex: isDark ? 'rgba(232, 232, 236, 0.78)' : 'rgba(17, 18, 20, 0.72)',
     hairline: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(17, 17, 17, 0.08)',
   };
@@ -218,11 +230,21 @@ export function drawWindowAndDeviceShell(
   if (isHardwareDeviceFrame(subject.frameStyle)) {
     const spec = DEVICE_FRAME_SPECS[subject.frameStyle];
     if (spec) {
+      const finishKey = subject.hardwareFinish ?? 'default';
+      const finish = HARDWARE_FINISH_PALETTES[finishKey];
+      const shellHex =
+        subject.frameStyle === 'device-generic'
+          ? subject.genericBezelColor
+          : finishKey !== 'default'
+            ? finish.shellColor
+            : spec.shellColor;
+      const rimStroke =
+        finishKey !== 'default' ? finish.bezelRim : 'rgba(255, 255, 255, 0.18)';
+
       ctx.save();
       ctx.beginPath();
       traceSquircleRect(ctx, frameX, frameY, frameWidth, frameHeight, outerRadius, smooth);
-      ctx.fillStyle =
-        subject.frameStyle === 'device-generic' ? subject.genericBezelColor : spec.shellColor;
+      ctx.fillStyle = shellHex;
       ctx.fill();
 
       // Inner dark bezel plate
@@ -248,19 +270,31 @@ export function drawWindowAndDeviceShell(
         ctx.fill();
       }
 
-      // Outer specular rim
+      // Outer specular metallic rim
       ctx.beginPath();
       traceSquircleRect(ctx, frameX + 0.5, frameY + 0.5, frameWidth - 1, frameHeight - 1, outerRadius, smooth);
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.strokeStyle = rimStroke;
       ctx.stroke();
 
-      // MacBook bottom chin lip hint (centered finger-notch indentation along front edge)
+      // Hardware silhouette accents (strictly within [frameX..frameWidth, frameY..frameHeight])
       if (subject.frameStyle === 'device-macbook-pro-14') {
         const lipH = Math.max(8, frameHeight * 0.032);
         const lipY = frameY + frameHeight - lipH;
         ctx.fillStyle = '#3F424A';
         ctx.fillRect(frameX + frameWidth * 0.42, lipY, frameWidth * 0.16, Math.max(3, lipH * 0.45));
+      } else if (subject.frameStyle === 'device-studio-display') {
+        // Subtle silver chin stand reflection bar along bottom edge of Studio Display
+        const chinH = Math.max(4, frameHeight * 0.016);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.fillRect(frameX + frameWidth * 0.41, frameY + frameHeight - chinH - 2, frameWidth * 0.18, chinH);
+      } else if (subject.frameStyle === 'device-watch-ultra') {
+        // Iconic international orange Action Button strip & Digital Crown bezel tick inside rim
+        const btnH = Math.max(18, frameHeight * 0.16);
+        ctx.fillStyle = '#F97316';
+        ctx.fillRect(frameX + 1.5, frameY + frameHeight * 0.34, Math.max(3, frameWidth * 0.014), btnH);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.fillRect(frameX + frameWidth - Math.max(4, frameWidth * 0.016) - 1, frameY + frameHeight * 0.25, Math.max(3, frameWidth * 0.014), btnH * 0.85);
       }
       ctx.restore();
     }
@@ -430,6 +464,8 @@ function drawMacOrBrowserChrome(
   const isMinimalBrowser =
     subject.frameStyle === 'browser-minimal-light' ||
     subject.frameStyle === 'browser-minimal-dark';
+  const isArcBrowser =
+    subject.frameStyle === 'arc-light' || subject.frameStyle === 'arc-dark';
 
   if (isFullBrowser) {
     const topStripH = Math.round(titleBarHeight * 0.48);
@@ -473,6 +509,44 @@ function drawMacOrBrowserChrome(
     ctx.fillStyle = theme.textHex;
     ctx.font = `500 ${Math.max(10, Math.round(urlH * 0.52))}px Inter, sans-serif`;
     ctx.fillText(subject.urlBarText || 'distridash.com', urlX + 12, barCy + 0.5);
+    ctx.restore();
+    return;
+  }
+
+  if (isArcBrowser) {
+    const centerY = frameY + titleBarHeight / 2;
+    drawTrafficLights(ctx, frameX, centerY, subject, theme.isDark);
+
+    // Floating Arc command bar capsule + subtle left workspace badge
+    const pillW = Math.min(400, Math.max(150, frameWidth * 0.48));
+    const pillH = Math.min(26, Math.max(18, titleBarHeight * 0.62));
+    const pillX = frameX + (frameWidth - pillW) / 2;
+    const pillY = centerY - pillH / 2;
+    ctx.save();
+    ctx.beginPath();
+    traceSquircleRect(ctx, pillX, pillY, pillW, pillH, 9, 0.25);
+    ctx.fillStyle = theme.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = theme.hairline;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = theme.textHex;
+    ctx.font = `500 ${Math.max(10, Math.round(pillH * 0.48))}px Inter, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let label = subject.urlBarText.trim() || 'distridash.com';
+    while (label.length > 4 && ctx.measureText(label).width > pillW - 24) {
+      label = `${label.slice(0, -2)}…`;
+    }
+    ctx.fillText(label, frameX + frameWidth / 2, centerY + 0.5);
+
+    // Subtle right boost/split indicators
+    ctx.fillStyle = theme.isDark ? 'rgba(255,255,255,0.28)' : 'rgba(17,18,20,0.28)';
+    ctx.beginPath();
+    ctx.arc(frameX + frameWidth - 22, centerY, 3, 0, Math.PI * 2);
+    ctx.arc(frameX + frameWidth - 34, centerY, 3, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
     return;
   }

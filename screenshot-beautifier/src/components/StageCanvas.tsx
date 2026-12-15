@@ -51,6 +51,10 @@ interface StageCanvasProps {
   styleLinkCopied: boolean;
   /** Opens main image replacement picker from the cold-start sample banner. */
   onUploadClick: () => void;
+  /** Quick Auto-Balance toggle surfaced inside the selected-frame contextual pill. */
+  onToggleAutoBalance?: () => void;
+  /** Quick Copy PNG action surfaced inside the selected-frame contextual pill. */
+  onQuickCopy?: () => void;
 }
 
 /**
@@ -64,6 +68,8 @@ export function StageCanvas({
   onCopyStyleLink,
   styleLinkCopied,
   onUploadClick,
+  onToggleAutoBalance,
+  onQuickCopy,
 }: StageCanvasProps) {
   const doc = useStudioStore((s) => s);
   const setUi = useStudioStore((s) => s.setUi);
@@ -298,6 +304,8 @@ export function StageCanvas({
             activeTool={doc.ui.activeTool}
             isCropping={doc.ui.isCropping}
             displayCanvasRef={canvasRef}
+            onToggleAutoBalance={onToggleAutoBalance}
+            onQuickCopy={onQuickCopy}
           />
         )}
       </div>

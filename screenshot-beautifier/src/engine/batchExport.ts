@@ -13,9 +13,46 @@
  */
 import { zipSync } from 'fflate';
 import type { BatchItemConfig, StudioDocumentState } from '../types/studio';
+import { createDefaultHeaderConfig } from '../state/store';
 import { renderExportBlob, triggerDownload } from './exportPipeline';
 import type { LoadedAssetEntry } from './renderer2d';
 import { renderWebglTiltedQuad } from './webglTilt';
+
+/**
+ * Constructs a per-item virtual `StudioDocumentState` preserving global style/frame/shadow settings
+ * while promoting any optional per-item `caption` into the dedicated non-overlapping Poster Header zone.
+ */
+export function buildBatchItemVirtualDoc(
+  doc: StudioDocumentState,
+  item: BatchItemConfig
+): StudioDocumentState {
+  const captionText = item.caption?.trim() ?? '';
+  return {
+    ...doc,
+    mode: 'screenshot',
+    subjects: [
+      {
+        ...doc.subjects[0]!,
+        id: item.id,
+        assetId: item.assetId,
+        name: item.filename,
+        naturalWidth: item.naturalWidth,
+        naturalHeight: item.naturalHeight,
+        declaredPpi: item.declaredPpi,
+        crop: item.crop,
+      },
+    ],
+    header: captionText
+      ? {
+          ...(doc.header ?? createDefaultHeaderConfig()),
+          enabled: true,
+          layout: 'top',
+          align: 'center',
+          headline: captionText,
+        }
+      : doc.header,
+  };
+}
 
 /**
  * Exports all included Batch Queue items into a single `.zip` archive OR a user-selected directory.
@@ -61,47 +98,7 @@ export async function exportBatchQueue(
 
   for (let i = 0; i < included.length; i++) {
     const item = included[i]!;
-    // Build an isolated virtual document replacing the hero subject with the current batch item
-    // while keeping global frame, background, and shadow templates uniform across the batch.
-    const itemDoc: StudioDocumentState = {
-      ...doc,
-      mode: 'screenshot',
-      subjects: [
-        {
-          ...doc.subjects[0]!,
-          id: item.id,
-          assetId: item.assetId,
-          name: item.filename,
-          naturalWidth: item.naturalWidth,
-          naturalHeight: item.naturalHeight,
-          declaredPpi: item.declaredPpi,
-          crop: item.crop,
-        },
-      ],
-      layers: item.caption
-        ? [
-            ...doc.layers,
-            {
-              id: `batch-cap-${item.id}`,
-              name: 'Batch Caption',
-              type: 'text',
-              zPlacement: 'above',
-              visible: true,
-              locked: false,
-              x: 0.08,
-              y: 0.06,
-              w: 0.8,
-              h: 0.1,
-              text: item.caption,
-              fontSize: 28,
-              fontWeight: 700,
-              color: '#FFFFFF',
-              backgroundFill: 'rgba(17, 18, 20, 0.72)',
-              radius: 10,
-            },
-          ]
-        : doc.layers,
-    };
+    const itemDoc = buildBatchItemVirtualDoc(doc, item);
 
     const result = await renderExportBlob(itemDoc, assets, {
       overrideFormat: doc.exportPrefs.format === 'jpeg' ? 'jpeg' : doc.exportPrefs.format === 'webp' ? 'webp' : 'png',

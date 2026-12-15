@@ -25,24 +25,49 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  Bookmark,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Layers,
   LayoutTemplate,
   Link2,
   Palette,
+  Plus,
   RotateCcw,
   Shuffle,
   Sliders,
   Sparkles,
   Square,
+  Trash2,
   Upload,
+  Wand2,
 } from 'lucide-react';
-import { DEVICE_FRAME_SPECS, isHardwareDeviceFrame } from '../../state/presets/devices';
+import {
+  DEVICE_FRAME_SPECS,
+  HARDWARE_FINISH_PALETTES,
+  isHardwareDeviceFrame,
+} from '../../state/presets/devices';
 import { findPlatformPreset, PLATFORM_PRESETS } from '../../state/presets/platforms';
+import { LOOK_RECIPES } from '../../state/presets/looks';
 import { ALL_STYLE_PRESETS } from '../../state/presets/styles';
+import {
+  createBrandKitFromDocument,
+  loadBrandKits,
+  saveBrandKits,
+} from '../../state/persistence';
+import { computeSubjectLayout } from '../../engine/geometry';
 import { useStudioStore, type InspectorTabId } from '../../state/store';
-import type { BorderTreatment, FrameStyle, TrafficLightStyle } from '../../types/studio';
+import type {
+  BorderTreatment,
+  BrandKit,
+  FrameStyle,
+  HardwareFinishId,
+  HeaderOverlayConfig,
+  ProgressiveBlurMode,
+  TrafficLightStyle,
+  VfxOverlayId,
+} from '../../types/studio';
 import { LayersPanel } from './LayersPanel';
 import { ScrubbableNumberInput } from './ScrubbableNumberInput';
 
@@ -67,6 +92,8 @@ const FRAME_OPTIONS: Array<{ id: FrameStyle; label: string }> = [
   { id: 'macos-dark', label: 'macOS Dark' },
   { id: 'macos-light', label: 'macOS Light' },
   { id: 'macos-autotint', label: 'macOS Auto-Tint' },
+  { id: 'arc-dark', label: 'Arc Browser Dark' },
+  { id: 'arc-light', label: 'Arc Browser Light' },
   { id: 'browser-minimal-dark', label: 'Browser Dark' },
   { id: 'browser-minimal-light', label: 'Browser Light' },
   { id: 'browser-full-dark', label: 'URL Bar Dark' },
@@ -76,6 +103,8 @@ const FRAME_OPTIONS: Array<{ id: FrameStyle; label: string }> = [
   { id: 'outline', label: 'Minimal Stroke' },
   { id: 'none', label: 'No Frame' },
 ];
+
+const FINISH_OPTIONS = Object.values(HARDWARE_FINISH_PALETTES);
 
 /** Physical device chassis presets derived from `DEVICE_FRAME_SPECS`. */
 const DEVICE_OPTIONS = Object.values(DEVICE_FRAME_SPECS).filter(Boolean);
@@ -119,15 +148,55 @@ export function RightInspector({
   const updateDoc = useStudioStore((s) => s.updateDoc);
   const updateActiveSubject = useStudioStore((s) => s.updateActiveSubject);
   const applyPlatformPreset = useStudioStore((s) => s.applyPlatformPreset);
+  const applyLookRecipe = useStudioStore((s) => s.applyLookRecipe);
+  const applyBrandKit = useStudioStore((s) => s.applyBrandKit);
   const resetDocument = useStudioStore((s) => s.resetDocument);
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [galleryFilter, setGalleryFilter] = useState<'all' | 'mesh' | 'gradient' | 'solid' | 'pattern' | 'wallpaper'>('all');
+  const [showAllLooks, setShowAllLooks] = useState(false);
+  const [brandKits, setBrandKits] = useState<BrandKit[]>(() => loadBrandKits());
+  const [savingKit, setSavingKit] = useState(false);
+  const [kitName, setKitName] = useState('');
+  const [kitHandle, setKitHandle] = useState('');
 
   // Resolve active subject (Multi-Screen mode allows selecting individual slots).
   const activeSubject =
     doc.subjects.find((s) => s.id === doc.ui.activeSubjectId) ?? doc.subjects[0]!;
   const currentPreset = findPlatformPreset(doc.canvas.presetId);
+  const liveLayout = computeSubjectLayout(activeSubject, doc, 1);
+  const isAutoCanvas = doc.canvas.presetId === 'auto';
+  const visibleLooks = showAllLooks ? LOOK_RECIPES : LOOK_RECIPES.slice(0, 6);
+  const headerCfg: HeaderOverlayConfig = doc.header ?? {
+    enabled: false,
+    layout: 'top',
+    eyebrow: '',
+    headline: '',
+    subtitle: '',
+    align: 'center',
+    fontScale: 1,
+    colorMode: 'auto',
+  };
+
+  const patchHeader = (patch: Partial<HeaderOverlayConfig>) =>
+    updateDoc((d) => {
+      d.header = { ...(d.header ?? headerCfg), ...patch };
+    });
+
+  const handleSaveBrandKit = () => {
+    const kit = createBrandKitFromDocument(doc, kitName || 'My Brand Kit', kitHandle);
+    const next = [kit, ...brandKits].slice(0, 24);
+    setBrandKits(next);
+    saveBrandKits(next);
+    setKitName('');
+    setSavingKit(false);
+  };
+
+  const handleDeleteBrandKit = (id: string) => {
+    const next = brandKits.filter((k) => k.id !== id);
+    setBrandKits(next);
+    saveBrandKits(next);
+  };
   const activeTab = doc.ui.inspectorTab;
   const activePresetDef = ALL_STYLE_PRESETS.find((p) => p.id === doc.background.presetId);
   const filteredGalleryPresets =
@@ -220,6 +289,56 @@ export function RightInspector({
       <div className={`${mobileOpen ? 'block' : 'hidden lg:block'} flex-1 space-y-4 overflow-y-auto p-3 text-xs`}>
         {activeTab === 'background' && (
           <>
+            {/* One-Click Full Look Recipes (Backdrop + Chrome + Shadow + 3D Tilt) */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  <Wand2 className="h-3 w-3" style={{ color: 'var(--accent-primary)' }} />
+                  Quick Look Recipes
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAllLooks((v) => !v)}
+                  className="text-[10px] font-medium hover:underline"
+                  style={{ color: 'var(--accent-primary)' }}
+                >
+                  {showAllLooks ? 'Show 6' : `All ${LOOK_RECIPES.length}`}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {visibleLooks.map((look) => {
+                  const selected = doc.ui.activeLookId === look.id;
+                  return (
+                    <button
+                      key={look.id}
+                      type="button"
+                      onClick={() => applyLookRecipe(look.id)}
+                      className="studio-focus flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:opacity-95"
+                      style={{
+                        backgroundColor: 'var(--surface-raised)',
+                        border: selected
+                          ? '1px solid var(--accent-primary)'
+                          : '1px solid var(--border-hairline)',
+                      }}
+                    >
+                      <span
+                        className="h-6 w-6 shrink-0 rounded-md border border-white/15"
+                        style={{ background: look.swatchCss }}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {look.name}
+                        </span>
+                        <span className="block truncate text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                          {look.subtitle}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex gap-1.5">
               <button
                 type="button"
@@ -246,6 +365,117 @@ export function RightInspector({
                 <Shuffle className="h-3.5 w-3.5" />
                 <span>Shuffle</span>
               </button>
+            </div>
+
+            {/* Client-Side Saved Brand Kits */}
+            <div className="rounded-lg border p-2" style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--surface-canvas)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  <Bookmark className="h-3 w-3" style={{ color: 'var(--accent-primary)' }} />
+                  Brand Kits ({brandKits.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSavingKit((v) => !v)}
+                  className="inline-flex items-center gap-0.5 text-[10px] font-medium hover:underline"
+                  style={{ color: 'var(--accent-primary)' }}
+                >
+                  <Plus className="h-3 w-3" />
+                  {savingKit ? 'Cancel' : 'Save Current'}
+                </button>
+              </div>
+              {savingKit && (
+                <div className="mt-2 space-y-1.5">
+                  <input
+                    id="studio-brand-kit-name"
+                    name="brandKitName"
+                    type="text"
+                    placeholder="Kit name (e.g. Acme Dark)"
+                    value={kitName}
+                    onChange={(e) => setKitName(e.target.value)}
+                    aria-label="Brand kit name"
+                    className="studio-focus h-7 w-full rounded px-2 text-[11px]"
+                    style={{
+                      backgroundColor: 'var(--surface-raised)',
+                      border: '1px solid var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      id="studio-brand-kit-handle"
+                      name="brandKitHandle"
+                      type="text"
+                      placeholder="Handle (optional, e.g. @acme)"
+                      value={kitHandle}
+                      onChange={(e) => setKitHandle(e.target.value)}
+                      aria-label="Brand kit corner signature handle"
+                      className="studio-focus h-7 min-w-0 flex-1 rounded px-2 text-[11px]"
+                      style={{
+                        backgroundColor: 'var(--surface-raised)',
+                        border: '1px solid var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveBrandKit}
+                      className="studio-focus h-7 rounded px-2.5 text-[11px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--accent-primary)',
+                        color: 'var(--accent-foreground)',
+                      }}
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              )}
+              {brandKits.length > 0 ? (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {brandKits.map((kit) => (
+                    <div
+                      key={kit.id}
+                      className="inline-flex items-center rounded-md border"
+                      style={{
+                        backgroundColor: 'var(--surface-raised)',
+                        borderColor: 'var(--border-hairline)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => applyBrandKit(kit)}
+                        title={`Apply ${kit.name}${kit.brandHandle ? ` (${kit.brandHandle})` : ''}`}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 text-[10px] font-medium"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <span
+                          className="h-3 w-3 rounded-full border border-white/20"
+                          style={{
+                            background: `linear-gradient(135deg, ${kit.primaryColor}, ${kit.secondaryColor})`,
+                          }}
+                        />
+                        <span className="max-w-[95px] truncate">{kit.name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBrandKit(kit.id)}
+                        aria-label={`Delete ${kit.name}`}
+                        className="px-1 py-1 opacity-60 hover:opacity-100"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <Trash2 className="h-2.5 w-2.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                !savingKit && (
+                  <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    Save your gradient, frame, radius, and handle locally for instant reuse.
+                  </p>
+                )
+              )}
             </div>
 
             {/* Median-Cut Palette Extraction Swatches */}
@@ -493,6 +723,76 @@ export function RightInspector({
                   })
                 }
               />
+
+              {/* Floor Mirror Reflection & Atmospheric Stage VFX */}
+              <div className="space-y-2 border-t pt-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+                <label className="flex items-center justify-between text-[11px]">
+                  <span style={{ color: 'var(--text-secondary)' }}>Soft Floor Mirror Reflection</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(doc.background.floorReflection)}
+                    onChange={(e) =>
+                      updateDoc((d) => {
+                        d.background.floorReflection = e.target.checked;
+                      })
+                    }
+                  />
+                </label>
+
+                <div>
+                  <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Lighting &amp; Stage VFX
+                  </span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'none', label: 'Clean' },
+                        { id: 'light-leak', label: 'Light Leak' },
+                        { id: 'spotlight-beam', label: 'Spotlight' },
+                        { id: 'floor-grid', label: 'Floor Grid' },
+                        { id: 'halftone', label: 'Halftone' },
+                      ] as Array<{ id: VfxOverlayId; label: string }>
+                    ).map((fx) => {
+                      const active = (doc.background.vfxOverlay ?? 'none') === fx.id;
+                      return (
+                        <button
+                          key={fx.id}
+                          type="button"
+                          onClick={() =>
+                            updateDoc((d) => {
+                              d.background.vfxOverlay = fx.id;
+                            })
+                          }
+                          className="studio-focus h-6 rounded px-1 text-[10px] font-medium"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                            border: '1px solid var(--border-hairline)',
+                            color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {fx.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {doc.background.vfxOverlay && doc.background.vfxOverlay !== 'none' && (
+                  <ScrubbableNumberInput
+                    label="FX Intensity"
+                    value={Math.round((doc.background.vfxIntensity ?? 0.65) * 100)}
+                    min={10}
+                    max={100}
+                    unit="%"
+                    defaultValue={65}
+                    onChange={(v) =>
+                      updateDoc((d) => {
+                        d.background.vfxIntensity = v / 100;
+                      })
+                    }
+                  />
+                )}
+              </div>
             </div>
           </>
         )}
@@ -564,6 +864,34 @@ export function RightInspector({
                   );
                 })}
               </div>
+
+              {isHardwareDeviceFrame(activeSubject.frameStyle) && (
+                <div className="mt-2.5">
+                  <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    Metallic Chassis Finish
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {FINISH_OPTIONS.map((fin: { id: HardwareFinishId; label: string; shellColor: string }) => {
+                      const active = (activeSubject.hardwareFinish ?? 'default') === fin.id;
+                      return (
+                        <button
+                          key={fin.id}
+                          type="button"
+                          title={fin.label}
+                          aria-label={`Hardware finish: ${fin.label}`}
+                          onClick={() => updateActiveSubject({ hardwareFinish: fin.id })}
+                          className="studio-focus h-6 flex-1 rounded-md border border-white/20 transition hover:scale-105"
+                          style={{
+                            backgroundColor: fin.shellColor,
+                            outline: active ? '2px solid var(--accent-primary)' : 'none',
+                            outlineOffset: '1px',
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {!isHardwareDeviceFrame(activeSubject.frameStyle) && activeSubject.frameStyle !== 'none' && (
@@ -810,6 +1138,51 @@ export function RightInspector({
                 </div>
               );
             })()}
+
+            {/* Progressive Edge Depth-of-Field Blur over screenshot boundary */}
+            <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+              <span className="block text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                Edge Depth Blur (Screenshot Focus)
+              </span>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'none', label: 'Off' },
+                    { id: 'bottom-up', label: 'Bottom' },
+                    { id: 'top-down', label: 'Top' },
+                    { id: 'radial', label: 'Radial' },
+                  ] as Array<{ id: ProgressiveBlurMode; label: string }>
+                ).map((bm) => {
+                  const active = (activeSubject.progressiveBlur ?? 'none') === bm.id;
+                  return (
+                    <button
+                      key={bm.id}
+                      type="button"
+                      onClick={() => updateActiveSubject({ progressiveBlur: bm.id })}
+                      className="studio-focus h-6 rounded text-[10px] font-medium"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                        border: '1px solid var(--border-hairline)',
+                        color: active ? 'var(--accent-foreground)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {bm.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {activeSubject.progressiveBlur && activeSubject.progressiveBlur !== 'none' && (
+                <ScrubbableNumberInput
+                  label="Blur Radius"
+                  value={activeSubject.progressiveBlurRadius ?? 10}
+                  min={2}
+                  max={24}
+                  unit="px"
+                  defaultValue={10}
+                  onChange={(v) => updateActiveSubject({ progressiveBlurRadius: v })}
+                />
+              )}
+            </div>
           </>
         )}
 
@@ -863,35 +1236,72 @@ export function RightInspector({
               <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
                 {currentPreset.note}
               </p>
+              <div
+                className="mt-1.5 flex items-center justify-between rounded px-2 py-1 text-[10px] font-medium"
+                style={{
+                  backgroundColor: 'var(--surface-canvas)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <span>Output (1×): {liveLayout.canvasWidth} × {liveLayout.canvasHeight} px</span>
+                <span style={{ color: 'var(--accent-primary)' }}>
+                  {isAutoCanvas ? 'Auto-Hug' : currentPreset.ratioLabel}
+                </span>
+              </div>
             </div>
 
             <div className="space-y-2.5 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
-              <ScrubbableNumberInput
-                label="Canvas Padding"
-                value={doc.canvas.padding}
-                min={0}
-                max={220}
-                unit="px"
-                defaultValue={64}
-                onChange={(v) =>
-                  updateDoc((d) => {
-                    d.canvas.padding = v;
-                  })
-                }
-              />
-              <ScrubbableNumberInput
-                label="Mockup Scale"
-                value={Math.round(activeSubject.position.scale * 100)}
-                min={35}
-                max={160}
-                unit="%"
-                defaultValue={100}
-                onChange={(v) =>
-                  updateActiveSubject({
-                    position: { ...activeSubject.position, scale: v / 100 },
-                  })
-                }
-              />
+              <div>
+                <ScrubbableNumberInput
+                  label={isAutoCanvas ? 'Outer Cushion' : 'Safe Frame Margin'}
+                  value={doc.canvas.padding}
+                  min={0}
+                  max={220}
+                  unit="px"
+                  defaultValue={64}
+                  onChange={(v) =>
+                    updateDoc((d) => {
+                      d.canvas.padding = v;
+                    })
+                  }
+                />
+                <p className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                  {isAutoCanvas
+                    ? 'Expands backdrop canvas evenly around the scaled mockup.'
+                    : 'Reserves outer breathing room inside the fixed aspect canvas.'}
+                </p>
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveSubject({
+                        position: { x: 0, y: 0, scale: 1 },
+                        rotationDeg: 0,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 text-[10px] font-medium hover:underline"
+                    style={{ color: 'var(--accent-primary)' }}
+                  >
+                    <Crosshair className="h-3 w-3" /> Center &amp; 100%
+                  </button>
+                </div>
+                <ScrubbableNumberInput
+                  label="Subject Zoom"
+                  value={Math.round(activeSubject.position.scale * 100)}
+                  min={35}
+                  max={160}
+                  unit="%"
+                  defaultValue={100}
+                  onChange={(v) =>
+                    updateActiveSubject({
+                      position: { ...activeSubject.position, scale: v / 100 },
+                    })
+                  }
+                />
+              </div>
               <ScrubbableNumberInput
                 label="2D Rotation"
                 value={activeSubject.rotationDeg}
@@ -901,6 +1311,180 @@ export function RightInspector({
                 defaultValue={0}
                 onChange={(v) => updateActiveSubject({ rotationDeg: v })}
               />
+            </div>
+
+            {/* Integrated Canvas Poster Headline Composer (reserves safe zone above/below/left) */}
+            <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={headerCfg.enabled}
+                    onChange={(e) => {
+                      const nextEnabled = e.target.checked;
+                      const needsSeed =
+                        nextEnabled &&
+                        !headerCfg.eyebrow &&
+                        !headerCfg.headline &&
+                        !headerCfg.subtitle;
+                      patchHeader({
+                        enabled: nextEnabled,
+                        ...(needsSeed
+                          ? {
+                              eyebrow: 'v3.0 Release',
+                              headline: 'Ship screenshots that stop scrolling.',
+                              subtitle: 'Zero watermarks · Studio contrast in 1 click',
+                            }
+                          : {}),
+                      });
+                    }}
+                  />
+                  <span>Poster Headline Band</span>
+                </label>
+                {headerCfg.enabled && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchHeader({
+                        eyebrow: 'v3.0 Release',
+                        headline: 'Ship screenshots that stop scrolling.',
+                        subtitle: 'Zero watermarks · Studio contrast in 1 click',
+                      })
+                    }
+                    className="text-[10px] hover:underline"
+                    style={{ color: 'var(--accent-primary)' }}
+                  >
+                    Demo Copy
+                  </button>
+                )}
+              </div>
+
+              {headerCfg.enabled && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'top', label: 'Top Header' },
+                        { id: 'bottom', label: 'Bottom Deck' },
+                        { id: 'split-left', label: 'Split Hero' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => patchHeader({ layout: opt.id })}
+                        className="studio-focus h-6 rounded text-[10px] font-medium"
+                        style={{
+                          backgroundColor:
+                            headerCfg.layout === opt.id ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                          color:
+                            headerCfg.layout === opt.id
+                              ? 'var(--accent-foreground)'
+                              : 'var(--text-secondary)',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <input
+                    id="studio-poster-eyebrow"
+                    name="posterEyebrow"
+                    type="text"
+                    placeholder="Eyebrow badge (optional, e.g. LAUNCHING V3)"
+                    value={headerCfg.eyebrow}
+                    onChange={(e) => patchHeader({ eyebrow: e.target.value })}
+                    aria-label="Poster eyebrow text"
+                    className="studio-focus h-7 w-full rounded px-2 text-[11px]"
+                    style={{
+                      backgroundColor: 'var(--surface-canvas)',
+                      border: '1px solid var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <input
+                    id="studio-poster-headline"
+                    name="posterHeadline"
+                    type="text"
+                    placeholder="Headline copy"
+                    value={headerCfg.headline}
+                    onChange={(e) => patchHeader({ headline: e.target.value })}
+                    aria-label="Poster headline text"
+                    className="studio-focus h-7 w-full rounded px-2 text-[11px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--surface-canvas)',
+                      border: '1px solid var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <input
+                    id="studio-poster-subtitle"
+                    name="posterSubtitle"
+                    type="text"
+                    placeholder="Subtitle / deck (optional)"
+                    value={headerCfg.subtitle}
+                    onChange={(e) => patchHeader({ subtitle: e.target.value })}
+                    aria-label="Poster subtitle text"
+                    className="studio-focus h-7 w-full rounded px-2 text-[11px]"
+                    style={{
+                      backgroundColor: 'var(--surface-canvas)',
+                      border: '1px solid var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-2 gap-1">
+                      {(['left', 'center'] as const).map((al) => (
+                        <button
+                          key={al}
+                          type="button"
+                          disabled={headerCfg.layout === 'split-left'}
+                          onClick={() => patchHeader({ align: al })}
+                          className="h-6 rounded text-[10px] capitalize disabled:opacity-40"
+                          style={{
+                            backgroundColor:
+                              headerCfg.align === al ? 'var(--surface-raised)' : 'transparent',
+                            border: '1px solid var(--border-hairline)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {al}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(['auto', 'light', 'dark'] as const).map((cm) => (
+                        <button
+                          key={cm}
+                          type="button"
+                          onClick={() => patchHeader({ colorMode: cm })}
+                          className="h-6 rounded text-[10px] capitalize"
+                          style={{
+                            backgroundColor:
+                              headerCfg.colorMode === cm ? 'var(--surface-raised)' : 'transparent',
+                            border: '1px solid var(--border-hairline)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {cm}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <ScrubbableNumberInput
+                    label="Text Scale"
+                    value={Math.round(headerCfg.fontScale * 100)}
+                    min={75}
+                    max={145}
+                    unit="%"
+                    defaultValue={100}
+                    onChange={(v) => patchHeader({ fontScale: v / 100 })}
+                  />
+                </div>
+              )}
             </div>
 
             {/* 9-Point Position Anchor Grid (normalized -0.9..+0.9 across free canvas margin) */}
@@ -1099,6 +1683,17 @@ export function RightInspector({
                 disabledHint="Adjust Tilt X or Tilt Y above 0° to see 3D lens perspective"
                 onChange={(v) => updateActiveSubject({ perspective: v })}
               />
+              <ScrubbableNumberInput
+                label="3D Chassis Thickness"
+                value={activeSubject.extrudeDepth ?? 10}
+                min={0}
+                max={24}
+                unit="px"
+                defaultValue={10}
+                disabled={activeSubject.tiltX === 0 && activeSubject.tiltY === 0}
+                disabledHint="Extruded metallic bezel edge renders when 3D Tilt X or Y is non-zero"
+                onChange={(v) => updateActiveSubject({ extrudeDepth: v })}
+              />
             </div>
           </>
         )}
@@ -1114,7 +1709,7 @@ export function RightInspector({
               </span>
 
               <label className="flex items-center justify-between text-[11px]">
-                <span style={{ color: 'var(--text-secondary)' }}>Opt-in corner watermark</span>
+                <span style={{ color: 'var(--text-secondary)' }}>Opt-in corner signature</span>
                 <input
                   type="checkbox"
                   checked={doc.canvas.optInWatermark}
@@ -1125,6 +1720,28 @@ export function RightInspector({
                   }
                 />
               </label>
+
+              {doc.canvas.optInWatermark && (
+                <input
+                  id="studio-brand-signature"
+                  name="brandSignature"
+                  type="text"
+                  value={doc.canvas.brandSignature ?? ''}
+                  onChange={(e) =>
+                    updateDoc((d) => {
+                      d.canvas.brandSignature = e.target.value;
+                    })
+                  }
+                  placeholder="distridash.com/tools or @yourhandle"
+                  aria-label="Corner signature label"
+                  className="studio-focus h-7 w-full rounded px-2 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--surface-canvas)',
+                    border: '1px solid var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              )}
 
               <button
                 type="button"

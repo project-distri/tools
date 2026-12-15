@@ -33,12 +33,15 @@ import type {
   AnnotationToolId,
   AppMode,
   BatchItemConfig,
+  BrandKit,
+  HeaderOverlayConfig,
   MockupSubject,
   StudioDocumentState,
   UiThemePreference,
 } from '../types/studio';
 import { decodeStyleFromHash, loadPersistedDocument } from './persistence';
-import { MESH_PRESETS } from './presets/styles';
+import { getStylePresetById, MESH_PRESETS } from './presets/styles';
+import { getLookRecipeById } from './presets/looks';
 import { findPlatformPreset } from './presets/platforms';
 import { getInitialHashFromContext, getInitialEmbedTheme, isEmbedMode } from '../../../shared/embed';
 
@@ -95,6 +98,10 @@ export function createDefaultSubject(overrides: Partial<MockupSubject> = {}): Mo
     urlBarText: overrides.urlBarText ?? 'distridash.com/dashboard',
     windowTitle: overrides.windowTitle ?? 'DistriDash Studio',
     windowsSearchBar: overrides.windowsSearchBar ?? false,
+    hardwareFinish: overrides.hardwareFinish ?? 'default',
+    extrudeDepth: overrides.extrudeDepth ?? 10,
+    progressiveBlur: overrides.progressiveBlur ?? 'none',
+    progressiveBlurRadius: overrides.progressiveBlurRadius ?? 10,
   };
 }
 
@@ -104,6 +111,20 @@ function normalizeDefaultSubject(subject: MockupSubject): MockupSubject {
   return {
     ...subject,
     crop: { x: 0, y: 0, w: 1, h: 1 },
+  };
+}
+
+/** Creates fresh disabled poster header defaults matching studio dark/light contrast. */
+export function createDefaultHeaderConfig(): HeaderOverlayConfig {
+  return {
+    enabled: false,
+    layout: 'top',
+    eyebrow: '',
+    headline: '',
+    subtitle: '',
+    align: 'center',
+    fontScale: 1,
+    colorMode: 'auto',
   };
 }
 
@@ -122,6 +143,7 @@ export function createInitialDocumentState(): StudioDocumentState {
       padding: 64,
       showSafeZones: false,
       optInWatermark: false,
+      brandSignature: '',
     },
     background: {
       mode: 'mesh',
@@ -147,6 +169,9 @@ export function createInitialDocumentState(): StudioDocumentState {
       imageBlur: 0,
       grainOpacity: 0.08,
       vignetteOpacity: 0,
+      vfxOverlay: 'none',
+      vfxIntensity: 0.65,
+      floorReflection: false,
     },
     shadow: {
       preset: 'spread',
@@ -181,6 +206,7 @@ export function createInitialDocumentState(): StudioDocumentState {
       zoomEvents: [],
     },
     batchItems: [],
+    header: createDefaultHeaderConfig(),
     exportPrefs: {
       format: 'png',
       scale: 2,
@@ -213,6 +239,7 @@ function hydrateInitialDocument(): StudioDocumentState {
       shadow: { ...base.shadow, ...(saved.shadow ?? {}) },
       codeBlock: { ...base.codeBlock, ...(saved.codeBlock ?? {}) },
       motion: { ...base.motion, ...(saved.motion ?? {}) },
+      header: { ...createDefaultHeaderConfig(), ...(saved.header ?? {}) },
       exportPrefs: { ...base.exportPrefs, ...(saved.exportPrefs ?? {}) },
       subjects:
         Array.isArray(saved.subjects) && saved.subjects.length > 0
@@ -280,6 +307,10 @@ export interface UiEphemeralState {
   isExporting: boolean;
   isOcrRunning: boolean;
   ocrStatusText: string | null;
+  /** Latest local OCR text extracted from active screenshot, seeded into X Alt Text Helper. */
+  extractedOcrText: string;
+  /** ID of the last applied curated Look Recipe, cleared on custom overrides/reset. */
+  activeLookId: string | null;
   lastSavedToast: { visible: boolean; headline: string } | null;
   peakToastConsumed: boolean;
   /** Runtime check from `detectNativeWebpEncoding()` (false on older Safari -> triggers WASM WebP). */
@@ -308,6 +339,10 @@ export interface StudioStore extends StudioDocumentState {
   duplicateLayer: (id: string) => void;
   updateActiveSubject: (patch: Partial<MockupSubject>) => void;
   applyPlatformPreset: (presetId: string) => void;
+  /** Applies a full-composition Look Recipe (backdrop, chrome, border, radius, shadow, 3D tilt). */
+  applyLookRecipe: (recipeId: string) => void;
+  /** Applies a saved client-side Brand Kit palette, chrome style, shadow, and corner signature. */
+  applyBrandKit: (kit: BrandKit) => void;
   addBatchItems: (items: BatchItemConfig[]) => void;
   updateBatchItem: (id: string, patch: Partial<BatchItemConfig>) => void;
   removeBatchItem: (id: string) => void;
@@ -330,6 +365,27 @@ function getInitialUiTheme(): UiThemePreference {
     }
   }
   return 'dark';
+}
+
+/** Applies a platform preset's dimensions, alpha rules, and byte ceiling inside an Immer draft. */
+function applyPlatformPresetToDraft(draft: StudioDocumentState, presetId: string): void {
+  const preset = findPlatformPreset(presetId);
+  draft.canvas.presetId = preset.id;
+  draft.canvas.width = preset.width;
+  draft.canvas.height = preset.height;
+  // Enforce opaque 24-bit RGB output when switching to App Store / Google Play presets
+  if (preset.requireNoAlpha) {
+    draft.exportPrefs.noAlpha24Bit = true;
+    draft.exportPrefs.transparentBackground = false;
+    if (draft.background.mode === 'transparent') {
+      draft.background.mode = 'mesh';
+    }
+  } else {
+    draft.exportPrefs.noAlpha24Bit = false;
+  }
+  if (preset.maxRecommendedBytes) {
+    draft.exportPrefs.targetMaxBytes = preset.maxRecommendedBytes;
+  }
 }
 
 const initialDoc = hydrateInitialDocument();
@@ -355,6 +411,8 @@ export const useStudioStore = create<StudioStore>()(
         isExporting: false,
         isOcrRunning: false,
         ocrStatusText: null,
+        extractedOcrText: '',
+        activeLookId: null,
         lastSavedToast: null,
         peakToastConsumed: false,
         webpNativeSupported: true,
@@ -506,23 +564,65 @@ export const useStudioStore = create<StudioStore>()(
 
       applyPlatformPreset: (presetId) =>
         set((draft) => {
-          const preset = findPlatformPreset(presetId);
-          draft.canvas.presetId = preset.id;
-          draft.canvas.width = preset.width;
-          draft.canvas.height = preset.height;
-          // Enforce opaque 24-bit RGB output when switching to App Store / Google Play presets
-          if (preset.requireNoAlpha) {
-            draft.exportPrefs.noAlpha24Bit = true;
-            draft.exportPrefs.transparentBackground = false;
-            if (draft.background.mode === 'transparent') {
-              draft.background.mode = 'mesh';
+          applyPlatformPresetToDraft(draft, presetId);
+        }),
+
+      applyLookRecipe: (recipeId) =>
+        set((draft) => {
+          const recipe = getLookRecipeById(recipeId);
+          const style = getStylePresetById(recipe.backgroundPresetId);
+          Object.assign(draft.background, style.patch);
+          if (recipe.backgroundPatch) {
+            Object.assign(draft.background, recipe.backgroundPatch);
+          }
+          draft.background.presetId = style.id;
+          draft.exportPrefs.transparentBackground = draft.background.mode === 'transparent';
+
+          Object.assign(draft.shadow, recipe.shadow);
+          if (typeof recipe.padding === 'number') {
+            draft.canvas.padding = recipe.padding;
+          }
+          if (recipe.recommendedPresetId) {
+            applyPlatformPresetToDraft(draft, recipe.recommendedPresetId);
+          }
+
+          const idx = draft.subjects.findIndex((s) => s.id === draft.ui.activeSubjectId);
+          const target = draft.subjects[idx >= 0 ? idx : 0];
+          if (target) {
+            target.frameStyle = recipe.frameStyle;
+            if (recipe.trafficLights) target.trafficLights = recipe.trafficLights;
+            target.borderTreatment = recipe.borderTreatment;
+            target.borderWidth = recipe.borderWidth;
+            target.outerRadius = recipe.outerRadius;
+            if (typeof recipe.concentricLock === 'boolean') {
+              target.concentricLock = recipe.concentricLock;
             }
-          } else {
-            draft.exportPrefs.noAlpha24Bit = false;
+            target.tiltX = recipe.tiltX;
+            target.tiltY = recipe.tiltY;
+            target.screenGlare = recipe.screenGlare;
           }
-          if (preset.maxRecommendedBytes) {
-            draft.exportPrefs.targetMaxBytes = preset.maxRecommendedBytes;
+          draft.ui.activeLookId = recipe.id;
+        }),
+
+      applyBrandKit: (kit) =>
+        set((draft) => {
+          Object.assign(draft.background, kit.background, {
+            linearStops: kit.background.linearStops.map((s) => ({ ...s })),
+            meshPoints: kit.background.meshPoints.map((p) => ({ ...p })),
+          });
+          draft.exportPrefs.transparentBackground = draft.background.mode === 'transparent';
+          Object.assign(draft.shadow, kit.shadow);
+          if (kit.brandHandle) {
+            draft.canvas.brandSignature = kit.brandHandle;
           }
+          const idx = draft.subjects.findIndex((s) => s.id === draft.ui.activeSubjectId);
+          const target = draft.subjects[idx >= 0 ? idx : 0];
+          if (target) {
+            target.frameStyle = kit.frameStyle;
+            target.borderTreatment = kit.borderTreatment;
+            target.outerRadius = kit.outerRadius;
+          }
+          draft.ui.activeLookId = null;
         }),
 
       addBatchItems: (items) =>
@@ -555,9 +655,13 @@ export const useStudioStore = create<StudioStore>()(
           draft.shadow = fresh.shadow;
           draft.subjects = fresh.subjects;
           draft.multiLayout = fresh.multiLayout;
+          draft.header = fresh.header;
+          draft.canvas.brandSignature = '';
           draft.layers = [];
           draft.ui.selectedLayerIds = [];
           draft.ui.isCropping = false;
+          draft.ui.extractedOcrText = '';
+          draft.ui.activeLookId = null;
           draft.ui.activeSubjectId = fresh.subjects[0]!.id;
         }),
     })),
@@ -576,6 +680,7 @@ export const useStudioStore = create<StudioStore>()(
         codeBlock: state.codeBlock,
         motion: state.motion,
         batchItems: state.batchItems,
+        header: state.header,
         exportPrefs: state.exportPrefs,
       }),
       // Shallow reference comparison across document slices exploits Immer structural sharing
@@ -590,6 +695,7 @@ export const useStudioStore = create<StudioStore>()(
         past.codeBlock === current.codeBlock &&
         past.motion === current.motion &&
         past.batchItems === current.batchItems &&
+        past.header === current.header &&
         past.exportPrefs === current.exportPrefs,
     }
   )

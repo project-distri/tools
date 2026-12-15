@@ -17,7 +17,8 @@
  * - `id="studio-code-textarea"` is an editable `<textarea>`, so global hotkeys in `App.tsx`
  *   skip it automatically via `isEditableOrSelectionActive`.
  */
-import { Code2, Download, ShieldAlert } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, ChevronUp, Code2, Download, ShieldAlert } from 'lucide-react';
 import { CODE_LANGUAGES, CODE_THEMES } from '../engine/codeRenderer';
 import { useStudioStore } from '../state/store';
 
@@ -54,6 +55,7 @@ export function CodeEditorDrawer({
 }: CodeEditorDrawerProps) {
   const codeBlock = useStudioStore((s) => s.codeBlock);
   const updateDoc = useStudioStore((s) => s.updateDoc);
+  const [editorExpanded, setEditorExpanded] = useState(true);
 
   return (
     <div
@@ -219,6 +221,26 @@ export function CodeEditorDrawer({
         }}
       />
 
+      <input
+        id="studio-code-diff-removed"
+        name="codeDiffRemoved"
+        type="text"
+        defaultValue={codeBlock.diffRemovedLines.join(',')}
+        onBlur={(e) =>
+          updateDoc((d) => {
+            d.codeBlock.diffRemovedLines = parseLineList(e.target.value);
+          })
+        }
+        placeholder="-Diff: 4,5"
+        title="Red diff removed lines (comma-separated)"
+        className="studio-focus h-7 w-24 rounded-md px-2 font-mono text-[11px]"
+        style={{
+          backgroundColor: 'var(--surface-raised)',
+          border: '1px solid var(--border-hairline)',
+          color: 'var(--status-danger)',
+        }}
+      />
+
       {/* Token-level regex secret masking & crisp vector SVG export */}
       <button
         type="button"
@@ -250,28 +272,44 @@ export function CodeEditorDrawer({
         <span>Vector SVG</span>
       </button>
 
-      {/* Full-width multi-line code snippet editor */}
-      <div className="w-full pt-1">
-        <textarea
-          value={codeBlock.code}
-          onChange={(e) =>
-            updateDoc((d) => {
-              d.codeBlock.code = e.target.value;
-            })
-          }
-          id="studio-code-textarea"
-          name="codeSource"
-          rows={3}
-          spellCheck={false}
-          aria-label="Source code snippet"
-          className="studio-focus w-full resize-y rounded-lg p-2 font-mono text-[11px] leading-relaxed"
-          style={{
-            backgroundColor: 'var(--surface-canvas)',
-            border: '1px solid var(--border-hairline)',
-            color: 'var(--text-primary)',
-          }}
-        />
-      </div>
+      <button
+        type="button"
+        onClick={() => setEditorExpanded((v) => !v)}
+        className="studio-focus ml-auto inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium"
+        style={{
+          backgroundColor: 'var(--surface-raised)',
+          border: '1px solid var(--border-hairline)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        {editorExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        <span>{editorExpanded ? 'Collapse Editor' : 'Edit Code'}</span>
+      </button>
+
+      {/* Collapsible full-width multi-line code snippet editor */}
+      {editorExpanded && (
+        <div className="w-full pt-1">
+          <textarea
+            value={codeBlock.code}
+            onChange={(e) =>
+              updateDoc((d) => {
+                d.codeBlock.code = e.target.value;
+              })
+            }
+            id="studio-code-textarea"
+            name="codeSource"
+            rows={4}
+            spellCheck={false}
+            aria-label="Source code snippet"
+            className="studio-focus w-full resize-y rounded-lg p-2 font-mono text-[11px] leading-relaxed"
+            style={{
+              backgroundColor: 'var(--surface-canvas)',
+              border: '1px solid var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }

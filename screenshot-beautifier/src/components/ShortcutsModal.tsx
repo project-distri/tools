@@ -21,6 +21,7 @@ const SHORTCUTS = [
   { keys: '⌘K / Ctrl+K', desc: 'Open Quick Command Palette' },
   { keys: '⌘Z / ⌘⇧Z', desc: 'Undo / Redo (up to 100 atomic steps)' },
   { keys: 'V / A / H / P', desc: 'Tools: Select, Arrow, Spotlight, Irreversible Redact' },
+  { keys: 'M / D / B', desc: 'Tools: Highlighter Marker (Shift = straight), Freehand Pen, Speech Bubble' },
   { keys: 'T / Z / R / O / N', desc: 'Tools: Text, Zoom Loupe, Rect, Ellipse, Step Badge' },
   { keys: 'S', desc: 'Shuffle curated backdrop preset' },
   { keys: 'Arrow Keys', desc: 'Nudge selected layer 1px (Shift = 10px)' },

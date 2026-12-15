@@ -20,6 +20,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Command, Search } from 'lucide-react';
 import { PLATFORM_PRESETS } from '../state/presets/platforms';
+import { LOOK_RECIPES } from '../state/presets/looks';
 import { ALL_STYLE_PRESETS } from '../state/presets/styles';
 import type { AnnotationToolId, AppMode, FrameStyle } from '../types/studio';
 
@@ -49,6 +50,8 @@ interface CommandPaletteProps {
   onSelectTool: (tool: AnnotationToolId) => void;
   /** Applies a curated backdrop preset ID (`ALL_STYLE_PRESETS`). */
   onApplyStylePreset: (presetId: string) => void;
+  /** Applies a full-composition curated Look Recipe ID (`LOOK_RECIPES`). */
+  onApplyLookRecipe: (recipeId: string) => void;
   /** Applies a canvas platform dimension preset (`PLATFORM_PRESETS`). */
   onApplyPlatformPreset: (presetId: string) => void;
   /** Changes active subject's window/device frame style. */
@@ -76,6 +79,7 @@ export function CommandPalette({
   onSwitchMode,
   onSelectTool,
   onApplyStylePreset,
+  onApplyLookRecipe,
   onApplyPlatformPreset,
   onSetFrameStyle,
   onRunAutoBalance,
@@ -111,15 +115,30 @@ export function CommandPalette({
       { id: 'mode-motion', label: 'Switch Mode: Motion & Screen Video', group: 'Modes', run: () => onSwitchMode('motion') },
       { id: 'mode-batch', label: 'Switch Mode: Batch Queue ZIP', group: 'Modes', run: () => onSwitchMode('batch') },
       { id: 'tool-arrow', label: 'Tool: Curved Arrow', group: 'Annotate', shortcut: 'A', run: () => onSelectTool('arrow') },
+      { id: 'tool-highlighter', label: 'Tool: Marker Highlighter', group: 'Annotate', shortcut: 'M', run: () => onSelectTool('highlighter') },
+      { id: 'tool-pen', label: 'Tool: Freehand Pen', group: 'Annotate', shortcut: 'D', run: () => onSelectTool('pen') },
+      { id: 'tool-callout', label: 'Tool: Speech Bubble Callout', group: 'Annotate', shortcut: 'B', run: () => onSelectTool('callout') },
       { id: 'tool-spotlight', label: 'Tool: Spotlight Dimmer', group: 'Annotate', shortcut: 'H', run: () => onSelectTool('spotlight') },
       { id: 'tool-redact', label: 'Tool: Irreversible Redact', group: 'Annotate', shortcut: 'P', run: () => onSelectTool('redact') },
       { id: 'tool-text', label: 'Tool: Text Label', group: 'Annotate', shortcut: 'T', run: () => onSelectTool('text') },
       { id: 'tool-loupe', label: 'Tool: Zoom Loupe', group: 'Annotate', shortcut: 'Z', run: () => onSelectTool('loupe') },
       { id: 'frame-mac-auto', label: 'Frame: macOS Auto-Tint', group: 'Frames', run: () => onSetFrameStyle('macos-autotint') },
+      { id: 'frame-arc-dark', label: 'Frame: Arc Browser Dark', group: 'Frames', run: () => onSetFrameStyle('arc-dark') },
       { id: 'frame-win', label: 'Frame: Windows 11 Fluent', group: 'Frames', run: () => onSetFrameStyle('windows11-dark') },
       { id: 'frame-iphone', label: 'Frame: iPhone 17 Pro', group: 'Frames', run: () => onSetFrameStyle('device-iphone-17-pro') },
       { id: 'frame-macbook', label: 'Frame: MacBook Pro 14"', group: 'Frames', run: () => onSetFrameStyle('device-macbook-pro-14') },
+      { id: 'frame-studio', label: 'Frame: Apple Studio Display', group: 'Frames', run: () => onSetFrameStyle('device-studio-display') },
+      { id: 'frame-watch', label: 'Frame: Apple Watch Ultra', group: 'Frames', run: () => onSetFrameStyle('device-watch-ultra') },
     ];
+
+    for (const look of LOOK_RECIPES) {
+      list.push({
+        id: `look-${look.id}`,
+        label: `Look Recipe: ${look.name} (${look.subtitle})`,
+        group: 'Look Recipes',
+        run: () => onApplyLookRecipe(look.id),
+      });
+    }
 
     for (const p of PLATFORM_PRESETS) {
       list.push({
@@ -141,6 +160,7 @@ export function CommandPalette({
 
     return list;
   }, [
+    onApplyLookRecipe,
     onApplyPlatformPreset,
     onApplyStylePreset,
     onCopy,

@@ -25,7 +25,7 @@
  * - `seededUnitRandom` provides deterministic hash noise so frosted grain and mosaic
  *   tiles do not shimmer during interactive drags or multi-frame exports.
  */
-import type { AnnotationLayer } from '../types/studio';
+import type { AnnotationLayer, ProgressiveBlurMode } from '../types/studio';
 import { clampCrop, type SubjectRenderBox } from './geometry';
 
 type RedactLayer = Extract<AnnotationLayer, { type: 'redact' }>;
@@ -342,4 +342,96 @@ export function drawZoomLoupeLayer(
     ctx.stroke();
     ctx.restore();
   }
+}
+
+/**
+ * Returns normalized `[offset, alpha]` stops modeling progressive depth-of-field edge blur.
+ * Used cleanly by both `drawProgressiveEdgeBlur()` and headless unit tests.
+ */
+export function getProgressiveBlurAlphaMaskStops(
+  mode: ProgressiveBlurMode
+): Array<{ offset: number; alpha: number }> {
+  if (mode === 'bottom-up') {
+    return [
+      { offset: 0, alpha: 0 },
+      { offset: 0.56, alpha: 0 },
+      { offset: 0.82, alpha: 0.65 },
+      { offset: 1, alpha: 1 },
+    ];
+  }
+  if (mode === 'top-down') {
+    return [
+      { offset: 0, alpha: 1 },
+      { offset: 0.18, alpha: 0.65 },
+      { offset: 0.44, alpha: 0 },
+      { offset: 1, alpha: 0 },
+    ];
+  }
+  if (mode === 'radial') {
+    return [
+      { offset: 0, alpha: 0 },
+      { offset: 0.48, alpha: 0 },
+      { offset: 0.78, alpha: 0.62 },
+      { offset: 1, alpha: 1 },
+    ];
+  }
+  return [];
+}
+
+/**
+ * Renders a smooth depth-of-field progressive blur over edges (`top-down`, `bottom-up`, or `radial`)
+ * on an isolated scratch buffer so the sharp central UI remains unaffected.
+ */
+export function drawProgressiveEdgeBlur(
+  ctx: CanvasRenderingContext2D,
+  sourceImage: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  crop: { x: number; y: number; w: number; h: number },
+  box: SubjectRenderBox,
+  mode: ProgressiveBlurMode,
+  radiusPx = 10
+): void {
+  if (mode === 'none' || radiusPx <= 0.5 || typeof document === 'undefined') return;
+  const stops = getProgressiveBlurAlphaMaskStops(mode);
+  if (stops.length === 0) return;
+
+  const w = Math.max(1, Math.round(box.imageWidth));
+  const h = Math.max(1, Math.round(box.imageHeight));
+  const off = document.createElement('canvas');
+  off.width = w;
+  off.height = h;
+  const oCtx = off.getContext('2d');
+  if (!oCtx) return;
+
+  const safeCrop = clampCrop(crop);
+  oCtx.save();
+  oCtx.filter = `blur(${Math.max(2, Math.min(24, radiusPx))}px)`;
+  // Slightly overdraw by `radiusPx` inside clip bounds so blur kernels never fade dark at outer borders
+  const bleed = Math.round(radiusPx * 1.2);
+  oCtx.drawImage(
+    sourceImage,
+    safeCrop.x * srcW,
+    safeCrop.y * srcH,
+    safeCrop.w * srcW,
+    safeCrop.h * srcH,
+    -bleed,
+    -bleed,
+    w + bleed * 2,
+    h + bleed * 2
+  );
+  oCtx.restore();
+
+  oCtx.globalCompositeOperation = 'destination-in';
+  const mask =
+    mode === 'radial'
+      ? oCtx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.16, w * 0.5, h * 0.5, Math.hypot(w, h) * 0.52)
+      : oCtx.createLinearGradient(0, 0, 0, h);
+  for (const s of stops) {
+    mask.addColorStop(s.offset, `rgba(0, 0, 0, ${s.alpha})`);
+  }
+  oCtx.fillStyle = mask;
+  oCtx.fillRect(0, 0, w, h);
+
+  ctx.drawImage(off, box.imageX, box.imageY, box.imageWidth, box.imageHeight);
 }

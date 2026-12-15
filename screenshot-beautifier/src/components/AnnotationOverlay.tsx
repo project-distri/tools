@@ -48,8 +48,11 @@ import {
   computeBezierMidpoint,
   computeChordBezierControl,
   computeCurveOffsetFromMidpoint,
+  computeMagneticSnapBox,
+  computeSubjectSnapPosition,
   type SubjectRenderBox,
 } from '../engine/geometry';
+import { computeStrokeBoundingBox } from '../engine/renderer2d';
 import { measureWorstPixelWcagContrast } from '../engine/analysis';
 import { useStudioStore } from '../state/store';
 
@@ -73,6 +76,10 @@ interface AnnotationOverlayProps {
   isCropping: boolean;
   /** Ref to the live stage `<canvas>` sampled by `measureWorstPixelWcagContrast`. */
   displayCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  /** Quick Auto-Balance toggle surfaced in the floating selected-frame action pill. */
+  onToggleAutoBalance?: () => void;
+  /** Quick Copy PNG action surfaced in the floating selected-frame action pill. */
+  onQuickCopy?: () => void;
 }
 
 /** Quick-pick hex palette rendered in the floating contextual mini-toolbar. */
@@ -94,6 +101,20 @@ type DragState =
       kind: 'create-arrow';
       startNx: number;
       startNy: number;
+      layerId: string;
+      committedGesture: boolean;
+    }
+  | {
+      kind: 'draw-stroke';
+      tool: 'highlighter' | 'pen';
+      layerId: string;
+      startNx: number;
+      startNy: number;
+      points: Array<{ x: number; y: number }>;
+      committedGesture: boolean;
+    }
+  | {
+      kind: 'callout-tail';
       layerId: string;
       committedGesture: boolean;
     }
@@ -178,6 +199,8 @@ export function AnnotationOverlay({
   activeTool,
   isCropping,
   displayCanvasRef,
+  onToggleAutoBalance,
+  onQuickCopy,
 }: AnnotationOverlayProps) {
   const selectLayer = useStudioStore((s) => s.selectLayer);
   const addLayer = useStudioStore((s) => s.addLayer);
@@ -190,8 +213,18 @@ export function AnnotationOverlay({
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
-  const [snapGuides, setSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
+  const [frameSelected, setFrameSelected] = useState(false);
+  const [snapGuides, setSnapGuides] = useState<{ canvasX: number | null; canvasY: number | null }>({
+    canvasX: null,
+    canvasY: null,
+  });
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (activeTool !== 'select' || selectedLayerIds.length > 0 || isCropping) {
+      setFrameSelected(false);
+    }
+  }, [activeTool, selectedLayerIds.length, isCropping]);
 
   const primarySelectedId =
     selectedLayerIds.length === 1 ? selectedLayerIds[0] : null;
@@ -300,6 +333,54 @@ export function AnnotationOverlay({
         return;
       }
 
+      if (drag.kind === 'draw-stroke') {
+        const cx = Math.max(-0.05, Math.min(1.05, nx));
+        const cy = Math.max(-0.05, Math.min(1.05, ny));
+        let nextPts: Array<{ x: number; y: number }> = drag.points;
+        if (e.shiftKey) {
+          // Holding Shift draws crisp straight axis-locked highlighter/ink segments
+          const dx = cx - drag.startNx;
+          const dy = cy - drag.startNy;
+          const endPt =
+            Math.abs(dx) >= Math.abs(dy)
+              ? { x: cx, y: drag.startNy }
+              : { x: drag.startNx, y: cy };
+          nextPts = [{ x: drag.startNx, y: drag.startNy }, endPt];
+        } else {
+          const last = drag.points[drag.points.length - 1];
+          if (!last || Math.hypot(cx - last.x, cy - last.y) >= 0.007) {
+            nextPts = [...drag.points, { x: cx, y: cy }];
+          }
+        }
+        if (nextPts !== drag.points) {
+          setDrag((prev) =>
+            prev && prev.kind === 'draw-stroke'
+              ? {
+                  ...applyWithSingleUndoStep(prev, () => {
+                    updateLayer(drag.layerId, { points: nextPts });
+                  }),
+                  points: nextPts,
+                } as DragState
+              : prev
+          );
+        }
+        return;
+      }
+
+      if (drag.kind === 'callout-tail') {
+        setDrag((prev) =>
+          prev
+            ? applyWithSingleUndoStep(prev, () => {
+                updateLayer(drag.layerId, {
+                  tipX: Math.max(-0.05, Math.min(1.05, nx)),
+                  tipY: Math.max(-0.05, Math.min(1.05, ny)),
+                });
+              })
+            : null
+        );
+        return;
+      }
+
       if (drag.kind === 'create-box') {
         if (drag.tool === 'loupe') {
           // Drag distance from source point sets lens radius (`0.06..0.24`), while offsetting callout upper-right.
@@ -372,16 +453,39 @@ export function AnnotationOverlay({
                     targetX: snap.targetX + snapDx,
                     targetY: snap.targetY + snapDy,
                   });
-                } else {
-                  // Magnetic center snapping within 1.5% (`0.015`) of horizontal/vertical image centerlines.
-                  const centerX = snap.x + snap.w / 2 + snapDx;
-                  const centerY = snap.y + snap.h / 2 + snapDy;
-                  const nearX = Math.abs(centerX - 0.5) < 0.015;
-                  const nearY = Math.abs(centerY - 0.5) < 0.015;
-                  setSnapGuides({ x: nearX, y: nearY });
+                } else if (snap.type === 'highlighter' || snap.type === 'pen') {
                   updateLayer(snap.id, {
-                    x: nearX ? 0.5 - snap.w / 2 : snap.x + snapDx,
-                    y: nearY ? 0.5 - snap.h / 2 : snap.y + snapDy,
+                    points: snap.points.map((pt) => ({ x: pt.x + snapDx, y: pt.y + snapDy })),
+                  });
+                } else if (snap.type === 'callout') {
+                  updateLayer(snap.id, {
+                    x: snap.x + snapDx,
+                    y: snap.y + snapDy,
+                    tipX: snap.tipX + snapDx,
+                    tipY: snap.tipY + snapDy,
+                  });
+                } else {
+                  // Magnetic center & safe-margin snapping in normalized image coordinates.
+                  const snapped = computeMagneticSnapBox(
+                    snap.x + snapDx,
+                    snap.y + snapDy,
+                    snap.w,
+                    snap.h,
+                    0.016
+                  );
+                  setSnapGuides({
+                    canvasX:
+                      snapped.guideX !== null
+                        ? subjectBox.imageX + snapped.guideX * subjectBox.imageWidth
+                        : null,
+                    canvasY:
+                      snapped.guideY !== null
+                        ? subjectBox.imageY + snapped.guideY * subjectBox.imageHeight
+                        : null,
+                  });
+                  updateLayer(snap.id, {
+                    x: snapped.x,
+                    y: snapped.y,
                   });
                 }
               })
@@ -498,14 +602,15 @@ export function AnnotationOverlay({
         // Scale delta by 2.2 so dragging across the stage reaches [-1..+1] anchor extremes comfortably.
         const dxNorm = ((e.clientX - drag.startClientX) / Math.max(1, rect.width)) * 2.2;
         const dyNorm = ((e.clientY - drag.startClientY) / Math.max(1, rect.height)) * 2.2;
-        let nextX = Math.max(-1, Math.min(1, drag.origPosX + (e.shiftKey && Math.abs(dxNorm) < Math.abs(dyNorm) ? 0 : dxNorm)));
-        let nextY = Math.max(-1, Math.min(1, drag.origPosY + (e.shiftKey && Math.abs(dyNorm) <= Math.abs(dxNorm) ? 0 : dyNorm)));
-        // Magnetic deadzone around exact canvas center (0, 0) within ±0.03.
-        const snapX = Math.abs(nextX) < 0.03;
-        const snapY = Math.abs(nextY) < 0.03;
-        if (snapX) nextX = 0;
-        if (snapY) nextY = 0;
-        setSnapGuides({ x: snapX, y: snapY });
+        const rawX = drag.origPosX + (e.shiftKey && Math.abs(dxNorm) < Math.abs(dyNorm) ? 0 : dxNorm);
+        const rawY = drag.origPosY + (e.shiftKey && Math.abs(dyNorm) <= Math.abs(dxNorm) ? 0 : dyNorm);
+        const snapped = computeSubjectSnapPosition(rawX, rawY, 0.03);
+        const nextX = snapped.x;
+        const nextY = snapped.y;
+        setSnapGuides({
+          canvasX: snapped.snapX ? canvasWidth / 2 : null,
+          canvasY: snapped.snapY ? canvasHeight / 2 : null,
+        });
         setDrag((prev) =>
           prev
             ? applyWithSingleUndoStep(prev, () => {
@@ -551,7 +656,7 @@ export function AnnotationOverlay({
     const handlePointerUp = () => {
       useStudioStore.temporal.getState().resume();
       setDrag(null);
-      setSnapGuides({ x: false, y: false });
+      setSnapGuides({ canvasX: null, canvasY: null });
     };
 
     window.addEventListener('pointermove', handlePointerMove);
@@ -587,6 +692,7 @@ export function AnnotationOverlay({
         cy <= subjectBox.frameY + subjectBox.frameHeight
       ) {
         selectLayer(null);
+        setFrameSelected(true);
         setDrag({
           kind: 'move-subject',
           startClientX: e.clientX,
@@ -596,8 +702,64 @@ export function AnnotationOverlay({
           committedGesture: false,
         });
       } else {
+        setFrameSelected(false);
         selectLayer(null);
       }
+      return;
+    }
+
+    if (activeTool === 'highlighter' || activeTool === 'pen') {
+      const id = newLayerId();
+      const startPt = { x: Math.max(-0.05, Math.min(1.05, nx)), y: Math.max(-0.05, Math.min(1.05, ny)) };
+      addLayer({
+        id,
+        name: activeTool === 'highlighter' ? 'Highlighter' : 'Freehand Sketch',
+        type: activeTool,
+        zPlacement: 'above',
+        visible: true,
+        locked: false,
+        points: [startPt],
+        color: activeTool === 'highlighter' ? '#FACC15' : '#FF3B30',
+        strokeWidth: activeTool === 'highlighter' ? 24 : 5,
+        opacity: activeTool === 'highlighter' ? 0.38 : 1,
+      });
+      useStudioStore.temporal.getState().pause();
+      setDrag({
+        kind: 'draw-stroke',
+        tool: activeTool,
+        layerId: id,
+        startNx: startPt.x,
+        startNy: startPt.y,
+        points: [startPt],
+        committedGesture: true,
+      });
+      return;
+    }
+
+    if (activeTool === 'callout') {
+      const id = newLayerId();
+      const bx = Math.max(0.04, Math.min(0.72, nx - 0.12));
+      const by = Math.max(0.04, Math.min(0.76, ny - 0.14));
+      addLayer({
+        id,
+        name: 'Speech Callout',
+        type: 'callout',
+        zPlacement: 'above',
+        visible: true,
+        locked: false,
+        x: bx,
+        y: by,
+        w: 0.24,
+        h: 0.1,
+        tipX: nx,
+        tipY: ny,
+        text: 'Pro tip',
+        fontSize: 16,
+        color: '#09090B',
+        backgroundFill: '#FFFFFF',
+        radius: 14,
+      });
+      setEditingTextId(id);
       return;
     }
 
@@ -812,6 +974,10 @@ export function AnnotationOverlay({
     } else if (selectedLayer.type === 'loupe') {
       anchorX = selectedLayer.targetX;
       anchorY = selectedLayer.targetY - selectedLayer.radius;
+    } else if (selectedLayer.type === 'highlighter' || selectedLayer.type === 'pen') {
+      const b = computeStrokeBoundingBox(selectedLayer.points);
+      anchorX = b.x + b.w / 2;
+      anchorY = b.y;
     } else {
       anchorX = selectedLayer.x + selectedLayer.w / 2;
       anchorY = selectedLayer.y;
@@ -844,18 +1010,74 @@ export function AnnotationOverlay({
         cursor: activeTool === 'select' ? 'default' : 'crosshair',
       }}
     >
-      {/* Magnetic alignment centerlines during active drag */}
-      {snapGuides.x && (
+      {/* Magnetic alignment guide hairlines during active layer or subject drag */}
+      {snapGuides.canvasX !== null && (
         <div
-          className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px -translate-x-1/2"
-          style={{ backgroundColor: 'var(--accent-primary)' }}
+          className="pointer-events-none absolute top-0 bottom-0 w-px"
+          style={{
+            left: toPctX(snapGuides.canvasX),
+            backgroundColor: 'var(--accent-primary)',
+            boxShadow: '0 0 6px var(--accent-primary)',
+          }}
         />
       )}
-      {snapGuides.y && (
+      {snapGuides.canvasY !== null && (
         <div
-          className="pointer-events-none absolute right-0 left-0 top-1/2 h-px -translate-y-1/2"
-          style={{ backgroundColor: 'var(--accent-primary)' }}
+          className="pointer-events-none absolute right-0 left-0 h-px"
+          style={{
+            top: toPctY(snapGuides.canvasY),
+            backgroundColor: 'var(--accent-primary)',
+            boxShadow: '0 0 6px var(--accent-primary)',
+          }}
         />
+      )}
+
+      {/* Selected Frame Quick-Action Pill (Crop / Auto-Balance / Copy PNG) */}
+      {frameSelected && !drag && !selectedLayer && !editingTextId && !isCropping && activeTool === 'select' && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            left: toPctX(subjectBox.frameX + subjectBox.frameWidth / 2),
+            top: toPctY(Math.max(10, subjectBox.frameY - 38)),
+            transform: 'translate(-50%, 0)',
+            backgroundColor: 'var(--surface-popover)',
+            border: '1px solid var(--border-strong)',
+            color: 'var(--text-primary)',
+          }}
+          className="absolute z-30 flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium shadow-xl"
+        >
+          <button
+            type="button"
+            onClick={() => setUi({ isCropping: true })}
+            className="rounded-full px-2 py-0.5 hover:opacity-85"
+            style={{ backgroundColor: 'var(--surface-raised)' }}
+          >
+            Crop
+          </button>
+          {onToggleAutoBalance && (
+            <button
+              type="button"
+              onClick={onToggleAutoBalance}
+              className="rounded-full px-2 py-0.5 hover:opacity-85"
+              style={{
+                backgroundColor: subject.autoBalance ? 'var(--accent-primary)' : 'var(--surface-raised)',
+                color: subject.autoBalance ? 'var(--accent-foreground)' : 'var(--text-primary)',
+              }}
+            >
+              Auto-Balance
+            </button>
+          )}
+          {onQuickCopy && (
+            <button
+              type="button"
+              onClick={onQuickCopy}
+              className="rounded-full px-2 py-0.5 hover:opacity-85"
+              style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-foreground)' }}
+            >
+              Copy PNG
+            </button>
+          )}
+        </div>
       )}
 
       {/* Non-destructive Crop HUD */}
@@ -1181,7 +1403,44 @@ export function AnnotationOverlay({
               );
             }
 
-            // Box-based layers (spotlight, redact, text, rect, ellipse, step-badge, image)
+            if (layer.type === 'highlighter' || layer.type === 'pen') {
+              const b = computeStrokeBoundingBox(layer.points);
+              const bx = subjectBox.imageX + b.x * subjectBox.imageWidth;
+              const by = subjectBox.imageY + b.y * subjectBox.imageHeight;
+              const bw = Math.max(24, b.w * subjectBox.imageWidth);
+              const bh = Math.max(24, b.h * subjectBox.imageHeight);
+              return (
+                <g key={layer.id}>
+                  <rect
+                    x={bx - 6}
+                    y={by - 6}
+                    width={bw + 12}
+                    height={bh + 12}
+                    fill="transparent"
+                    stroke={isSelected ? '#4A9EFF' : 'transparent'}
+                    strokeWidth={2}
+                    strokeDasharray={isSelected ? '5 3' : undefined}
+                    style={{ cursor: layer.locked ? 'not-allowed' : 'move', pointerEvents: 'all' }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      selectLayer(layer.id, e.shiftKey);
+                      if (layer.locked) return;
+                      const { nx, ny } = toCanvasCoords(e.clientX, e.clientY);
+                      setDrag({
+                        kind: 'move-layer',
+                        layerId: layer.id,
+                        startNx: nx,
+                        startNy: ny,
+                        origSnapshot: JSON.parse(JSON.stringify(layer)),
+                        committedGesture: false,
+                      });
+                    }}
+                  />
+                </g>
+              );
+            }
+
+            // Box-based layers (spotlight, redact, text, callout, rect, ellipse, step-badge, image)
             const box =
               layer.type === 'spotlight'
                 ? layer.regions[0] ?? { x: 0.25, y: 0.25, w: 0.3, h: 0.2 }
@@ -1205,7 +1464,7 @@ export function AnnotationOverlay({
                   strokeDasharray={isSelected ? '5 3' : undefined}
                   style={{ cursor: layer.locked ? 'not-allowed' : 'move', pointerEvents: 'all' }}
                   onDoubleClick={(e) => {
-                    if (layer.type === 'text') {
+                    if (layer.type === 'text' || layer.type === 'callout') {
                       e.stopPropagation();
                       setEditingTextId(layer.id);
                     }
@@ -1225,6 +1484,25 @@ export function AnnotationOverlay({
                     });
                   }}
                 />
+                {isSelected && !layer.locked && layer.type === 'callout' && (
+                  <circle
+                    cx={subjectBox.imageX + layer.tipX * subjectBox.imageWidth}
+                    cy={subjectBox.imageY + layer.tipY * subjectBox.imageHeight}
+                    r={7}
+                    fill="#F59E0B"
+                    stroke="#FFFFFF"
+                    strokeWidth={2}
+                    style={{ cursor: 'grab', pointerEvents: 'all' }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setDrag({
+                        kind: 'callout-tail',
+                        layerId: layer.id,
+                        committedGesture: false,
+                      });
+                    }}
+                  />
+                )}
                 {isSelected && !layer.locked && layer.type !== 'step-badge' && (
                   <>
                     {(
@@ -1276,11 +1554,13 @@ export function AnnotationOverlay({
         </svg>
       )}
 
-      {/* Inline Text Editor overlay (Section 5.3 & 6.2 #5 Escape / Enter) */}
+      {/* Inline Text & Callout Editor overlay */}
       {editingTextId &&
         (() => {
-          const tLayer = layers.find((l) => l.id === editingTextId && l.type === 'text');
-          if (!tLayer || tLayer.type !== 'text') return null;
+          const tLayer = layers.find(
+            (l) => l.id === editingTextId && (l.type === 'text' || l.type === 'callout')
+          );
+          if (!tLayer || (tLayer.type !== 'text' && tLayer.type !== 'callout')) return null;
           return (
             <textarea
               ref={textAreaRef}
@@ -1597,6 +1877,51 @@ export function AnnotationOverlay({
             </div>
           )}
 
+          {/* Highlighter / Pen Stroke thickness */}
+          {(selectedLayer.type === 'highlighter' || selectedLayer.type === 'pen') && (
+            <select
+              value={selectedLayer.strokeWidth}
+              onChange={(e) => updateLayer(selectedLayer.id, { strokeWidth: Number(e.target.value) })}
+              aria-label="Brush stroke width"
+              className="h-6 rounded px-1 font-mono text-[11px]"
+              style={{ backgroundColor: 'var(--surface-raised)', color: 'var(--text-primary)' }}
+            >
+              {(selectedLayer.type === 'highlighter' ? [14, 24, 34, 48] : [2, 4, 7, 12]).map((w) => (
+                <option key={w} value={w}>
+                  {w}px
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Speech Bubble Callout controls */}
+          {selectedLayer.type === 'callout' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setEditingTextId(selectedLayer.id)}
+                className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                style={{ backgroundColor: 'var(--surface-raised)', color: 'var(--text-primary)' }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const isWhite = (selectedLayer.backgroundFill || '#FFFFFF').toUpperCase() === '#FFFFFF';
+                  updateLayer(selectedLayer.id, {
+                    backgroundFill: isWhite ? '#18181B' : '#FFFFFF',
+                    color: isWhite ? '#FFFFFF' : '#09090B',
+                  });
+                }}
+                className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                style={{ backgroundColor: 'var(--surface-raised)', color: 'var(--text-secondary)' }}
+              >
+                Invert
+              </button>
+            </>
+          )}
+
           {/* Shared Color Swatches where applicable */}
           {selectedLayer.type !== 'spotlight' && selectedLayer.type !== 'redact' && (
             <div className="flex items-center gap-0.5 px-1">
@@ -1611,6 +1936,8 @@ export function AnnotationOverlay({
                       updateLayer(selectedLayer.id, { color: hex, strokeColor: hex });
                     } else if (selectedLayer.type === 'step-badge') {
                       updateLayer(selectedLayer.id, { backgroundFill: hex });
+                    } else if (selectedLayer.type === 'callout') {
+                      updateLayer(selectedLayer.id, { backgroundFill: hex, color: '#FFFFFF' });
                     } else {
                       updateLayer(selectedLayer.id, { color: hex });
                     }
@@ -1625,6 +1952,9 @@ export function AnnotationOverlay({
 
           {/* Frame Tuck (Above/Below) + Duplicate + Delete */}
           {(selectedLayer.type === 'arrow' ||
+            selectedLayer.type === 'highlighter' ||
+            selectedLayer.type === 'pen' ||
+            selectedLayer.type === 'callout' ||
             selectedLayer.type === 'text' ||
             selectedLayer.type === 'rect' ||
             selectedLayer.type === 'ellipse' ||

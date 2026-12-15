@@ -18,7 +18,7 @@
  *   loop wraparound.
  */
 import { useState } from 'react';
-import { Download, Film, Pause, Play, Plus, X } from 'lucide-react';
+import { Download, Film, Pause, Play, Plus, Sparkles, X } from 'lucide-react';
 import type { LoadedAssetEntry } from '../engine/renderer2d';
 import type { MotionPresetId } from '../types/studio';
 import { exportMotionVideoOrGif } from '../workers/video.worker';
@@ -181,6 +181,31 @@ export function MotionTimeline({
           >
             Import Video Clip
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              updateDoc((d) => {
+                d.motion.preset = 'tilt-reveal';
+                d.motion.durationSec = 4;
+                d.motion.zoomEvents = [
+                  { id: `zoom-${Date.now()}-a`, timeSec: 0.7, durationSec: 1.4, x: 0.38, y: 0.42, scale: 1.45 },
+                  { id: `zoom-${Date.now()}-b`, timeSec: 2.3, durationSec: 1.4, x: 0.68, y: 0.62, scale: 1.5 },
+                ];
+              });
+              setUi({ motionPlaying: true, motionProgress: 0 });
+            }}
+            title="Apply curved 3D reveal + dual focus zoom pulses"
+            className="studio-focus inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium"
+            style={{
+              backgroundColor: 'var(--surface-raised)',
+              border: '1px solid var(--border-strong)',
+              color: 'var(--accent-primary)',
+            }}
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>Launch Choreography</span>
+          </button>
         </div>
 
         {/* Encoding progress percentage or format download actions */}
@@ -225,22 +250,45 @@ export function MotionTimeline({
           {doc.ui.motionPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
         </button>
 
-        {/* Scrubbing manually pauses rAF playback and sets normalized playhead position (0..1). */}
-        <input
-          type="range"
-          min={0}
-          max={1}
-          step={0.01}
-          value={doc.ui.motionProgress}
-          aria-label="Motion timeline playhead"
-          onChange={(e) => {
-            setUi({
-              motionPlaying: false,
-              motionProgress: Number(e.target.value),
-            });
-          }}
-          className="studio-slider max-w-xs"
-        />
+        {/* Scrubbing manually pauses rAF playback and sets normalized playhead position (0..1) + renders clickable keyframe pins. */}
+        <div className="relative flex min-w-[180px] flex-1 max-w-xs items-center">
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={doc.ui.motionProgress}
+            aria-label="Motion timeline playhead"
+            onChange={(e) => {
+              setUi({
+                motionPlaying: false,
+                motionProgress: Number(e.target.value),
+              });
+            }}
+            className="studio-slider w-full"
+          />
+          {doc.motion.zoomEvents.map((ev, i) => {
+            const pct = Math.max(2, Math.min(98, (ev.timeSec / Math.max(0.5, doc.motion.durationSec)) * 100));
+            return (
+              <button
+                key={ev.id}
+                type="button"
+                title={`Jump to Zoom #${i + 1} (${ev.timeSec.toFixed(1)}s)`}
+                onClick={() =>
+                  setUi({
+                    motionPlaying: false,
+                    motionProgress: Math.min(1, ev.timeSec / Math.max(0.5, doc.motion.durationSec)),
+                  })
+                }
+                className="absolute -top-1.5 h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-white shadow"
+                style={{
+                  left: `${pct}%`,
+                  backgroundColor: 'var(--accent-primary)',
+                }}
+              />
+            );
+          })}
+        </div>
 
         <span className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
           {(doc.ui.motionProgress * doc.motion.durationSec).toFixed(1)}s / {doc.motion.durationSec}s

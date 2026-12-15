@@ -23,7 +23,7 @@
  * - Linear gradient angles follow CSS convention (`0deg` = upward) and are rotated by
  *   `-90deg` to align with standard Canvas 2D polar coordinates (`0rad` = rightward).
  */
-import type { BackgroundConfig } from '../types/studio';
+import type { BackgroundConfig, VfxOverlayId } from '../types/studio';
 import { hexToRgb } from './analysis';
 
 /** Module-level singleton noise tile reused across frames to avoid regenerating 65k pixels. */
@@ -276,6 +276,11 @@ export function drawBackdrop(
     ctx.fillRect(0, 0, width, height);
   }
 
+  // Atmospheric stage VFX pass (Light Leak / Spotlight Cone / Horizon Floor Grid / Halftone)
+  if (config.vfxOverlay && config.vfxOverlay !== 'none') {
+    drawVfxOverlay(ctx, width, height, config.vfxOverlay, config.vfxIntensity ?? 0.65);
+  }
+
   // Anti-banding tileable 256x256 film grain (Section 5.3)
   const grain = Math.max(0, Math.min(0.4, config.grainOpacity));
   if (grain > 0) {
@@ -292,4 +297,95 @@ export function drawBackdrop(
       }
     }
   }
+}
+
+/**
+ * Renders procedural lighting or studio floor overlays onto the backdrop pass:
+ * - `'light-leak'`: warm diagonal optical bokeh streak & prism glow (`screen`)
+ * - `'spotlight-beam'`: volumetric top-left overhead cone illuminating center stage
+ * - `'floor-grid'`: foreshortened perspective studio horizon wireframe floor
+ * - `'halftone'`: rhythmic graphic dot grid along outer canvas margins
+ */
+export function drawVfxOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  overlay: VfxOverlayId,
+  intensity = 0.65
+): void {
+  if (overlay === 'none' || intensity <= 0.01) return;
+  const k = Math.max(0.05, Math.min(1, intensity));
+
+  ctx.save();
+  if (overlay === 'light-leak') {
+    ctx.globalCompositeOperation = 'screen';
+    const leakA = ctx.createRadialGradient(width * 0.12, height * 0.14, 0, width * 0.12, height * 0.14, width * 0.68);
+    leakA.addColorStop(0, `rgba(251, 146, 60, ${0.42 * k})`);
+    leakA.addColorStop(0.42, `rgba(236, 72, 153, ${0.22 * k})`);
+    leakA.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = leakA;
+    ctx.fillRect(0, 0, width, height);
+
+    const leakB = ctx.createRadialGradient(width * 0.88, height * 0.82, 0, width * 0.88, height * 0.82, width * 0.56);
+    leakB.addColorStop(0, `rgba(56, 189, 248, ${0.32 * k})`);
+    leakB.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = leakB;
+    ctx.fillRect(0, 0, width, height);
+  } else if (overlay === 'spotlight-beam') {
+    ctx.globalCompositeOperation = 'screen';
+    const cone = ctx.createLinearGradient(width * 0.25, 0, width * 0.68, height);
+    cone.addColorStop(0, `rgba(255, 255, 255, ${0.34 * k})`);
+    cone.addColorStop(0.55, `rgba(186, 230, 253, ${0.14 * k})`);
+    cone.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.beginPath();
+    ctx.moveTo(width * 0.16, 0);
+    ctx.lineTo(width * 0.44, 0);
+    ctx.lineTo(width * 0.92, height);
+    ctx.lineTo(width * 0.08, height);
+    ctx.closePath();
+    ctx.fillStyle = cone;
+    ctx.fill();
+  } else if (overlay === 'floor-grid') {
+    const horizonY = height * 0.58;
+    const vanishX = width * 0.5;
+    ctx.beginPath();
+    ctx.rect(0, horizonY, width, height - horizonY);
+    ctx.clip();
+
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.22 * k})`;
+    ctx.lineWidth = 1;
+    // Perspective radiating depth spokes from vanishing point
+    for (let i = -8; i <= 8; i++) {
+      ctx.beginPath();
+      ctx.moveTo(vanishX + i * (width * 0.05), horizonY);
+      ctx.lineTo(vanishX + i * (width * 0.22), height);
+      ctx.stroke();
+    }
+    // Accelerating horizontal floor rungs toward viewer
+    for (let row = 1; row <= 8; row++) {
+      const t = (row / 8) ** 1.75;
+      const y = horizonY + t * (height - horizonY);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+  } else if (overlay === 'halftone') {
+    const pitch = Math.max(18, Math.round(Math.min(width, height) * 0.024));
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.22 * k})`;
+    for (let y = pitch / 2; y < height; y += pitch) {
+      for (let x = pitch / 2; x < width; x += pitch) {
+        const dx = (x - width / 2) / (width * 0.5);
+        const dy = (y - height / 2) / (height * 0.5);
+        const edgeWeight = Math.max(0, Math.hypot(dx, dy) - 0.35);
+        if (edgeWeight > 0.05) {
+          const r = Math.min(pitch * 0.26, edgeWeight * pitch * 0.24);
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+  ctx.restore();
 }

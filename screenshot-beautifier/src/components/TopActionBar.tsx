@@ -42,7 +42,15 @@ import {
   Undo2,
 } from 'lucide-react';
 import { findPlatformPreset } from '../state/presets/platforms';
-import type { AppMode, StudioDocumentState, UiThemePreference } from '../types/studio';
+import { buildAccessibleAltText, estimateExportPayload } from '../engine/exportPipeline';
+import type {
+  AppMode,
+  BackgroundConfig,
+  FrameStyle,
+  HeaderOverlayConfig,
+  StudioDocumentState,
+  UiThemePreference,
+} from '../types/studio';
 
 /** Props for {@link TopActionBar}. */
 interface TopActionBarProps {
@@ -70,6 +78,16 @@ interface TopActionBarProps {
   webpNativeSupported: boolean;
   /** Active platform preset ID (`doc.canvas.presetId`), used to enforce `requireNoAlpha`. */
   presetId: string;
+  /** Active backdrop surface mode used for pre-export compressed byte estimation. */
+  backgroundMode: BackgroundConfig['mode'];
+  /** Active subject hardware/window frame used when seeding social Alt Text. */
+  frameStyle: FrameStyle;
+  /** Poster header overlay config seeded into Alt Text suggestions. */
+  header?: HeaderOverlayConfig;
+  /** Extracted screenshot OCR text (when available) seeded into Alt Text Helper. */
+  ocrText?: string;
+  /** Active code snippet window title for code mode Alt Text generation. */
+  codeTitle?: string;
   /** Transient clipboard copy button state (`'idle' | 'copied' | 'fallback'`). */
   copyState: 'idle' | 'copied' | 'fallback';
   /** True briefly after `#hash` style URL is copied to clipboard. */
@@ -120,6 +138,11 @@ export function TopActionBar({
   exportPrefs,
   webpNativeSupported,
   presetId,
+  backgroundMode,
+  frameStyle,
+  header,
+  ocrText,
+  codeTitle,
   copyState,
   styleLinkCopied,
   isExporting,
@@ -138,7 +161,38 @@ export function TopActionBar({
   onOpenShortcuts,
 }: TopActionBarProps) {
   const [savePopoverOpen, setSavePopoverOpen] = useState(false);
+  const [altTextDraft, setAltTextDraft] = useState('');
+  const [altCopied, setAltCopied] = useState(false);
   const savePopoverRef = useRef<HTMLDivElement | null>(null);
+
+  const sizeEstimate = estimateExportPayload({
+    canvasWidth,
+    canvasHeight,
+    exportPrefs,
+    backgroundMode,
+  });
+
+  const handleSeedAltText = () => {
+    setAltTextDraft(
+      buildAccessibleAltText({
+        header,
+        frameStyle,
+        mode,
+        ocrText,
+        codeTitle,
+      })
+    );
+  };
+
+  const handleCopyAltText = async () => {
+    const text =
+      altTextDraft.trim() ||
+      buildAccessibleAltText({ header, frameStyle, mode, ocrText, codeTitle });
+    setAltTextDraft(text);
+    await navigator.clipboard?.writeText(text).catch(() => {});
+    setAltCopied(true);
+    window.setTimeout(() => setAltCopied(false), 1800);
+  };
 
   // Dismiss the export settings popover on outside pointerdown or Escape key.
   useEffect(() => {
@@ -588,6 +642,98 @@ export function TopActionBar({
                       }
                     />
                   </label>
+                </div>
+              )}
+
+              {/* Pre-Export Byte Size Estimator + Platform Upload Guards */}
+              {mode !== 'motion' && mode !== 'batch' && (
+                <div
+                  className="space-y-1.5 rounded-lg border p-2 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--surface-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: 'var(--text-secondary)' }}>Estimated Export Weight</span>
+                    <span className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {sizeEstimate.formattedSize}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {sizeEstimate.guards.map((g) => (
+                      <span
+                        key={g.id}
+                        className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                        style={{
+                          backgroundColor:
+                            g.status === 'over'
+                              ? 'rgba(239, 68, 68, 0.16)'
+                              : g.status === 'warn'
+                                ? 'rgba(245, 158, 11, 0.16)'
+                                : 'rgba(52, 211, 153, 0.14)',
+                          color:
+                            g.status === 'over'
+                              ? 'var(--status-danger)'
+                              : g.status === 'warn'
+                                ? 'var(--status-warning)'
+                                : 'var(--status-success)',
+                        }}
+                      >
+                        {g.label} {g.status === 'over' ? 'Over' : g.status === 'warn' ? 'Near' : 'OK'}
+                      </span>
+                    ))}
+                  </div>
+                  {sizeEstimate.advice && (
+                    <p className="text-[10px] leading-snug" style={{ color: 'var(--status-warning)' }}>
+                      {sizeEstimate.advice}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* X / Social Alt Text Helper (1,000-char limit seeded from Headline + OCR) */}
+              {mode !== 'motion' && mode !== 'batch' && (
+                <div className="space-y-1.5 border-t pt-2 text-xs" style={{ borderColor: 'var(--border-hairline)' }}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Alt Text ({altTextDraft.length}/1000)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSeedAltText}
+                        className="text-[10px] font-medium hover:underline"
+                        style={{ color: 'var(--accent-primary)' }}
+                      >
+                        Auto-Fill
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyAltText()}
+                        className="text-[10px] font-medium hover:underline"
+                        style={{ color: altCopied ? 'var(--status-success)' : 'var(--text-primary)' }}
+                      >
+                        {altCopied ? 'Copied!' : 'Copy Alt'}
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    id="studio-alt-text-helper"
+                    name="altTextHelper"
+                    rows={2}
+                    maxLength={1000}
+                    value={altTextDraft}
+                    onChange={(e) => setAltTextDraft(e.target.value)}
+                    placeholder="Click Auto-Fill to compose accessible alt text from your headline & shot…"
+                    aria-label="Accessible image alt text"
+                    className="studio-focus w-full resize-none rounded p-1.5 text-[11px] leading-snug"
+                    style={{
+                      backgroundColor: 'var(--surface-canvas)',
+                      border: '1px solid var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
                 </div>
               )}
 

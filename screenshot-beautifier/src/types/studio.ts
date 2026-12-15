@@ -41,6 +41,8 @@ export type FrameStyle =
   | 'macos-light'
   | 'macos-dark'
   | 'macos-autotint'
+  | 'arc-light'
+  | 'arc-dark'
   | 'browser-minimal-light'
   | 'browser-minimal-dark'
   | 'browser-full-light'
@@ -53,7 +55,15 @@ export type FrameStyle =
   | 'device-iphone-18-pro'
   | 'device-ipad-pro-13'
   | 'device-macbook-pro-14'
+  | 'device-studio-display'
+  | 'device-watch-ultra'
   | 'device-generic';
+
+/** Metallic chassis finish presets coloring hardware device rims and 3D extruded bevels. */
+export type HardwareFinishId = 'default' | 'titanium' | 'space-black' | 'silver' | 'gold' | 'cobalt';
+
+/** Atmospheric VFX lighting and floor grid overlays composited across the stage backdrop. */
+export type VfxOverlayId = 'none' | 'light-leak' | 'spotlight-beam' | 'floor-grid' | 'halftone';
 
 /** Outer frame edge/glass treatment drawn around window chrome mockups. */
 export type BorderTreatment =
@@ -96,7 +106,13 @@ export type AnnotationToolId =
   | 'rect'
   | 'ellipse'
   | 'step-badge'
+  | 'highlighter'
+  | 'pen'
+  | 'callout'
   | 'image';
+
+/** Progressive edge/depth-of-field blur falloff profile applied over the screenshot edge. */
+export type ProgressiveBlurMode = 'none' | 'top-down' | 'bottom-up' | 'radial';
 
 /**
  * Master backdrop configuration painted before subjects and below-frame annotations.
@@ -134,6 +150,12 @@ export interface BackgroundConfig {
   grainOpacity: number;
   /** Radial edge-darkening vignette alpha in `[0, 0.6]`. */
   vignetteOpacity: number;
+  /** Optional procedural lighting/floor VFX pass drawn over the backdrop (`'none'` by default). */
+  vfxOverlay?: VfxOverlayId;
+  /** Normalized `[0, 1]` strength of the active `vfxOverlay`. */
+  vfxIntensity?: number;
+  /** Renders a subtle vertically mirrored floor reflection beneath the primary subject frame. */
+  floorReflection?: boolean;
 }
 
 /**
@@ -214,6 +236,14 @@ export interface MockupSubject {
   windowTitle: string;
   /** Toggles centered search/URL pill inside Windows 11 title bars (`48px` vs `32px` height). */
   windowsSearchBar: boolean;
+  /** Metallic finish applied to hardware chassis rims and 3D extruded side depth. */
+  hardwareFinish?: HardwareFinishId;
+  /** Extruded 3D chassis thickness depth (`0..24`, visible whenever `tiltX/tiltY !== 0`). */
+  extrudeDepth?: number;
+  /** Edge depth-of-field blur falloff (`'bottom-up'`, `'top-down'`, `'radial'`, or `'none'`). */
+  progressiveBlur?: ProgressiveBlurMode;
+  /** Gaussian edge blur kernel radius in logical `px` (`2..24`, default `10`). */
+  progressiveBlurRadius?: number;
 }
 
 /**
@@ -352,6 +382,54 @@ export type AnnotationLayer =
       assetId?: string;
       /** Layer opacity in `[0, 1]`. */
       opacity?: number;
+    }
+  | {
+      id: string;
+      name: string;
+      type: 'highlighter';
+      zPlacement: 'above' | 'below';
+      visible: boolean;
+      locked: boolean;
+      /** Normalized `[0, 1]` polyline vertices anchored within screenshot bounds. */
+      points: Array<{ x: number; y: number }>;
+      color: string;
+      /** Stroke width in logical `px` at 1000px reference image width. */
+      strokeWidth: number;
+      opacity?: number;
+    }
+  | {
+      id: string;
+      name: string;
+      type: 'pen';
+      zPlacement: 'above' | 'below';
+      visible: boolean;
+      locked: boolean;
+      /** Normalized `[0, 1]` polyline vertices anchored within screenshot bounds. */
+      points: Array<{ x: number; y: number }>;
+      color: string;
+      /** Stroke width in logical `px` at 1000px reference image width. */
+      strokeWidth: number;
+      opacity?: number;
+    }
+  | {
+      id: string;
+      name: string;
+      type: 'callout';
+      zPlacement: 'above' | 'below';
+      visible: boolean;
+      locked: boolean;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      /** Normalized pointer tail tip coordinate `(tipX, tipY)` on the screenshot. */
+      tipX: number;
+      tipY: number;
+      text: string;
+      fontSize?: number;
+      color: string;
+      backgroundFill?: string | null;
+      radius?: number;
     };
 
 /** Single screenshot entry inside the Batch Export Queue (`mode === 'batch'`). */
@@ -397,6 +475,23 @@ export interface VideoMotionState {
  * Complete serializable and undoable document state persisted to `localStorage`
  * (minus `batchItems`) and tracked by Zundo temporal undo/redo history.
  */
+export interface HeaderOverlayConfig {
+  enabled: boolean;
+  /** Placement of the hero headline block relative to the mockup subject. */
+  layout: 'top' | 'bottom' | 'split-left';
+  /** Optional compact kicker badge rendered above the headline (e.g. `v3.0 Launch`). */
+  eyebrow: string;
+  /** Primary display headline wrapped cleanly across available space. */
+  headline: string;
+  /** Supporting subtitle line beneath the headline. */
+  subtitle: string;
+  align: 'left' | 'center';
+  /** Typography scale multiplier (`0.75..1.45`). */
+  fontScale: number;
+  /** `'auto'` selects crisp light/dark ink from canvas backdrop luminance. */
+  colorMode: 'auto' | 'light' | 'dark';
+}
+
 export interface StudioDocumentState {
   mode: AppMode;
   canvas: {
@@ -409,8 +504,10 @@ export interface StudioDocumentState {
     /** Outer cushion around the framed subject in logical `px`. */
     padding: number;
     showSafeZones: boolean;
-    /** Strictly opt-in subtle `distridash.com/tools` footer credit (`false` by default). */
+    /** Strictly opt-in subtle corner signature (`false` by default). */
     optInWatermark: boolean;
+    /** Optional Brand Kit footer signature override (defaults cleanly to `distridash.com/tools` when empty). */
+    brandSignature?: string;
   };
   background: BackgroundConfig;
   shadow: ShadowConfig;
@@ -435,6 +532,8 @@ export interface StudioDocumentState {
   };
   motion: VideoMotionState;
   batchItems: BatchItemConfig[];
+  /** Integrated poster typography overlay (`enabled: false` by default). */
+  header?: HeaderOverlayConfig;
   exportPrefs: {
     format: 'png' | 'webp' | 'jpeg' | 'svg' | 'mp4' | 'webm' | 'gif';
     /** Output pixel multiplier (`1x..4x`); sets PNG `pHYs` DPI to `96 * scale`. */
@@ -516,4 +615,53 @@ export interface DeviceFrameSpec {
   bezelColor: string;
   /** Foreground hardware sensor/camera cutout drawn on top of the screen image. */
   cutout: 'dynamic-island' | 'camera-dot' | 'notch' | 'none';
+}
+
+/**
+ * Full-composition curated "Look Recipe" combining backdrop surface, chrome/device shell,
+ * border glass treatment, corner rounding, multi-stop shadow, 3D tilt, and optional ratio.
+ */
+export interface LookRecipeDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  /** CSS background preview displayed in the Studio Look Recipes shelf. */
+  swatchCss: string;
+  /** Base `StylePresetDefinition` ID resolved via `getStylePresetById()`. */
+  backgroundPresetId: string;
+  /** Optional incremental backdrop overrides layered onto the resolved preset. */
+  backgroundPatch?: Partial<BackgroundConfig>;
+  frameStyle: FrameStyle;
+  trafficLights?: MockupSubject['trafficLights'];
+  borderTreatment: BorderTreatment;
+  borderWidth: number;
+  outerRadius: number;
+  concentricLock?: boolean;
+  shadow: Partial<ShadowConfig>;
+  tiltX: number;
+  tiltY: number;
+  screenGlare: number;
+  /** Optional recommended platform canvas preset ID; omitted to keep current dimensions. */
+  recommendedPresetId?: string;
+  /** Outer cushion / margin in logical `px`. */
+  padding?: number;
+}
+
+/**
+ * Client-side founder Brand Kit persisted in `localStorage` so teams can apply a unified
+ * backdrop, frame style, corner radius, shadow preset, and optional corner signature in 1 click.
+ */
+export interface BrandKit {
+  id: string;
+  name: string;
+  primaryColor: string;
+  secondaryColor: string;
+  background: BackgroundConfig;
+  frameStyle: FrameStyle;
+  borderTreatment: BorderTreatment;
+  outerRadius: number;
+  shadow: ShadowConfig;
+  /** Optional corner signature shown when `canvas.optInWatermark` is enabled. */
+  brandHandle: string;
+  updatedAt: number;
 }

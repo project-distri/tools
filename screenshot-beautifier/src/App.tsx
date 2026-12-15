@@ -109,6 +109,7 @@ export function App() {
   const updateDoc = useStudioStore((s) => s.updateDoc);
   const updateActiveSubject = useStudioStore((s) => s.updateActiveSubject);
   const applyPlatformPreset = useStudioStore((s) => s.applyPlatformPreset);
+  const applyLookRecipe = useStudioStore((s) => s.applyLookRecipe);
   const addLayer = useStudioStore((s) => s.addLayer);
   const updateLayer = useStudioStore((s) => s.updateLayer);
   const deleteSelectedLayers = useStudioStore((s) => s.deleteSelectedLayers);
@@ -531,7 +532,7 @@ export function App() {
       }
       if (extracted) {
         await navigator.clipboard?.writeText(extracted).catch(() => {});
-        setUi({ ocrStatusText: `Copied ${extracted.length} chars` });
+        setUi({ extractedOcrText: extracted, ocrStatusText: `Copied ${extracted.length} chars` });
         showPeakToast(`Copied ${extracted.split(/\s+/).length} extracted words`);
       } else {
         setUi({ ocrStatusText: 'No text detected' });
@@ -681,6 +682,9 @@ export function App() {
     const TOOL_HOTKEYS: Record<string, AnnotationToolId> = {
       v: 'select',
       a: 'arrow',
+      m: 'highlighter',
+      d: 'pen',
+      b: 'callout',
       h: 'spotlight',
       p: 'redact',
       t: 'text',
@@ -783,6 +787,17 @@ export function App() {
             sourceY: layer.sourceY + dy,
             targetX: layer.targetX + dx,
             targetY: layer.targetY + dy,
+          });
+        } else if (layer.type === 'highlighter' || layer.type === 'pen') {
+          updateLayer(layer.id, {
+            points: layer.points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })),
+          });
+        } else if (layer.type === 'callout') {
+          updateLayer(layer.id, {
+            x: layer.x + dx,
+            y: layer.y + dy,
+            tipX: layer.tipX + dx,
+            tipY: layer.tipY + dy,
           });
         } else {
           updateLayer(layer.id, { x: layer.x + dx, y: layer.y + dy });
@@ -984,6 +999,11 @@ export function App() {
         exportPrefs={doc.exportPrefs}
         webpNativeSupported={doc.ui.webpNativeSupported}
         presetId={doc.canvas.presetId}
+        backgroundMode={doc.background.mode}
+        frameStyle={activeSubject.frameStyle}
+        header={doc.header}
+        ocrText={doc.ui.extractedOcrText}
+        codeTitle={doc.codeBlock.title}
         copyState={copyState}
         styleLinkCopied={styleLinkCopied}
         isExporting={doc.ui.isExporting}
@@ -1086,6 +1106,8 @@ export function App() {
             onCopyStyleLink={() => void handleCopyStyleLink()}
             styleLinkCopied={styleLinkCopied}
             onUploadClick={() => mainUploadRef.current?.click()}
+            onToggleAutoBalance={handleToggleAutoBalance}
+            onQuickCopy={() => void handleCopyImage()}
           />
         )}
 
@@ -1127,6 +1149,7 @@ export function App() {
         onSwitchMode={setMode}
         onSelectTool={(t) => setUi({ activeTool: t })}
         onApplyStylePreset={handleApplyStylePreset}
+        onApplyLookRecipe={applyLookRecipe}
         onApplyPlatformPreset={applyPlatformPreset}
         onSetFrameStyle={(fs: FrameStyle) => updateActiveSubject({ frameStyle: fs })}
         onRunAutoBalance={handleToggleAutoBalance}

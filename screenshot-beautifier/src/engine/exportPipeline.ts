@@ -14,7 +14,7 @@
  * - Automatically invokes `resampleHighDpiBitmap` (`MKS2013`) when scaling screenshots onto fixed
  *   social presets (`1:1`, `4:3`) that do not qualify for 1:1 `isPixelExactEligible` pass-through.
  */
-import type { StudioDocumentState } from '../types/studio';
+import type { AppMode, FrameStyle, HeaderOverlayConfig, StudioDocumentState } from '../types/studio';
 import { clampCrop, computeSubjectLayout } from './geometry';
 import { renderScene, type LoadedAssetEntry } from './renderer2d';
 import {
@@ -24,6 +24,160 @@ import {
   injectPngPhysDpi,
 } from '../workers/encode.worker';
 import { resampleHighDpiBitmap } from '../workers/resize.worker';
+
+/** Human-readable platform size guardrail status returned by `estimateExportPayload()`. */
+export interface PlatformByteGuard {
+  id: 'x' | 'youtube' | 'og';
+  label: string;
+  limitBytes: number;
+  status: 'ok' | 'warn' | 'over';
+}
+
+/** Empirical pre-export file weight estimate and social platform compatibility summary. */
+export interface ExportSizeEstimate {
+  pixelWidth: number;
+  pixelHeight: number;
+  estimatedBytes: number;
+  formattedSize: string;
+  guards: PlatformByteGuard[];
+  advice: string | null;
+}
+
+/** Formats byte counts into compact `KB` / `MB` labels (`340 KB`, `2.4 MB`). */
+export function formatByteCount(bytes: number): string {
+  if (bytes < 1024) return `${Math.max(1, Math.round(bytes))} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/**
+ * Estimates final file size before running heavy full-res PNG/WebP encoding so creators know
+ * upfront when an X (5 MB), YouTube (2 MB), or Open Graph (8 MB) upload ceiling might fail.
+ */
+export function estimateExportPayload(params: {
+  canvasWidth: number;
+  canvasHeight: number;
+  exportPrefs: StudioDocumentState['exportPrefs'];
+  backgroundMode: StudioDocumentState['background']['mode'];
+}): ExportSizeEstimate {
+  const { width: pixelWidth, height: pixelHeight } = clampExportDimensions(
+    params.canvasWidth * params.exportPrefs.scale,
+    params.canvasHeight * params.exportPrefs.scale,
+    params.exportPrefs.format === 'webp'
+  );
+  const pixels = pixelWidth * pixelHeight;
+  const format = params.exportPrefs.format;
+
+  let estimatedBytes = 0;
+  if (format === 'svg') {
+    estimatedBytes = 42_000;
+  } else if (format === 'jpeg') {
+    const q = Math.max(0.4, Math.min(1, params.exportPrefs.quality || 0.92));
+    // Typical UI screenshot + smooth gradient at 0.92 quality averages ~0.22..0.48 BPP
+    const bpp = 0.12 + q * q * 0.34;
+    estimatedBytes = Math.round(pixels * bpp);
+  } else if (format === 'webp') {
+    if (params.exportPrefs.targetMaxBytes > 0) {
+      estimatedBytes = params.exportPrefs.targetMaxBytes;
+    } else if (params.exportPrefs.webpLossless) {
+      const complexity = params.backgroundMode === 'solid' || params.backgroundMode === 'transparent' ? 0.42 : 0.72;
+      estimatedBytes = Math.round(pixels * complexity);
+    } else {
+      const q = Math.max(0.4, Math.min(1, params.exportPrefs.quality || 0.92));
+      estimatedBytes = Math.round(pixels * (0.09 + q * q * 0.25));
+    }
+  } else {
+    // Lossless PNG compresses flat solids/patterns sharply, while noise + smooth mesh blobs grow ~0.8..1.35 BPP
+    const hasTexture =
+      params.backgroundMode === 'mesh' ||
+      params.backgroundMode === 'wallpaper' ||
+      params.backgroundMode === 'linear';
+    const channelsFactor = params.exportPrefs.noAlpha24Bit ? 0.86 : 1;
+    const bpp = (hasTexture ? 1.15 : 0.48) * channelsFactor;
+    estimatedBytes = Math.round(pixels * bpp);
+  }
+
+  const limits: Array<{ id: 'x' | 'youtube' | 'og'; label: string; limitBytes: number }> = [
+    { id: 'x', label: 'X 5 MB', limitBytes: 5 * 1024 * 1024 },
+    { id: 'youtube', label: 'YT 2 MB', limitBytes: 2 * 1024 * 1024 },
+    { id: 'og', label: 'OG 8 MB', limitBytes: 8 * 1024 * 1024 },
+  ];
+
+  const guards: PlatformByteGuard[] = limits.map((lim) => ({
+    ...lim,
+    status:
+      estimatedBytes > lim.limitBytes
+        ? 'over'
+        : estimatedBytes > lim.limitBytes * 0.82
+          ? 'warn'
+          : 'ok',
+  }));
+
+  let advice: string | null = null;
+  if (estimatedBytes > 5 * 1024 * 1024) {
+    advice = 'Exceeds X 5 MB ceiling — switch to WebP / JPEG or lower scale to 2×.';
+  } else if (estimatedBytes > 2 * 1024 * 1024 && format === 'png') {
+    advice = 'Over 2 MB YouTube thumbnail limit; WebP lossy stays crisp under 1 MB.';
+  }
+
+  return {
+    pixelWidth,
+    pixelHeight,
+    estimatedBytes,
+    formattedSize: `~${formatByteCount(estimatedBytes)}`,
+    guards,
+    advice,
+  };
+}
+
+/**
+ * Composes crisp, screen-reader-ready image Alt Text constrained to X's 1,000-character ceiling
+ * using the Poster Headline, Subtitle, mockup context, and locally extracted OCR text.
+ */
+export function buildAccessibleAltText(input: {
+  header?: HeaderOverlayConfig;
+  frameStyle: FrameStyle;
+  mode: AppMode;
+  ocrText?: string;
+  codeTitle?: string;
+}): string {
+  const parts: string[] = [];
+  const eyebrow = input.header?.enabled ? input.header.eyebrow.trim() : '';
+  const headline = input.header?.enabled ? input.header.headline.trim() : '';
+  const subtitle = input.header?.enabled ? input.header.subtitle.trim() : '';
+
+  if (eyebrow || headline) {
+    parts.push([eyebrow, headline].filter(Boolean).join(' — '));
+  }
+  if (subtitle) {
+    parts.push(subtitle);
+  }
+
+  const contextLabel =
+    input.mode === 'code'
+      ? `Code snippet card${input.codeTitle ? ` (${input.codeTitle})` : ''}`
+      : input.frameStyle.startsWith('device-iphone')
+        ? 'Mobile app screenshot in iPhone mockup'
+        : input.frameStyle.startsWith('device-ipad')
+          ? 'Tablet app screenshot in iPad mockup'
+          : input.frameStyle.startsWith('device-macbook')
+            ? 'Web app screenshot in MacBook Pro mockup'
+            : input.frameStyle.startsWith('browser')
+              ? 'Product UI screenshot inside a browser window'
+              : 'Product screenshot in a studio desktop frame';
+  parts.push(contextLabel + '.');
+
+  const cleanedOcr = (input.ocrText ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleanedOcr) {
+    parts.push(`Visible UI text: ${cleanedOcr}`);
+  }
+
+  const joined = parts.join(' ').replace(/\s+/g, ' ').trim();
+  if (joined.length <= 1000) return joined;
+  return `${joined.slice(0, 996).replace(/\s+\S*$/, '')}...`;
+}
 
 /** Browser canvas surface area & single-edge hardware caps enforced prior to allocation. */
 export interface CanvasSizeLimits {

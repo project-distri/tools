@@ -89,6 +89,9 @@ export function LayersPanel() {
             const supportsBehindFrame =
               layer.type === 'arrow' ||
               layer.type === 'text' ||
+              layer.type === 'callout' ||
+              layer.type === 'highlighter' ||
+              layer.type === 'pen' ||
               layer.type === 'rect' ||
               layer.type === 'ellipse' ||
               layer.type === 'step-badge' ||

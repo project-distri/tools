@@ -20,19 +20,21 @@ import type {
   MockupSubject,
   StudioDocumentState,
 } from '../types/studio';
-import { analyzeImageSource } from './analysis';
+import { analyzeImageSource, hexToRgb, relativeLuminance } from './analysis';
 import { drawBackdrop } from './backgrounds';
 import { drawDeviceForegroundOverlay, drawWindowAndDeviceShell } from './frames';
 import {
   clampCrop,
   computeBezierMidpoint,
   computeChordBezierControl,
+  computeHeaderReservedBand,
   computeSubjectLayout,
   traceSquircleRect,
   type SubjectRenderBox,
 } from './geometry';
 import {
   applyIrreversibleRedactionToImageData,
+  drawProgressiveEdgeBlur,
   drawSpotlightDimmer,
   drawZoomLoupeLayer,
 } from './redaction';
@@ -77,7 +79,7 @@ export interface RenderSceneOptions {
  * `text`, or `image`) mapped relative to the primary subject's inner screenshot `refBox`.
  * Stroke widths and font sizes scale smoothly with `refScale` so annotations look consistent across 1x–3x.
  */
-function drawAnnotationLayer(
+export function drawAnnotationLayer(
   ctx: CanvasRenderingContext2D,
   layer: AnnotationLayer,
   refBox: SubjectRenderBox,
@@ -243,7 +245,123 @@ function drawAnnotationLayer(
     ctx.globalAlpha = layer.opacity ?? 1;
     ctx.drawImage(asset.source, ix, iy, iw, ih);
     ctx.restore();
+    return;
   }
+
+  if ((layer.type === 'highlighter' || layer.type === 'pen') && layer.points.length > 0) {
+    ctx.save();
+    ctx.globalAlpha = layer.opacity ?? (layer.type === 'highlighter' ? 0.38 : 1);
+    ctx.strokeStyle = layer.color;
+    ctx.lineWidth = Math.max(2, layer.strokeWidth * refScale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    const p0 = layer.points[0]!;
+    const x0 = imageX + p0.x * imageWidth;
+    const y0 = imageY + p0.y * imageHeight;
+    ctx.moveTo(x0, y0);
+    if (layer.points.length === 1) {
+      ctx.lineTo(x0 + 0.01, y0 + 0.01);
+    } else if (layer.points.length === 2) {
+      const p1 = layer.points[1]!;
+      ctx.lineTo(imageX + p1.x * imageWidth, imageY + p1.y * imageHeight);
+    } else {
+      for (let i = 1; i < layer.points.length - 1; i++) {
+        const curr = layer.points[i]!;
+        const next = layer.points[i + 1]!;
+        const cx = imageX + curr.x * imageWidth;
+        const cy = imageY + curr.y * imageHeight;
+        const mx = imageX + ((curr.x + next.x) * 0.5) * imageWidth;
+        const my = imageY + ((curr.y + next.y) * 0.5) * imageHeight;
+        ctx.quadraticCurveTo(cx, cy, mx, my);
+      }
+      const last = layer.points[layer.points.length - 1]!;
+      ctx.lineTo(imageX + last.x * imageWidth, imageY + last.y * imageHeight);
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (layer.type === 'callout') {
+    const bx = imageX + layer.x * imageWidth;
+    const by = imageY + layer.y * imageHeight;
+    const bw = Math.max(80, layer.w * imageWidth);
+    const bh = Math.max(36, layer.h * imageHeight);
+    const cx = bx + bw / 2;
+    const cy = by + bh / 2;
+    const tipX = imageX + layer.tipX * imageWidth;
+    const tipY = imageY + layer.tipY * imageHeight;
+    const fillHex = layer.backgroundFill || '#FFFFFF';
+    const textHex = layer.color || '#09090B';
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 5;
+
+    // Paint pointer triangle base near box center toward tail tip before drawing rounded pill body
+    const ang = Math.atan2(tipY - cy, tipX - cx);
+    const perpX = -Math.sin(ang) * Math.min(14, bw * 0.12);
+    const perpY = Math.cos(ang) * Math.min(14, bh * 0.25);
+    ctx.beginPath();
+    ctx.moveTo(cx + perpX, cy + perpY);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(cx - perpX, cy - perpY);
+    ctx.closePath();
+    ctx.fillStyle = fillHex;
+    ctx.fill();
+
+    ctx.beginPath();
+    traceSquircleRect(ctx, bx, by, bw, bh, (layer.radius ?? 14) * refScale, 0.25);
+    ctx.fillStyle = fillHex;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Text label centered cleanly inside callout card
+    const fontSize = Math.max(12, Math.round((layer.fontSize ?? 16) * refScale));
+    ctx.font = `600 ${fontSize}px Inter, -apple-system, sans-serif`;
+    ctx.fillStyle = textHex;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const lines = (layer.text || 'Pro tip').split('\n');
+    const lineH = fontSize * 1.25;
+    const startY = by + bh / 2 - ((lines.length - 1) * lineH) / 2;
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, bx + bw / 2, startY + idx * lineH, bw - 18);
+    });
+    ctx.restore();
+  }
+}
+
+/**
+ * Computes normalized bounding rectangle `[minX, minY, width, height]` of a freehand
+ * highlighter or pen stroke polyline for SVG selection hulls and bounding hit-testing.
+ */
+export function computeStrokeBoundingBox(
+  points: Array<{ x: number; y: number }>
+): { x: number; y: number; w: number; h: number } {
+  if (points.length === 0) return { x: 0.4, y: 0.4, w: 0.1, h: 0.1 };
+  let minX = points[0]!.x;
+  let maxX = minX;
+  let minY = points[0]!.y;
+  let maxY = minY;
+  for (let i = 1; i < points.length; i++) {
+    const pt = points[i]!;
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  return {
+    x: minX,
+    y: minY,
+    w: Math.max(0.025, maxX - minX),
+    h: Math.max(0.025, maxY - minY),
+  };
 }
 
 /**
@@ -380,6 +498,19 @@ export function drawSingleFramedSubject(
       );
     }
 
+    if (subject.progressiveBlur && subject.progressiveBlur !== 'none') {
+      drawProgressiveEdgeBlur(
+        ctx,
+        srcImg,
+        srcW,
+        srcH,
+        safeCrop,
+        box,
+        subject.progressiveBlur,
+        subject.progressiveBlurRadius ?? 10
+      );
+    }
+
     drawSpotlightDimmer(ctx, box, spotlights);
     ctx.restore();
 
@@ -444,6 +575,11 @@ export function renderScene(
   // 1. Paint master background layer
   drawBackdrop(ctx, box.canvasWidth, box.canvasHeight, doc.background, customWallpaper, forceTransparent);
 
+  // 1.5 Optional integrated poster headline band (auto-contrasted against backdrop luminance)
+  if (doc.header?.enabled) {
+    drawHeaderOverlay(ctx, doc, box);
+  }
+
   // 2. Render below-frame tucked layers (arrows/shapes/headlines sitting behind mockup)
   for (const layer of doc.layers) {
     if (layer.zPlacement === 'below') {
@@ -490,6 +626,18 @@ export function renderScene(
     drawSingleFramedSubject(ctx, activeSubject, doc, box, assets, options);
   }
 
+  // 3.5 Optional Soft Floor Mirror Reflection beneath single flat mockup when space permits
+  if (
+    doc.background.floorReflection &&
+    !forceTransparent &&
+    doc.mode !== 'multi' &&
+    activeSubject.tiltX === 0 &&
+    activeSubject.tiltY === 0 &&
+    typeof document !== 'undefined'
+  ) {
+    drawFloorReflection(ctx, activeSubject, doc, box, assets, options);
+  }
+
   // 4. Render above-frame annotations in strict layer stacking order
   for (const layer of doc.layers) {
     if (layer.zPlacement !== 'below') {
@@ -497,20 +645,252 @@ export function renderScene(
     }
   }
 
-  // 5. Optional opt-in bottom-right watermark (strictly off by default)
+  // 5. Optional opt-in bottom-right corner signature (custom Brand Kit handle or default credit)
   if (doc.canvas.optInWatermark) {
+    const signature = doc.canvas.brandSignature?.trim() || 'distridash.com/tools';
     ctx.save();
     ctx.font = '600 12px Inter, sans-serif';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'bottom';
-    ctx.fillText('distridash.com/tools', box.canvasWidth - 16, box.canvasHeight - 12);
+    ctx.fillText(signature, box.canvasWidth - 16, box.canvasHeight - 12);
     ctx.restore();
   }
 
   ctx.restore();
   void fastMode;
   return { box, multiBoxes };
+}
+
+/**
+ * Pure word-wrapping helper dividing `text` cleanly into lines that fit `maxWidth`
+ * according to the supplied text measurement callback.
+ */
+export function wrapCanvasTextLines(
+  measureWidth: (text: string) => number,
+  text: string,
+  maxWidth: number,
+  maxLines = 3
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (!current || measureWidth(candidate) <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      if (lines.length >= maxLines) {
+        return lines;
+      }
+      current = word;
+    }
+  }
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+  return lines;
+}
+
+/**
+ * Selects high-contrast ink tokens (`headlineColor`, `subtitleColor`, `pillBg`, `pillText`)
+ * based on explicit `colorMode` or WCAG relative luminance of `doc.background.meshBaseColor`.
+ */
+export function resolveHeaderInkColors(doc: StudioDocumentState): {
+  isLightBackdrop: boolean;
+  headlineColor: string;
+  subtitleColor: string;
+  pillBg: string;
+  pillBorder: string;
+  pillText: string;
+} {
+  let isLightBackdrop = false;
+  if (doc.header?.colorMode === 'dark') {
+    isLightBackdrop = true;
+  } else if (doc.header?.colorMode === 'light') {
+    isLightBackdrop = false;
+  } else {
+    const baseHex =
+      doc.background.mode === 'linear'
+        ? doc.background.linearStops[0]?.color ?? doc.background.meshBaseColor
+        : doc.background.mode === 'solid' || doc.background.mode === 'pattern'
+          ? doc.background.solidColor
+          : doc.background.meshBaseColor;
+    const rgb = hexToRgb(baseHex);
+    const lum = relativeLuminance(rgb.r, rgb.g, rgb.b);
+    isLightBackdrop = lum > 0.44;
+  }
+
+  return isLightBackdrop
+    ? {
+        isLightBackdrop: true,
+        headlineColor: '#09090B',
+        subtitleColor: '#3F3F46',
+        pillBg: 'rgba(15, 23, 42, 0.08)',
+        pillBorder: 'rgba(15, 23, 42, 0.14)',
+        pillText: '#1E293B',
+      }
+    : {
+        isLightBackdrop: false,
+        headlineColor: '#FFFFFF',
+        subtitleColor: 'rgba(228, 228, 231, 0.84)',
+        pillBg: 'rgba(255, 255, 255, 0.12)',
+        pillBorder: 'rgba(255, 255, 255, 0.22)',
+        pillText: '#E4E4E7',
+      };
+}
+
+/**
+ * Draws integrated poster typography (`eyebrow`, `headline`, `subtitle`) inside the header
+ * band reserved by `computeHeaderReservedBand()`, vertically centered inside `'split-left'`
+ * or cleanly aligned along top/bottom poster bands.
+ */
+function drawHeaderOverlay(
+  ctx: CanvasRenderingContext2D,
+  doc: StudioDocumentState,
+  box: SubjectRenderBox
+): void {
+  const header = doc.header;
+  if (!header?.enabled) return;
+  const band = computeHeaderReservedBand(
+    header,
+    box.canvasWidth,
+    box.canvasHeight,
+    doc.canvas.presetId === 'auto'
+  );
+  if (!band.textRect) return;
+
+  const { x, y, width, height } = band.textRect;
+  const fScale = Math.max(0.75, Math.min(1.45, header.fontScale || 1));
+  const palette = resolveHeaderInkColors(doc);
+  const align = header.layout === 'split-left' ? 'left' : header.align;
+  const anchorX = align === 'center' ? x + width / 2 : x;
+
+  const headFontSize = Math.round((header.layout === 'split-left' ? 38 : 34) * fScale);
+  const subFontSize = Math.round(16 * fScale);
+  const eyebrowText = header.eyebrow.trim();
+  const headlineText = header.headline.trim();
+  const subtitleText = header.subtitle.trim();
+
+  ctx.save();
+  ctx.font = `800 ${headFontSize}px Inter, system-ui, sans-serif`;
+  const headLines = headlineText ? wrapCanvasTextLines((t) => ctx.measureText(t).width, headlineText, width, 3) : [];
+  ctx.font = `500 ${subFontSize}px Inter, system-ui, sans-serif`;
+  const subLines = subtitleText ? wrapCanvasTextLines((t) => ctx.measureText(t).width, subtitleText, width, 2) : [];
+
+  const eyebrowH = eyebrowText ? Math.round(24 * fScale) : 0;
+  const headBlockH = headLines.length * Math.round(headFontSize * 1.15);
+  const subBlockH = subLines.length * Math.round(subFontSize * 1.35);
+  const gap1 = eyebrowText && (headLines.length > 0 || subLines.length > 0) ? 10 : 0;
+  const gap2 = headLines.length > 0 && subLines.length > 0 ? 8 : 0;
+  const totalH = eyebrowH + gap1 + headBlockH + gap2 + subBlockH;
+
+  let cursorY =
+    header.layout === 'split-left'
+      ? y + Math.max(0, (height - totalH) / 2)
+      : y + Math.max(0, (height - totalH) / 2);
+
+  if (eyebrowText) {
+    ctx.font = `700 ${Math.round(11 * fScale)}px Inter, system-ui, sans-serif`;
+    const pillPadX = Math.round(11 * fScale);
+    const pillW = Math.min(width, ctx.measureText(eyebrowText.toUpperCase()).width + pillPadX * 2);
+    const pillX = align === 'center' ? anchorX - pillW / 2 : anchorX;
+    ctx.beginPath();
+    traceSquircleRect(ctx, pillX, cursorY, pillW, eyebrowH, eyebrowH / 2, 0.3);
+    ctx.fillStyle = palette.pillBg;
+    ctx.fill();
+    ctx.strokeStyle = palette.pillBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = palette.pillText;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(eyebrowText.toUpperCase(), pillX + pillW / 2, cursorY + eyebrowH / 2 + 0.5);
+    cursorY += eyebrowH + gap1;
+  }
+
+  if (headLines.length > 0) {
+    ctx.font = `800 ${headFontSize}px Inter, system-ui, sans-serif`;
+    ctx.fillStyle = palette.headlineColor;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'top';
+    const lineStep = Math.round(headFontSize * 1.15);
+    for (let i = 0; i < headLines.length; i++) {
+      ctx.fillText(headLines[i]!, anchorX, cursorY + i * lineStep);
+    }
+    cursorY += headBlockH + gap2;
+  }
+
+  if (subLines.length > 0) {
+    ctx.font = `500 ${subFontSize}px Inter, system-ui, sans-serif`;
+    ctx.fillStyle = palette.subtitleColor;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'top';
+    const subStep = Math.round(subFontSize * 1.35);
+    for (let i = 0; i < subLines.length; i++) {
+      ctx.fillText(subLines[i]!, anchorX, cursorY + i * subStep);
+    }
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Renders a vertically inverted soft mirror reflection onto an isolated scratch canvas,
+ * fades its opacity smoothly downward via `destination-in`, and paints it under the mockup bottom.
+ */
+function drawFloorReflection(
+  ctx: CanvasRenderingContext2D,
+  subject: MockupSubject,
+  doc: StudioDocumentState,
+  box: SubjectRenderBox,
+  assets: Map<string, LoadedAssetEntry>,
+  options: RenderSceneOptions
+): void {
+  const bottomRoom = box.canvasHeight - (box.frameY + box.frameHeight);
+  if (bottomRoom < 12) return;
+  const reflH = Math.min(Math.round(box.frameHeight * 0.36), Math.max(24, bottomRoom - 4));
+  const w = Math.max(1, Math.round(box.canvasWidth));
+  const h = Math.max(1, Math.round(reflH));
+
+  const scratch = document.createElement('canvas');
+  scratch.width = w;
+  scratch.height = h;
+  const sCtx = scratch.getContext('2d');
+  if (!sCtx) return;
+
+  sCtx.save();
+  // Flip vertically around the bottom edge of the frame (`y = frameY + frameHeight`)
+  sCtx.translate(0, box.frameY + box.frameHeight);
+  sCtx.scale(1, -1);
+  drawSingleFramedSubject(
+    sCtx,
+    subject,
+    { ...doc, shadow: { ...doc.shadow, preset: 'none' } },
+    box,
+    assets,
+    options
+  );
+  sCtx.restore();
+
+  // Apply smooth vertical fade-to-zero gradient cleanly on isolated scratch buffer
+  sCtx.globalCompositeOperation = 'destination-in';
+  const fade = sCtx.createLinearGradient(0, 0, 0, h);
+  fade.addColorStop(0, 'rgba(0, 0, 0, 0.28)');
+  fade.addColorStop(0.65, 'rgba(0, 0, 0, 0.08)');
+  fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  sCtx.fillStyle = fade;
+  sCtx.fillRect(0, 0, w, h);
+
+  ctx.save();
+  ctx.drawImage(scratch, 0, box.frameY + box.frameHeight + 3);
+  ctx.restore();
 }
 
 /**
@@ -526,59 +906,68 @@ function renderMultiSubjectsFallback(
   options: RenderSceneOptions,
   outBoxes: SubjectRenderBox[]
 ): void {
-  const subs = doc.subjects.slice(0, 6);
+  const subs =
+    doc.multiLayout === 'before-after' ? doc.subjects.slice(0, 2) : doc.subjects.slice(0, 6);
   const count = subs.length;
+  const headerBand = computeHeaderReservedBand(
+    doc.header,
+    masterBox.canvasWidth,
+    masterBox.canvasHeight,
+    doc.canvas.presetId === 'auto'
+  );
   const pad = Math.max(16, doc.canvas.padding);
-  const availW = Math.max(120, masterBox.canvasWidth - pad * 2);
-  const availH = Math.max(120, masterBox.canvasHeight - pad * 2);
+  const availX = pad + headerBand.leftReserve;
+  const availY = pad + headerBand.topReserve;
+  const availW = Math.max(120, masterBox.canvasWidth - headerBand.leftReserve - pad * 2);
+  const availH = Math.max(120, masterBox.canvasHeight - headerBand.topReserve - headerBand.bottomReserve - pad * 2);
   const gap = 24;
 
   outBoxes.length = 0;
 
   subs.forEach((sub, idx) => {
-    let slotX = pad;
-    let slotY = pad;
+    let slotX = availX;
+    let slotY = availY;
     let slotW = availW;
     let slotH = availH;
     let rot = sub.rotationDeg;
 
     if (doc.multiLayout === 'before-after' && count >= 2) {
       const halfW = (availW - gap) / 2;
-      slotX = idx % 2 === 0 ? pad : pad + halfW + gap;
+      slotX = idx % 2 === 0 ? availX : availX + halfW + gap;
       slotW = halfW;
       slotH = availH;
     } else if (doc.multiLayout === 'fan') {
       const spread = (idx - (count - 1) / 2);
       slotW = availW * 0.52;
       slotH = availH * 0.72;
-      slotX = masterBox.canvasWidth / 2 - slotW / 2 + spread * (availW * 0.14);
-      slotY = masterBox.canvasHeight / 2 - slotH / 2 + Math.abs(spread) * 18;
+      slotX = availX + availW / 2 - slotW / 2 + spread * (availW * 0.14);
+      slotY = availY + availH / 2 - slotH / 2 + Math.abs(spread) * 18;
       rot = spread * 6;
     } else if (doc.multiLayout === 'bento') {
       if (idx === 0) {
         slotW = availW * 0.58 - gap / 2;
         slotH = availH;
-        slotX = pad;
-        slotY = pad;
+        slotX = availX;
+        slotY = availY;
       } else {
         const rightCount = count - 1;
         const rowH = (availH - gap * (rightCount - 1)) / rightCount;
         slotW = availW * 0.42 - gap / 2;
         slotH = rowH;
-        slotX = pad + availW * 0.58 + gap / 2;
-        slotY = pad + (idx - 1) * (rowH + gap);
+        slotX = availX + availW * 0.58 + gap / 2;
+        slotY = availY + (idx - 1) * (rowH + gap);
       }
     } else if (doc.multiLayout === 'desktop-mobile') {
       if (idx === 0) {
         slotW = availW * 0.8;
         slotH = availH * 0.88;
-        slotX = pad;
-        slotY = pad;
+        slotX = availX;
+        slotY = availY;
       } else {
         slotW = availW * 0.28;
         slotH = availH * 0.75;
-        slotX = pad + availW - slotW;
-        slotY = pad + availH - slotH;
+        slotX = availX + availW - slotW;
+        slotY = availY + availH - slotH;
       }
     } else {
       // Side-by-Side or Store Panorama
@@ -588,8 +977,8 @@ function renderMultiSubjectsFallback(
       const r = Math.floor(idx / cols);
       slotW = (availW - gap * (cols - 1)) / cols;
       slotH = (availH - gap * (rows - 1)) / rows;
-      slotX = pad + c * (slotW + gap);
-      slotY = pad + r * (slotH + gap);
+      slotX = availX + c * (slotW + gap);
+      slotY = availY + r * (slotH + gap);
     }
 
     const isDevice = isHardwareDeviceFrame(sub.frameStyle);
@@ -677,7 +1066,59 @@ function renderMultiSubjectsFallback(
       assets,
       options
     );
+
+    if (doc.multiLayout === 'before-after' && idx < 2) {
+      drawComparisonBadgePill(
+        ctx,
+        idx === 0 ? 'BEFORE' : 'AFTER',
+        slotBox.frameX + 14,
+        Math.max(availY + 2, slotBox.frameY - 28),
+        idx === 1
+      );
+    }
   });
+
+  // Render crisp vertical comparison split divider between Before and After frames
+  if (doc.multiLayout === 'before-after' && count >= 2) {
+    const midX = availX + availW / 2;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(midX, availY);
+    ctx.lineTo(midX, availY + availH);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
+ * Paints crisp `BEFORE` / `AFTER` comparison pill badges anchored smoothly onto `before-after` slots.
+ */
+function drawComparisonBadgePill(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  x: number,
+  y: number,
+  isAfter: boolean
+): void {
+  ctx.save();
+  ctx.font = '700 11px Inter, sans-serif';
+  const w = ctx.measureText(label).width + 20;
+  const h = 22;
+  ctx.beginPath();
+  traceSquircleRect(ctx, x, y, w, h, 11, 0.3);
+  ctx.fillStyle = isAfter ? '#10B981' : '#27272A';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + w / 2, y + h / 2 + 0.5);
+  ctx.restore();
 }
 
 export { computeBezierMidpoint };

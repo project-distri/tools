@@ -20,7 +20,59 @@
  *   to `frameAspect`, its bezel thickness and outer color read `subject.genericBezelWidth`
  *   and `subject.genericBezelColor`.
  */
-import type { DeviceFrameSpec, FrameStyle } from '../../types/studio';
+import type { DeviceFrameSpec, FrameStyle, HardwareFinishId } from '../../types/studio';
+
+/**
+ * Curated metallic alloy finishes applied cleanly across both 2D device shells (`frames.ts`)
+ * and extruded 3D WebGL2 bevel edges (`webglTilt.ts`).
+ */
+export const HARDWARE_FINISH_PALETTES: Record<
+  HardwareFinishId,
+  { id: HardwareFinishId; label: string; shellColor: string; bezelRim: string; extrudeHex: string }
+> = {
+  default: {
+    id: 'default',
+    label: 'Studio Alloy',
+    shellColor: '#2B2D33',
+    bezelRim: 'rgba(255, 255, 255, 0.18)',
+    extrudeHex: '#353842',
+  },
+  titanium: {
+    id: 'titanium',
+    label: 'Natural Titanium',
+    shellColor: '#8F8B82',
+    bezelRim: 'rgba(255, 248, 236, 0.38)',
+    extrudeHex: '#ACA79D',
+  },
+  'space-black': {
+    id: 'space-black',
+    label: 'Space Black',
+    shellColor: '#191A1F',
+    bezelRim: 'rgba(255, 255, 255, 0.16)',
+    extrudeHex: '#25272E',
+  },
+  silver: {
+    id: 'silver',
+    label: 'Silver Alloy',
+    shellColor: '#D4D8DF',
+    bezelRim: 'rgba(255, 255, 255, 0.68)',
+    extrudeHex: '#C2C7D0',
+  },
+  gold: {
+    id: 'gold',
+    label: 'Desert Gold',
+    shellColor: '#C5A480',
+    bezelRim: 'rgba(255, 244, 224, 0.5)',
+    extrudeHex: '#D1B392',
+  },
+  cobalt: {
+    id: 'cobalt',
+    label: 'Deep Cobalt',
+    shellColor: '#2D4F8A',
+    bezelRim: 'rgba(147, 197, 253, 0.44)',
+    extrudeHex: '#3B64AA',
+  },
+};
 
 /**
  * Lookup map of procedural hardware shell blueprints keyed by `FrameStyle`.
@@ -84,6 +136,30 @@ export const DEVICE_FRAME_SPECS: Partial<Record<FrameStyle, DeviceFrameSpec>> = 
     shellColor: '#27292E',
     bezelColor: '#09090B',
     cutout: 'notch',
+  },
+  'device-studio-display': {
+    id: 'device-studio-display',
+    label: 'Studio Display',
+    // Clean 16:9 desktop monitor shell with uniform slim aluminum perimeter & bottom chin reveal
+    frameAspect: 16 / 9.75,
+    normalizedScreenRect: { x: 0.024, y: 0.03, w: 0.952, h: 0.92 },
+    outerCornerRatio: 0.028,
+    screenCornerRatio: 0.012,
+    shellColor: '#C9CDD4',
+    bezelColor: '#0D0E12',
+    cutout: 'camera-dot',
+  },
+  'device-watch-ultra': {
+    id: 'device-watch-ultra',
+    label: 'Watch Ultra',
+    // Chunky titanium wearable frame with generous rounded square corners (`0.24 > 0.19`)
+    frameAspect: 0.82,
+    normalizedScreenRect: { x: 0.115, y: 0.095, w: 0.77, h: 0.81 },
+    outerCornerRatio: 0.24,
+    screenCornerRatio: 0.18,
+    shellColor: '#8F8B82',
+    bezelColor: '#09090B',
+    cutout: 'none',
   },
   'device-generic': {
     id: 'device-generic',

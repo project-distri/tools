@@ -30,6 +30,7 @@
  */
 import type {
   FrameStyle,
+  HeaderOverlayConfig,
   MockupSubject,
   StudioDocumentState,
 } from '../types/studio';
@@ -190,6 +191,9 @@ export function getTitleBarHeight(subject: MockupSubject): number {
   if (style === 'browser-full-light' || style === 'browser-full-dark') {
     return 66;
   }
+  if (style === 'arc-light' || style === 'arc-dark') {
+    return 44;
+  }
   return 40;
 }
 
@@ -307,6 +311,74 @@ export function computeBezierMidpoint(
  * 6. Detect `isPixelExactEligible` and snap image origin to physical `exportScale` grid.
  * 7. Compute outer and concentric-locked inner corner radii.
  */
+/** Reserved stage regions computed for optional poster headline typography bands. */
+export interface HeaderReservedBand {
+  topReserve: number;
+  bottomReserve: number;
+  leftReserve: number;
+  /** Logical 1× box inside which the header copy is rendered, or `null` when disabled. */
+  textRect: { x: number; y: number; width: number; height: number } | null;
+}
+
+/**
+ * Calculates how much canvas margin to reserve for `doc.header` without letting headlines
+ * collide with the framed screenshot (expands `'auto'` canvases cleanly or carves space in
+ * fixed aspect ratios).
+ */
+export function computeHeaderReservedBand(
+  header: HeaderOverlayConfig | undefined,
+  canvasW: number,
+  canvasH: number,
+  isAutoCanvas: boolean
+): HeaderReservedBand {
+  if (!header?.enabled) {
+    return { topReserve: 0, bottomReserve: 0, leftReserve: 0, textRect: null };
+  }
+  const hasCopy = Boolean(
+    header.eyebrow.trim() || header.headline.trim() || header.subtitle.trim()
+  );
+  if (!hasCopy) {
+    return { topReserve: 0, bottomReserve: 0, leftReserve: 0, textRect: null };
+  }
+
+  const fScale = Math.max(0.75, Math.min(1.45, header.fontScale || 1));
+  if (header.layout === 'split-left') {
+    const rawW = Math.round(410 * fScale);
+    const leftReserve = isAutoCanvas
+      ? rawW
+      : Math.min(Math.round(Math.max(220, canvasW * 0.4)), rawW);
+    return {
+      topReserve: 0,
+      bottomReserve: 0,
+      leftReserve,
+      textRect: { x: 40, y: 36, width: Math.max(160, leftReserve - 52), height: Math.max(140, canvasH - 72) },
+    };
+  }
+
+  const rowHeight =
+    (header.eyebrow.trim() ? 30 : 0) +
+    (header.headline.trim() ? 58 : 0) +
+    (header.subtitle.trim() ? 38 : 0);
+  const desired = Math.max(92, Math.round(rowHeight * fScale + 26));
+  const bandH = isAutoCanvas ? desired : Math.min(Math.round(canvasH * 0.36), desired);
+
+  if (header.layout === 'bottom') {
+    return {
+      topReserve: 0,
+      bottomReserve: bandH,
+      leftReserve: 0,
+      textRect: { x: 44, y: canvasH - bandH + 10, width: Math.max(200, canvasW - 88), height: Math.max(64, bandH - 22) },
+    };
+  }
+
+  return {
+    topReserve: bandH,
+    bottomReserve: 0,
+    leftReserve: 0,
+    textRect: { x: 44, y: 24, width: Math.max(200, canvasW - 88), height: Math.max(64, bandH - 24) },
+  };
+}
+
 export function computeSubjectLayout(
   subject: MockupSubject,
   doc: StudioDocumentState,
@@ -353,31 +425,48 @@ export function computeSubjectLayout(
   }
 
   const preset = findPlatformPreset(doc.canvas.presetId);
+  const isAutoCanvas = preset.id === 'auto' || preset.width <= 0 || preset.height <= 0;
   let canvasWidth = preset.width;
   let canvasHeight = preset.height;
   let fitScale = subject.position.scale;
+  let headerBand: HeaderReservedBand;
 
-  if (preset.id === 'auto' || canvasWidth <= 0 || canvasHeight <= 0) {
-    // Auto canvas tightly wraps scaled subject frame plus symmetrical outer padding
+  if (isAutoCanvas) {
+    // Auto canvas tightly wraps scaled subject frame plus symmetrical outer padding + header band
     const pad = Math.max(0, doc.canvas.padding);
-    canvasWidth = Math.max(320, Math.round(naturalFrameW * subject.position.scale + pad * 2));
-    canvasHeight = Math.max(240, Math.round(naturalFrameH * subject.position.scale + pad * 2));
+    const baseW = Math.max(320, Math.round(naturalFrameW * subject.position.scale + pad * 2));
+    const baseH = Math.max(240, Math.round(naturalFrameH * subject.position.scale + pad * 2));
+    headerBand = computeHeaderReservedBand(doc.header, baseW, baseH, true);
+    canvasWidth = baseW + headerBand.leftReserve;
+    canvasHeight = baseH + headerBand.topReserve + headerBand.bottomReserve;
   } else {
-    // Fixed platform preset: fit subject cleanly within available inner rectangle, then apply user zoom
+    // Fixed platform preset: carve out header band & padding first, then fit subject in remaining box
+    headerBand = computeHeaderReservedBand(doc.header, canvasWidth, canvasHeight, false);
     const pad = Math.max(8, doc.canvas.padding);
-    const availW = Math.max(80, canvasWidth - pad * 2);
-    const availH = Math.max(80, canvasHeight - pad * 2);
+    const availW = Math.max(80, canvasWidth - headerBand.leftReserve - pad * 2);
+    const availH = Math.max(
+      80,
+      canvasHeight - headerBand.topReserve - headerBand.bottomReserve - pad * 2
+    );
     fitScale = Math.min(availW / naturalFrameW, availH / naturalFrameH) * subject.position.scale;
   }
 
   const frameWidth = naturalFrameW * fitScale;
   const frameHeight = naturalFrameH * fitScale;
 
-  // Map normalized pan [-1, 1] across 90% of available margin so edges retain subtle breathing room
-  const freeX = Math.max(0, (canvasWidth - frameWidth) / 2);
-  const freeY = Math.max(0, (canvasHeight - frameHeight) / 2);
-  const cx = canvasWidth / 2 + Math.max(-1, Math.min(1, subject.position.x)) * freeX * 0.9;
-  const cy = canvasHeight / 2 + Math.max(-1, Math.min(1, subject.position.y)) * freeY * 0.9;
+  // Map normalized pan [-1, 1] across 90% of available margin inside the non-header content rect
+  const contentW = Math.max(1, canvasWidth - headerBand.leftReserve);
+  const contentH = Math.max(1, canvasHeight - headerBand.topReserve - headerBand.bottomReserve);
+  const freeX = Math.max(0, (contentW - frameWidth) / 2);
+  const freeY = Math.max(0, (contentH - frameHeight) / 2);
+  const cx =
+    headerBand.leftReserve +
+    contentW / 2 +
+    Math.max(-1, Math.min(1, subject.position.x)) * freeX * 0.9;
+  const cy =
+    headerBand.topReserve +
+    contentH / 2 +
+    Math.max(-1, Math.min(1, subject.position.y)) * freeY * 0.9;
 
   let frameX = cx - frameWidth / 2;
   let frameY = cy - frameHeight / 2;
@@ -493,5 +582,76 @@ export function computeSubjectLayout(
     insetBottom: scaledInBottom,
     insetLeft: scaledInLeft,
     isPixelExactEligible,
+  };
+}
+
+/** Result returned by `computeMagneticSnapBox()` describing snapped box coordinates and active guide lines. */
+export interface MagneticSnapResult {
+  x: number;
+  y: number;
+  /** Normalized `[0, 1]` X coordinate of the active vertical guide line, or `null` if unsnapped. */
+  guideX: number | null;
+  /** Normalized `[0, 1]` Y coordinate of the active horizontal guide line, or `null` if unsnapped. */
+  guideY: number | null;
+}
+
+/**
+ * Evaluates magnetic center (`0.5`) and safe-margin (`0.04` / `0.96`) alignment guides
+ * for normalized image-local box annotations so dragging locks smoothly onto key axes.
+ */
+export function computeMagneticSnapBox(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  threshold = 0.016
+): MagneticSnapResult {
+  let snappedX = x;
+  let guideX: number | null = null;
+  if (Math.abs(x + w / 2 - 0.5) < threshold) {
+    snappedX = 0.5 - w / 2;
+    guideX = 0.5;
+  } else if (Math.abs(x - 0.04) < threshold) {
+    snappedX = 0.04;
+    guideX = 0.04;
+  } else if (Math.abs(x + w - 0.96) < threshold) {
+    snappedX = 0.96 - w;
+    guideX = 0.96;
+  }
+
+  let snappedY = y;
+  let guideY: number | null = null;
+  if (Math.abs(y + h / 2 - 0.5) < threshold) {
+    snappedY = 0.5 - h / 2;
+    guideY = 0.5;
+  } else if (Math.abs(y - 0.04) < threshold) {
+    snappedY = 0.04;
+    guideY = 0.04;
+  } else if (Math.abs(y + h - 0.96) < threshold) {
+    snappedY = 0.96 - h;
+    guideY = 0.96;
+  }
+
+  return { x: snappedX, y: snappedY, guideX, guideY };
+}
+
+/**
+ * Clamps normalized subject framing position `[-1, 1]` and snaps magnetically to exact
+ * horizontal/vertical stage centers (`0`) when within `threshold`.
+ */
+export function computeSubjectSnapPosition(
+  rawX: number,
+  rawY: number,
+  threshold = 0.03
+): { x: number; y: number; snapX: boolean; snapY: boolean } {
+  const clampedX = Math.max(-1, Math.min(1, rawX));
+  const clampedY = Math.max(-1, Math.min(1, rawY));
+  const snapX = Math.abs(clampedX) < threshold;
+  const snapY = Math.abs(clampedY) < threshold;
+  return {
+    x: snapX ? 0 : clampedX,
+    y: snapY ? 0 : clampedY,
+    snapX,
+    snapY,
   };
 }

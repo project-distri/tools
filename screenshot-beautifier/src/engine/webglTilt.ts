@@ -26,7 +26,19 @@
  *   renders during interactive drags or video exports never leak GPU memory.
  */
 import type { MockupSubject, ShadowConfig } from '../types/studio';
+import { HARDWARE_FINISH_PALETTES } from '../state/presets/devices';
+import { hexToRgb } from './analysis';
 import { computeGlowShadowRgb, computeTintedShadowRgb } from './shadows';
+
+/**
+ * Resolves normalized `[r, g, b]` floats (`0..1`) for the extruded 3D chassis side edge
+ * matching the active `subject.hardwareFinish` metallic finish.
+ */
+export function resolveExtrudeEdgeRgb(subject: MockupSubject): [number, number, number] {
+  const finish = HARDWARE_FINISH_PALETTES[subject.hardwareFinish ?? 'default'];
+  const rgb = hexToRgb(finish.extrudeHex);
+  return [rgb.r / 255, rgb.g / 255, rgb.b / 255];
+}
 
 /**
  * GLSL ES 3.00 vertex shader transforming aspect-scaled 2D quad corners `(aPos.x, aPos.y, 0, 1)`
@@ -54,6 +66,9 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uTex;
 uniform float uGlare;
+uniform float uSolidMask;
+uniform vec3 uEdgeColor;
+uniform float uEdgeShade;
 out vec4 outColor;
 
 vec3 acesFilmic(vec3 x) {
@@ -69,6 +84,10 @@ void main() {
   vec4 texel = texture(uTex, vUv);
   if (texel.a <= 0.002) {
     discard;
+  }
+  if (uSolidMask > 0.5) {
+    outColor = vec4(uEdgeColor * uEdgeShade, texel.a);
+    return;
   }
   vec3 col = texel.rgb;
   if (uGlare > 0.001) {
@@ -266,18 +285,43 @@ export function renderWebglTiltedQuad(
 
   // Compose Euler rotations in intrinsic Z <- Y <- X order, then push along -Z into camera frustum
   const proj = createMat4Perspective(fovRad, aspect, 0.1, 100);
-  const model = mulMat4(
-    transMat4(0, 0, zOffset),
-    mulMat4(
-      rotZMat4((subject.rotationDeg * Math.PI) / 180),
-      mulMat4(rotYMat4((subject.tiltY * Math.PI) / 180), rotXMat4((subject.tiltX * Math.PI) / 180))
-    )
+  const rotMat = mulMat4(
+    rotZMat4((subject.rotationDeg * Math.PI) / 180),
+    mulMat4(rotYMat4((subject.tiltY * Math.PI) / 180), rotXMat4((subject.tiltX * Math.PI) / 180))
   );
-  const mvp = mulMat4(proj, model);
 
   gl.useProgram(cachedProgram);
-  gl.uniformMatrix4fv(gl.getUniformLocation(cachedProgram, 'uMvp'), false, mvp);
-  gl.uniform1f(gl.getUniformLocation(cachedProgram, 'uGlare'), subject.screenGlare);
+  const uMvpLoc = gl.getUniformLocation(cachedProgram, 'uMvp');
+  const uGlareLoc = gl.getUniformLocation(cachedProgram, 'uGlare');
+  const uSolidMaskLoc = gl.getUniformLocation(cachedProgram, 'uSolidMask');
+  const uEdgeColorLoc = gl.getUniformLocation(cachedProgram, 'uEdgeColor');
+  const uEdgeShadeLoc = gl.getUniformLocation(cachedProgram, 'uEdgeShade');
+
+  // Render back-to-front extruded chassis edge slices whenever extrudeDepth > 0
+  const extrudeDepth = Math.max(0, Math.min(24, subject.extrudeDepth ?? 10));
+  if (extrudeDepth > 0 && (Math.abs(subject.tiltX) > 0.25 || Math.abs(subject.tiltY) > 0.25)) {
+    const [er, eg, eb] = resolveExtrudeEdgeRgb(subject);
+    const sliceCount = Math.min(14, Math.max(4, Math.round(extrudeDepth * 0.55)));
+    const totalDepthWorld = extrudeDepth * 0.0042;
+    gl.uniform1f(uSolidMaskLoc, 1.0);
+    gl.uniform1f(uGlareLoc, 0.0);
+    gl.uniform3f(uEdgeColorLoc, er, eg, eb);
+
+    for (let s = sliceCount; s >= 1; s--) {
+      const zSlice = zOffset - (totalDepthWorld * s) / sliceCount;
+      const sliceMvp = mulMat4(proj, mulMat4(transMat4(0, 0, zSlice), rotMat));
+      const shade = 0.58 + 0.36 * (1 - s / sliceCount);
+      gl.uniform1f(uEdgeShadeLoc, shade);
+      gl.uniformMatrix4fv(uMvpLoc, false, sliceMvp);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+  }
+
+  // Front glossy UI/screen surface rendered on top
+  const frontMvp = mulMat4(proj, mulMat4(transMat4(0, 0, zOffset), rotMat));
+  gl.uniform1f(uSolidMaskLoc, 0.0);
+  gl.uniform1f(uGlareLoc, subject.screenGlare);
+  gl.uniformMatrix4fv(uMvpLoc, false, frontMvp);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
   // Composite onto a 2D canvas carrying a grounded ambient cast shadow honoring doc.shadow

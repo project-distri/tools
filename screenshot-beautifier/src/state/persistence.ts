@@ -25,10 +25,12 @@
  *   keep the studio interactive.
  */
 import { get, set, del } from 'idb-keyval';
-import type { StudioDocumentState } from '../types/studio';
+import type { BrandKit, StudioDocumentState } from '../types/studio';
 
 /** `localStorage` key storing serialized `StudioDocumentState` JSON. */
 const DOC_STORAGE_KEY = 'distridash:studio-v2:document';
+/** `localStorage` key storing saved founder Brand Kits (survives document reset). */
+const BRAND_KITS_STORAGE_KEY = 'distridash:studio-v2:brand-kits';
 /** Key prefix isolating studio binary blobs inside the default `idb-keyval` store. */
 const IDB_ASSET_PREFIX = 'studio-v2-asset:';
 
@@ -208,4 +210,74 @@ export function decodeStyleFromHash(hash: string): SharedStylePayload | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Loads saved client-side Brand Kits from `localStorage`, returning an empty array
+ * if absent, corrupted, or running outside a browser context.
+ */
+export function loadBrandKits(): BrandKit[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(BRAND_KITS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as BrandKit[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Persists user-created Brand Kits to `localStorage` independently of document resets.
+ */
+export function saveBrandKits(kits: BrandKit[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BRAND_KITS_STORAGE_KEY, JSON.stringify(kits.slice(0, 24)));
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+/**
+ * Captures a portable `BrandKit` snapshot from the active studio document so teams can
+ * stamp repeatable brand palettes, frames, corners, shadows, and handle signatures in 1 click.
+ */
+export function createBrandKitFromDocument(
+  doc: StudioDocumentState,
+  name: string,
+  brandHandle = ''
+): BrandKit {
+  const subject = doc.subjects[0];
+  const primaryColor =
+    doc.background.mode === 'linear'
+      ? doc.background.linearStops[0]?.color ?? doc.background.meshBaseColor
+      : doc.background.mode === 'solid' || doc.background.mode === 'pattern'
+        ? doc.background.solidColor
+        : doc.background.meshPoints[0]?.color ?? doc.background.meshBaseColor;
+  const secondaryColor =
+    doc.background.mode === 'linear'
+      ? doc.background.linearStops[1]?.color ?? doc.background.meshBaseColor
+      : doc.background.meshPoints[1]?.color ?? doc.background.meshBaseColor;
+
+  return {
+    id: `kit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: name.trim() || 'My Brand Kit',
+    primaryColor,
+    secondaryColor,
+    background: {
+      ...doc.background,
+      // Strip transient local wallpaper IDB key when saving a portable kit
+      imageAssetId: null,
+      linearStops: doc.background.linearStops.map((s) => ({ ...s })),
+      meshPoints: doc.background.meshPoints.map((p) => ({ ...p })),
+    },
+    frameStyle: subject?.frameStyle ?? 'macos-dark',
+    borderTreatment: subject?.borderTreatment ?? 'liquid',
+    outerRadius: subject?.outerRadius ?? 18,
+    shadow: { ...doc.shadow },
+    brandHandle: brandHandle.trim(),
+    updatedAt: Date.now(),
+  };
 }

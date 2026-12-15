@@ -493,3 +493,11 @@ export const ALL_STYLE_PRESETS: StylePresetDefinition[] = [
   ...PATTERN_PRESETS,
   ...BUILTIN_WALLPAPERS,
 ];
+
+/**
+ * Resolves a curated backdrop preset by `id`, falling back cleanly to the first mesh
+ * preset (`midnight-indigo`) if `id` is missing or unrecognized.
+ */
+export function getStylePresetById(id: string): StylePresetDefinition {
+  return ALL_STYLE_PRESETS.find((p) => p.id === id) ?? ALL_STYLE_PRESETS[0]!;
+}

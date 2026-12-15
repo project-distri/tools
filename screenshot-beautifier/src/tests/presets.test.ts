@@ -63,9 +63,9 @@ describe('Preset Registries Integrity (Styles, Platforms, Devices)', () => {
     expect(findPlatformPreset('nonexistent-fallback').id).toBe(PLATFORM_PRESETS[0]!.id);
   });
 
-  it('validates all 6 declarative device frame specifications', () => {
+  it('validates all 8 declarative device frame specifications', () => {
     const specs = Object.values(DEVICE_FRAME_SPECS);
-    expect(specs.length).toBe(6);
+    expect(specs.length).toBe(8);
 
     for (const spec of specs) {
       expect(spec).toBeDefined();
