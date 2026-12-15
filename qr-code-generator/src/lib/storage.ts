@@ -1,3 +1,15 @@
+/**
+ * @module lib/storage
+ * LocalStorage Persistence, Theme Preference, and URL `#s=` Bookmark Serialization.
+ *
+ * Architectural Role:
+ * - Hydration priority on boot (`loadInitialToolState`):
+ *   1. URL `#s=<base64url>` bookmark hash (restores shared configurations)
+ *   2. LocalStorage draft (`distridash_static_qr_state_v1`)
+ *   3. Clean blank initial state (`createInitialToolState`)
+ * - Strips large uploaded `uploadedLogoDataUrl` and `photoDataUrl` (>2KB) from URL `#s=`
+ *   bookmark hashes so shared links stay compact and never hit browser URL limits.
+ */
 import { createInitialToolState } from '../data/presets';
 import type { QrToolState, ThemeMode } from '../types/qr';
 import { getInitialEmbedTheme, getInitialHashFromContext } from '../../../shared/embed';
@@ -62,6 +74,7 @@ function hydrateState(raw: unknown): QrToolState | null {
   };
 }
 
+/** Encodes `QrToolState` into a shareable `#s=` base64url hash while stripping oversized inline images. */
 export function encodeStateToHash(state: QrToolState): string {
   const hashSafeState: QrToolState = {
     ...state,
@@ -84,6 +97,7 @@ export function encodeStateToHash(state: QrToolState): string {
   return `${HASH_PREFIX}${encodeUtf8Base64Url(JSON.stringify(hashSafeState))}`;
 }
 
+/** Resolves initial state from `#s=` hash bookmark, LocalStorage draft, or clean blank default. */
 export function loadInitialToolState(): QrToolState {
   if (typeof window !== 'undefined') {
     const hash = getInitialHashFromContext();
@@ -115,6 +129,7 @@ export function loadInitialToolState(): QrToolState {
   return createInitialToolState();
 }
 
+/** Debounced persistence to LocalStorage and `history.replaceState` `#s=` URL sync. */
 export function persistToolState(state: QrToolState): void {
   if (typeof window === 'undefined') {
     return;

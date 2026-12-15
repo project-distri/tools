@@ -1,3 +1,8 @@
+/**
+ * @module data/presets
+ * Curated QR Styling Presets, Offline Photo QR Art Backdrops, UTM Surface Templates,
+ * and Clean Cold-Start / Showcase State Factories.
+ */
 import type { CornerDotType, CornerSquareType, DotType } from 'qr-code-styling';
 import type {
   ColorPreset,
@@ -6,6 +11,7 @@ import type {
   UtmSurfacePreset,
 } from '../types/qr';
 
+/** Offline procedural gradient/scene backdrops rendered locally with zero external network fetches. */
 export const PHOTO_ART_BACKDROPS: PhotoArtBackdropPreset[] = [
   {
     id: 'nordic-aurora',
@@ -168,6 +174,7 @@ export const CORNER_STYLE_OPTIONS: Array<{
 
 export const SAMPLE_PREVIEW_URL = 'https://yourdomain.com';
 
+/** Clean blank-URL initial state so first-time visitors never have to clear forced branding. */
 export function createInitialToolState(): QrToolState {
   return {
     destinationUrl: '',
@@ -205,6 +212,7 @@ export function createInitialToolState(): QrToolState {
   };
 }
 
+/** Populated DistriDash launch-slide showcase loaded only on explicit "Try Example" click. */
 export function createExampleToolState(): QrToolState {
   return {
     destinationUrl: 'https://distridash.com/demo#signup',

@@ -1,3 +1,12 @@
+/**
+ * @module lib/qrOptions
+ * Classic Vector `qr-code-styling` Configuration Builder.
+ *
+ * Architectural Role:
+ * - Maps studio `QrStyleConfig` tokens (colors, 45° gradients, dot/corner geometry, quiet-zone margin,
+ *   center logo padding, and Reed-Solomon error correction via `resolveEffectiveEcLevel`) into
+ *   validated `qr-code-styling` `Options` for SVG preview and PNG/SVG export.
+ */
 import type { Options } from 'qr-code-styling';
 import type { MarginPreset, QrStyleConfig } from '../types/qr';
 import { createSampleCenterLogoDataUrl } from './logoLoader';

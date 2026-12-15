@@ -1,3 +1,11 @@
+/**
+ * @module lib/contrast
+ * WCAG 2.1 Relative Luminance, Hex Parsing, and QR Scanability Contrast Checker.
+ *
+ * Architectural Role:
+ * - Evaluates worst-case contrast across solid or two-stop gradient QR foreground inks
+ *   against the background/quiet-zone plate, flagging ratios below 3.5:1 before export.
+ */
 export interface QrContrastCheck {
   minRatio: number;
   isScannable: boolean;
@@ -5,6 +13,7 @@ export interface QrContrastCheck {
   warning: string | null;
 }
 
+/** Parses `#RGB` or `#RRGGBB` hex strings into 8-bit `[r, g, b]` tuples, or `null` if malformed. */
 export function parseHexRgb(hex: string): [number, number, number] | null {
   const cleaned = hex.trim().replace(/^#/, '');
   if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
@@ -29,12 +38,14 @@ function channelLum(channel255: number): number {
   return srgb <= 0.03928 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
 }
 
+/** Computes WCAG 2.1 relative luminance (`0` black .. `1` white) via piecewise sRGB linearization. */
 export function getRelativeLuminance(hex: string): number {
   const rgb = parseHexRgb(hex);
   if (!rgb) return 0;
   return 0.2126 * channelLum(rgb[0]) + 0.7152 * channelLum(rgb[1]) + 0.0722 * channelLum(rgb[2]);
 }
 
+/** Computes symmetric WCAG contrast ratio (`1..21`) between two hex colors. */
 export function getContrastRatio(hexA: string, hexB: string): number {
   const lumA = getRelativeLuminance(hexA);
   const lumB = getRelativeLuminance(hexB);

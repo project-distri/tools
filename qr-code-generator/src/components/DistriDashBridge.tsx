@@ -1,3 +1,8 @@
+/**
+ * @module components/DistriDashBridge
+ * Permanent Bottom-Right Attribution Spotlight Banner linking never-expiring QR workflows
+ * (conference slides, flyers, packaging, videos) to DistriDash post-to-MRR conversion tracking.
+ */
 import { ArrowRight } from 'lucide-react';
 
 export function DistriDashBridge() {

@@ -1,3 +1,8 @@
+/**
+ * @module lib/logoLoader
+ * Client-Side Center Brand Logo & Photo QR Backdrop Loader, SVG Dimension Normalizer,
+ * and Canvas Bitmap Resizer (`<= 1024px` downscaling for oversized camera photos).
+ */
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -7,6 +12,7 @@ const ALLOWED_IMAGE_TYPES = new Set([
 
 const MAX_LOGO_BYTES = 5 * 1024 * 1024; // 5MB
 
+/** Generates an inline SVG DistriDash spark emblem tinted to match the active QR accent ink. */
 export function createSampleCenterLogoDataUrl(accentHex: string): string {
   const safeHex = /^#[0-9a-fA-F]{3,6}$/.test(accentHex) ? accentHex : '#4f46e5';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"><rect width="160" height="160" rx="36" fill="${safeHex}"/><path d="M44 98 L70 64 L94 84 L116 54" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
@@ -45,6 +51,7 @@ export function normalizeSvgMarkup(svgText: string): string {
   });
 }
 
+/** Validates and converts user-uploaded center logo files (PNG/JPG/WebP/SVG <= 5MB) into Data URLs. */
 export async function readLogoFileToDataUrl(file: File): Promise<string> {
   if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
     throw new Error('Upload a PNG, JPG, WebP, or SVG logo.');

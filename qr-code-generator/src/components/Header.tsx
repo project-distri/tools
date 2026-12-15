@@ -1,3 +1,8 @@
+/**
+ * @module components/Header
+ * Standalone Studio Header & Embed Utility Strip for Static QR Code Generator.
+ * Includes back-to-`/tools` navigation, `Try Example`, `#s=` bookmark copying, `Reset`, and Light/Dark toggle.
+ */
 import { ArrowLeft, BookmarkCheck, BookmarkPlus, ExternalLink, Moon, RotateCcw, Sparkles, Sun } from 'lucide-react';
 import type { ThemeMode } from '../types/qr';
 

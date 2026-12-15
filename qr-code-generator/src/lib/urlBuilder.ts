@@ -1,3 +1,13 @@
+/**
+ * @module lib/urlBuilder
+ * Destination URL Validator, Protocol Normalizer, and GA4-Safe UTM Tagging Engine.
+ *
+ * Architectural Role:
+ * - Rejects unsafe protocols (`javascript:`, `data:`, `vbscript:`, `file:`) while gracefully
+ *   inferring `https://` (or `http://` for localhost) when founders paste bare domains.
+ * - Preserves non-UTM query parameters and trailing `#hash` anchors while normalizing managed
+ *   UTM parameters (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`).
+ */
 import type { UtmConfig } from '../types/qr';
 
 const DISALLOWED_SCHEMES_RE = /^(javascript|data|vbscript|file|mailto|tel|blob):/i;
