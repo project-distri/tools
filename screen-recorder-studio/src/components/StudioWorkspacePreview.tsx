@@ -7,6 +7,7 @@
  */
 import {
   AudioLines,
+  Bot,
   Camera,
   Captions,
   Download,
@@ -54,9 +55,11 @@ import {
 } from "../storage/projectPersistence";
 import { useProjectStore } from "../store/useProjectStore";
 import { AudioAndCaptionsPanel } from "./AudioAndCaptionsPanel";
+import { ByokCopilotModal } from "./ByokCopilotModal";
 import { CameraEffectsControls } from "./CameraEffectsControls";
 import { MasksInspectorPanel, SceneCanvasInspector } from "./CanvasInspector";
 import { DistriDashBridge } from "./DistriDashBridge";
+import { ExportModal } from "./ExportModal";
 import { NotesDrawer } from "./NotesDrawer";
 import { StageCompositorView } from "./StageCompositorView";
 import { nextClipSpeed, TimelinePanel } from "./timeline/TimelinePanel";
@@ -117,6 +120,8 @@ export function StudioWorkspacePreview() {
   const [soundPack, setSoundPack] = useState<InputSoundPackId>("mechanical");
   const [masterVolume, setMasterVolume] = useState(1);
   const [audioMuted, setAudioMuted] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [byokOpen, setByokOpen] = useState(false);
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const [backendKind, setBackendKind] = useState<CompositorBackendKind>("webgl2");
   const [webcamEffectStatus, setWebcamEffectStatus] = useState<WebcamEffectStatus>({
@@ -779,15 +784,10 @@ export function StudioWorkspacePreview() {
             <button
               type="button"
               className="rs-btn-primary mt-1 w-full"
-              onClick={() =>
-                pushToast(
-                  "Hardware WebCodecs MP4, WebM, WASM GIF, and Raw Stems ZIP unlock in Step 9.",
-                  "info"
-                )
-              }
+              onClick={() => setExportOpen(true)}
             >
               <Download size={14} />
-              <span>Export MP4 / GIF (Step 9)</span>
+              <span>Export MP4 / WebM / GIF</span>
             </button>
           </div>
 
@@ -902,6 +902,14 @@ export function StudioWorkspacePreview() {
                 }}
               >
                 <Wand2 size={15} />
+              </button>
+              <button
+                type="button"
+                className="rs-icon-btn"
+                title="AI Timeline Copilot (Zero-Key or BYOK)"
+                onClick={() => setByokOpen(true)}
+              >
+                <Bot size={15} />
               </button>
             </div>
 
@@ -1031,6 +1039,24 @@ export function StudioWorkspacePreview() {
           const clip = clips.find((c) => c.id === id);
           if (clip) setClipSpeed(id, nextClipSpeed(clip.speed));
         }}
+      />
+
+      <ExportModal
+        open={exportOpen}
+        project={project}
+        totalDurationMs={totalDurationMs}
+        onClose={() => setExportOpen(false)}
+        onNotify={pushToast}
+      />
+
+      <ByokCopilotModal
+        open={byokOpen}
+        project={project}
+        playheadMs={playheadMs}
+        totalDurationMs={totalDurationMs}
+        onClose={() => setByokOpen(false)}
+        onCommitTimelineEdit={commitTimelineEdit}
+        onNotify={pushToast}
       />
     </div>
   );
