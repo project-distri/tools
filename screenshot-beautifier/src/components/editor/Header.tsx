@@ -258,7 +258,33 @@ export const Header = memo(function Header() {
 
       <div className="brand">
         <div className="brand-mark" aria-hidden="true">
-          <Sparkles size={16} strokeWidth={2.4} />
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <rect
+              x="3.2"
+              y="4.2"
+              width="14.2"
+              height="11.8"
+              rx="2.6"
+              fill="rgba(255,255,255,0.14)"
+              stroke="currentColor"
+              strokeWidth="1.9"
+            />
+            <circle cx="6.2" cy="7.2" r="0.9" fill="currentColor" />
+            <circle cx="8.8" cy="7.2" r="0.9" fill="currentColor" />
+            <path
+              d="M6.2 12.2h6.4"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+            />
+            <path
+              d="M18.2 13.1l.95 2.45 2.45.95-2.45.95-.95 2.45-.95-2.45-2.45-.95 2.45-.95.95-2.45z"
+              fill="#10b981"
+              stroke="#ffffff"
+              strokeWidth="0.6"
+              strokeLinejoin="round"
+            />
+          </svg>
         </div>
         <span className="word hidden lg:inline">Screenshot Beautifier</span>
         <a
