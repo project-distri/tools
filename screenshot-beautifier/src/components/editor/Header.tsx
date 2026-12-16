@@ -247,7 +247,7 @@ export function Header() {
     <header className="studio-header">
       {!embed && (
         <a
-          href="/tools/"
+          href="/tools"
           className="btn-ghost text-xs font-semibold inline-flex items-center gap-1.5 mr-1"
           title="Back to DistriDash Tools"
         >
