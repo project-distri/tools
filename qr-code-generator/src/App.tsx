@@ -16,6 +16,7 @@ import {
 } from './data/presets';
 import {
   copyTextToClipboard,
+  downloadFramedCardPng,
   downloadQrFile,
   renderQrToRgbaForVerification,
 } from './lib/export';
@@ -210,6 +211,16 @@ export function App() {
     );
   };
 
+  const handleDownloadCard = async (context: 'slide' | 'flyer') => {
+    await downloadFramedCardPng({
+      context,
+      encodedUrl: targetData,
+      style: state.style,
+      cardCopy: state.cardCopy,
+      filename: state.downloadFilename,
+    });
+  };
+
   const handleCopyBookmark = async () => {
     const hash = encodeStateToHash(state);
     const fullUrl = `${getEmbedBookmarkBaseUrl()}${hash}`;
@@ -274,13 +285,16 @@ export function App() {
               encodedUrl={encodedUrl}
               hasCustomUrl={urlResult.isValid}
               style={state.style}
+              cardCopy={state.cardCopy}
               exportSize={state.exportSize}
               matrix={matrixSnapshot}
               photoImg={photoImg}
               logoImg={logoImg}
               stressReport={stressReport}
               isVerifying={isVerifying}
+              onCardCopyChange={(cardCopy) => setState((prev) => ({ ...prev, cardCopy }))}
               onDownload={handleDownload}
+              onDownloadCard={handleDownloadCard}
               onLoadExample={() => setState(createExampleToolState())}
               onRerunStressCheck={() => setVerifyNonce((n) => n + 1)}
               onApplyStressFix={handleApplyStressFix}

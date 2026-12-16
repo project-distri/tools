@@ -598,7 +598,11 @@ export function QrControls({
                   <div>
                     <div className="mb-1 flex items-center justify-between text-[11px]">
                       <label htmlFor="qr-halftone-scale" className="font-medium text-zinc-700 dark:text-zinc-300">
-                        Center Dot Aperture ({Math.round(style.halftoneDotScale * 100)}%)
+                        Center Dot Aperture (
+                        {style.photoClearDots
+                          ? `${Math.round(Math.max(0.24, Math.min(0.46, style.halftoneDotScale * 0.58)) * 100)}% micro`
+                          : `${Math.round(style.halftoneDotScale * 100)}%`}
+                        )
                       </label>
                       <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
                         Smaller = more artwork · Larger = safer scan
@@ -641,20 +645,90 @@ export function QrControls({
                   </div>
 
                   <div className="grid grid-cols-3 gap-1.5">
-                    {HALFTONE_SHAPES.map((shape) => (
-                      <button
-                        key={shape.id}
-                        type="button"
-                        onClick={() => onStyleChange({ ...style, halftoneShape: shape.id })}
-                        className={`rounded-lg border py-1 text-[11px] font-medium transition ${
-                          style.halftoneShape === shape.id
-                            ? 'border-indigo-500 bg-indigo-600 text-white'
-                            : 'border-zinc-200 bg-white text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
-                        }`}
-                      >
-                        {shape.label}
-                      </button>
-                    ))}
+                    {HALFTONE_SHAPES.map((shape) => {
+                      const active = style.photoClearDots
+                        ? shape.id === 'dot'
+                        : style.halftoneShape === shape.id;
+                      return (
+                        <button
+                          key={shape.id}
+                          type="button"
+                          onClick={() =>
+                            onStyleChange({
+                              ...style,
+                              halftoneShape: shape.id,
+                              photoClearDots: shape.id === 'dot' ? style.photoClearDots : false,
+                            })
+                          }
+                          className={`rounded-lg border py-1 text-[11px] font-medium transition ${
+                            active
+                              ? 'border-indigo-500 bg-indigo-600 text-white'
+                              : 'border-zinc-200 bg-white text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
+                        >
+                          {shape.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Opt-in Photo Reveal & Full-Bleed Border Toggles (Off by default) */}
+                  <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-white/75 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+                    <label
+                      htmlFor="qr-photo-bleed-margin"
+                      className="flex cursor-pointer items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-100">
+                          Full-bleed image outer border
+                        </div>
+                        <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                          Extend picture across the outer margin instead of solid white
+                        </div>
+                      </div>
+                      <span className="relative inline-flex shrink-0 items-center">
+                        <input
+                          id="qr-photo-bleed-margin"
+                          name="qrPhotoBleedMargin"
+                          type="checkbox"
+                          checked={style.photoBleedMargin}
+                          onChange={(e) =>
+                            onStyleChange({ ...style, photoBleedMargin: e.target.checked })
+                          }
+                          className="peer sr-only"
+                        />
+                        <span className="h-5 w-9 rounded-full bg-zinc-300 transition peer-checked:bg-indigo-600 dark:bg-zinc-700" />
+                        <span className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition peer-checked:translate-x-4" />
+                      </span>
+                    </label>
+
+                    <label
+                      htmlFor="qr-photo-clear-dots"
+                      className="flex cursor-pointer items-center justify-between gap-2 border-t border-zinc-100 pt-2 dark:border-zinc-800"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-100">
+                          Micro-dots for clear photo
+                        </div>
+                        <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                          Smaller circular dots so portraits &amp; artwork stay clearly visible
+                        </div>
+                      </div>
+                      <span className="relative inline-flex shrink-0 items-center">
+                        <input
+                          id="qr-photo-clear-dots"
+                          name="qrPhotoClearDots"
+                          type="checkbox"
+                          checked={style.photoClearDots}
+                          onChange={(e) =>
+                            onStyleChange({ ...style, photoClearDots: e.target.checked })
+                          }
+                          className="peer sr-only"
+                        />
+                        <span className="h-5 w-9 rounded-full bg-zinc-300 transition peer-checked:bg-indigo-600 dark:bg-zinc-700" />
+                        <span className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition peer-checked:translate-x-4" />
+                      </span>
+                    </label>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">

@@ -49,6 +49,10 @@ function hydrateState(raw: unknown): QrToolState | null {
       ...defaults.style,
       ...(candidate.style && typeof candidate.style === 'object' ? candidate.style : {}),
     },
+    cardCopy: {
+      ...defaults.cardCopy,
+      ...(candidate.cardCopy && typeof candidate.cardCopy === 'object' ? candidate.cardCopy : {}),
+    },
     exportSize:
       candidate.exportSize === 512 ||
       candidate.exportSize === 1024 ||

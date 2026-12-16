@@ -52,12 +52,25 @@ export interface QrStyleConfig {
   halftoneShape: HalftoneDotShape;
   photoDarkTint: string;
   photoLightTint: string;
+  /** Opt-in: paint photo/artwork across the outer quiet-zone margin too (off by default). */
+  photoBleedMargin: boolean;
+  /** Opt-in: switch to finer circular micro-dots so the underlying photo reads clearly (off by default). */
+  photoClearDots: boolean;
+}
+
+export interface PreviewCardCopy {
+  slideBadge: string;
+  slideHeadline: string;
+  slideSubtitle: string;
+  flyerBadge: string;
+  flyerSubtitle: string;
 }
 
 export interface QrToolState {
   destinationUrl: string;
   utm: UtmConfig;
   style: QrStyleConfig;
+  cardCopy: PreviewCardCopy;
   exportSize: ExportPngSize;
   downloadFilename: string;
 }

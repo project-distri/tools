@@ -172,7 +172,8 @@ function drawCornerFinderPattern(
   x: number,
   y: number,
   mod: number,
-  style: QrStyleConfig
+  style: QrStyleConfig,
+  platePadScale = 0.85
 ): void {
   const outerSize = mod * 7;
   const innerCut = mod * 5;
@@ -180,9 +181,9 @@ function drawCornerFinderPattern(
   const cornerKind = style.cornerSquareType;
   const dotKind = style.cornerDotType;
 
-  // Solid 1-module protective light separator plate underneath the 7x7 finder so dark photos never fuse with ring
+  // Solid protective separator plate underneath the 7x7 finder so dark photos never fuse with ring
   ctx.fillStyle = style.photoLightTint;
-  const platePad = mod * 0.85;
+  const platePad = mod * platePadScale;
   const plateRadius = cornerKind === 'dot' ? outerSize / 2 + platePad : mod * 1.4;
   drawRoundedRectPath(
     ctx,
@@ -221,9 +222,14 @@ function drawModuleSubcell(
   mod: number,
   scale: number,
   shape: QrStyleConfig['halftoneShape'],
-  fill: string
+  fill: string,
+  alpha = 1
 ): void {
-  const d = Math.max(1.4, mod * scale);
+  const d = Math.max(1.2, mod * scale);
+  if (alpha < 0.999) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+  }
   ctx.fillStyle = fill;
   if (shape === 'dot') {
     ctx.beginPath();
@@ -234,6 +240,9 @@ function drawModuleSubcell(
     ctx.fill();
   } else {
     ctx.fillRect(cx - d / 2, cy - d / 2, d, d);
+  }
+  if (alpha < 0.999) {
+    ctx.restore();
   }
 }
 
@@ -247,45 +256,50 @@ export interface PhotoQrRenderInputs {
   snapshot?: QrMatrixSnapshot;
 }
 
-/** Samples exact per-module background luminance (0..1) via an N×N micro-canvas so adaptive ink sizing never misreads DPR transforms. */
+/** Samples exact per-module background luminance (0..1) via a micro-canvas aligned to matrix or full-bleed framing. */
 function sampleBackdropModuleLuminance(
   size: number,
   presetId: string,
   photoOpacity: number,
-  photoImg?: HTMLImageElement | null
+  photoImg?: HTMLImageElement | null,
+  quiet = 0
 ): Float32Array | null {
   if (typeof document === 'undefined' || size <= 0) return null;
+  const total = size + quiet * 2;
   const micro = document.createElement('canvas');
-  micro.width = size;
-  micro.height = size;
+  micro.width = total;
+  micro.height = total;
   const mctx = micro.getContext('2d', { willReadFrequently: true });
   if (!mctx) return null;
 
   mctx.fillStyle = '#ffffff';
-  mctx.fillRect(0, 0, size, size);
+  mctx.fillRect(0, 0, total, total);
   mctx.globalAlpha = photoOpacity;
   if (photoImg && photoImg.naturalWidth > 0 && photoImg.naturalHeight > 0) {
-    const scale = Math.max(size / photoImg.naturalWidth, size / photoImg.naturalHeight);
+    const scale = Math.max(total / photoImg.naturalWidth, total / photoImg.naturalHeight);
     const dw = photoImg.naturalWidth * scale;
     const dh = photoImg.naturalHeight * scale;
-    mctx.drawImage(photoImg, (size - dw) / 2, (size - dh) / 2, dw, dh);
+    mctx.drawImage(photoImg, (total - dw) / 2, (total - dh) / 2, dw, dh);
   } else {
-    drawProceduralArtBackdrop(mctx, presetId, size, size);
+    drawProceduralArtBackdrop(mctx, presetId, total, total);
   }
 
-  const pixels = mctx.getImageData(0, 0, size, size).data;
+  const pixels = mctx.getImageData(0, 0, total, total).data;
   const lumas = new Float32Array(size * size);
-  for (let i = 0; i < size * size; i++) {
-    const p = i * 4;
-    lumas[i] = (0.299 * pixels[p]! + 0.587 * pixels[p + 1]! + 0.114 * pixels[p + 2]!) / 255;
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const p = ((r + quiet) * total + (c + quiet)) * 4;
+      lumas[r * size + c] =
+        (0.299 * pixels[p]! + 0.587 * pixels[p + 1]! + 0.114 * pixels[p + 2]!) / 255;
+    }
   }
   return lumas;
 }
 
 /**
- * Paints a 3x3 center-probed Photo QR symbol directly onto a 2D canvas context.
- * Uses local background luminance sampling so dots expand slightly only where photo brightness
- * opposes the target bit—preserving maximum visual artwork everywhere else.
+ * Paints a center-probed Photo QR symbol directly onto a 2D canvas context.
+ * Supports optional full-bleed outer margin (`photoBleedMargin`) and finer circular
+ * micro-dot clarity (`photoClearDots`) while leaving default settings 100% preserved.
  */
 export function renderPhotoQrToCanvas(
   ctx: CanvasRenderingContext2D,
@@ -298,34 +312,41 @@ export function renderPhotoQrToCanvas(
   const mod = sizePx / totalCells;
   const origin = quiet * mod;
   const matrixPx = snapshot.moduleCount * mod;
+  const bleedMargin = Boolean(style.photoBleedMargin);
+  const clearDots = Boolean(style.photoClearDots);
 
-  // 1. Clean quiet-zone background plate
+  // 1. Cushion plate underneath (also shines softly through outer edge if photoOpacity < 1)
   ctx.save();
   ctx.fillStyle = style.photoLightTint || '#ffffff';
   ctx.fillRect(0, 0, sizePx, sizePx);
 
-  // 2. Render backdrop artwork or uploaded photo clipped inside the active QR matrix area (preserving quiet zone!)
-  ctx.save();
-  drawRoundedRectPath(ctx, origin - mod * 0.5, origin - mod * 0.5, matrixPx + mod, matrixPx + mod, mod * 1.1);
-  ctx.clip();
+  // 2. Render backdrop artwork or uploaded photo: either full-bleed across the outer margin or clipped to matrix
+  const paintBackdrop = (targetOrigin: number, targetPx: number) => {
+    if (photoImg && photoImg.naturalWidth > 0 && photoImg.naturalHeight > 0) {
+      const scale = Math.max(targetPx / photoImg.naturalWidth, targetPx / photoImg.naturalHeight);
+      const dw = photoImg.naturalWidth * scale;
+      const dh = photoImg.naturalHeight * scale;
+      ctx.globalAlpha = style.photoOpacity;
+      ctx.drawImage(photoImg, targetOrigin + (targetPx - dw) / 2, targetOrigin + (targetPx - dh) / 2, dw, dh);
+    } else {
+      ctx.save();
+      ctx.translate(targetOrigin, targetOrigin);
+      ctx.globalAlpha = style.photoOpacity;
+      drawProceduralArtBackdrop(ctx, style.photoPresetId || 'nordic-aurora', targetPx, targetPx);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  };
 
-  if (photoImg && photoImg.naturalWidth > 0 && photoImg.naturalHeight > 0) {
-    const scale = Math.max(matrixPx / photoImg.naturalWidth, matrixPx / photoImg.naturalHeight);
-    const dw = photoImg.naturalWidth * scale;
-    const dh = photoImg.naturalHeight * scale;
-    ctx.globalAlpha = style.photoOpacity;
-    ctx.drawImage(photoImg, origin + (matrixPx - dw) / 2, origin + (matrixPx - dh) / 2, dw, dh);
+  if (bleedMargin) {
+    paintBackdrop(0, sizePx);
   } else {
     ctx.save();
-    ctx.translate(origin, origin);
-    ctx.globalAlpha = style.photoOpacity;
-    drawProceduralArtBackdrop(ctx, style.photoPresetId || 'nordic-aurora', matrixPx, matrixPx);
+    drawRoundedRectPath(ctx, origin - mod * 0.5, origin - mod * 0.5, matrixPx + mod, matrixPx + mod, mod * 1.1);
+    ctx.clip();
+    paintBackdrop(origin, matrixPx);
     ctx.restore();
   }
-
-  // Soft neutral wash veil when photoOpacity < 1 stabilizes local contrast without washing out detail
-  ctx.globalAlpha = 1;
-  ctx.restore();
 
   // Compute optional center logo exclusion box (skipping modules beneath padded plate)
   const hasLogo =
@@ -341,12 +362,19 @@ export function renderPhotoQrToCanvas(
     snapshot.moduleCount,
     style.photoPresetId || 'nordic-aurora',
     style.photoOpacity,
-    photoImg
+    photoImg,
+    bleedMargin ? quiet : 0
   );
 
-  // 3. Draw timing/alignment/format cells crisply + luminance-adaptive center-probed data modules
-  const dataScale = Math.max(0.36, Math.min(0.7, style.halftoneDotScale));
-  const structuralScale = Math.min(0.88, Math.max(dataScale + 0.18, 0.72));
+  // 3. Draw structural cells & luminance-adaptive center-probed data dots (or micro-dots in Clear Image mode)
+  const activeShape = clearDots ? 'dot' : style.halftoneShape;
+  const rawScale = Math.max(0.36, Math.min(0.7, style.halftoneDotScale));
+  const dataScale = clearDots
+    ? Math.max(0.24, Math.min(0.46, rawScale * 0.58))
+    : rawScale;
+  const structuralScale = clearDots
+    ? Math.min(0.68, Math.max(dataScale + 0.18, 0.54))
+    : Math.min(0.88, Math.max(dataScale + 0.18, 0.72));
 
   for (let r = 0; r < snapshot.moduleCount; r++) {
     for (let c = 0; c < snapshot.moduleCount; c++) {
@@ -366,22 +394,26 @@ export function renderPhotoQrToCanvas(
       const fill = isDark ? style.photoDarkTint : style.photoLightTint;
 
       if (role === 'alignment' || role === 'timing' || role === 'format') {
-        drawModuleSubcell(ctx, cx, cy, mod, structuralScale, style.halftoneShape, fill);
+        drawModuleSubcell(ctx, cx, cy, mod, structuralScale, activeShape, fill);
       } else {
         const bgLuma = moduleLumas ? (moduleLumas[r * snapshot.moduleCount + c] ?? 0.5) : 0.5;
         // Measure how strongly the background opposes this bit (0 = agrees, 1 = complete clash)
         const clash = isDark ? bgLuma : 1 - bgLuma;
         // Scale center aperture smoothly when local artwork opposes polarity so downsampled cameras lock cleanly
-        const adaptiveScale = Math.min(0.84, dataScale + clash * 0.24);
-        drawModuleSubcell(ctx, cx, cy, mod, adaptiveScale, style.halftoneShape, fill);
+        const adaptiveScale = clearDots
+          ? Math.min(0.64, dataScale + clash * 0.22)
+          : Math.min(0.84, dataScale + clash * 0.24);
+        const dotAlpha = clearDots && !isDark && clash < 0.28 ? 0.85 : 1;
+        drawModuleSubcell(ctx, cx, cy, mod, adaptiveScale, activeShape, fill, dotAlpha);
       }
     }
   }
 
   // 4. Crisp 3-corner finder landmarks preserving strict 1:1:3:1:1 geometry
-  drawCornerFinderPattern(ctx, origin, origin, mod, style);
-  drawCornerFinderPattern(ctx, origin + (snapshot.moduleCount - 7) * mod, origin, mod, style);
-  drawCornerFinderPattern(ctx, origin, origin + (snapshot.moduleCount - 7) * mod, mod, style);
+  const finderPlatePad = clearDots && bleedMargin ? 0.55 : 0.85;
+  drawCornerFinderPattern(ctx, origin, origin, mod, style, finderPlatePad);
+  drawCornerFinderPattern(ctx, origin + (snapshot.moduleCount - 7) * mod, origin, mod, style, finderPlatePad);
+  drawCornerFinderPattern(ctx, origin, origin + (snapshot.moduleCount - 7) * mod, mod, style, finderPlatePad);
 
   // 5. Optional centered brand emblem on rounded protective light plate
   if (hasLogo && logoImg && logoImg.naturalWidth > 0) {

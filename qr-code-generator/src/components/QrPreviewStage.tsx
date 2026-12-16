@@ -4,29 +4,32 @@
  * Closed-Loop 6-Axis Scanability Verifier, Copy PNG, SVG/PNG Downloads & Sample Showcase.
  */
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Copy, Download, Infinity as InfinityIcon, Sparkles } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download, Image as ImageIcon, Infinity as InfinityIcon, Sparkles, Type } from 'lucide-react';
 import QRCodeStyling from 'qr-code-styling';
 import { SAMPLE_PREVIEW_URL } from '../data/presets';
 import { evaluateQrScannability } from '../lib/contrast';
-import { copyQrPngToClipboard, copyTextToClipboard } from '../lib/export';
+import { copyQrPngToClipboard, copyTextToClipboard, formatCardTemplateText } from '../lib/export';
 import { renderPhotoQrToCanvas } from '../lib/halftoneQrRenderer';
 import type { QrMatrixSnapshot } from '../lib/matrixAnalyzer';
 import { buildQrStylingOptions } from '../lib/qrOptions';
 import type { FixActionKind, ScanStressReport } from '../lib/scanVerifier';
-import type { ExportPngSize, PreviewContext, QrStyleConfig } from '../types/qr';
+import type { ExportPngSize, PreviewCardCopy, PreviewContext, QrStyleConfig } from '../types/qr';
 import { ScanStressPanel } from './ScanStressPanel';
 
 interface QrPreviewStageProps {
   encodedUrl: string;
   hasCustomUrl: boolean;
   style: QrStyleConfig;
+  cardCopy: PreviewCardCopy;
   exportSize: ExportPngSize;
   matrix: QrMatrixSnapshot;
   photoImg: HTMLImageElement | null;
   logoImg: HTMLImageElement | null;
   stressReport: ScanStressReport | null;
   isVerifying: boolean;
+  onCardCopyChange: (next: PreviewCardCopy) => void;
   onDownload: (ext: 'svg' | 'png') => void;
+  onDownloadCard: (context: 'slide' | 'flyer') => void;
   onLoadExample: () => void;
   onRerunStressCheck: () => void;
   onApplyStressFix: (fix: FixActionKind) => void;
@@ -42,13 +45,16 @@ export function QrPreviewStage({
   encodedUrl,
   hasCustomUrl,
   style,
+  cardCopy,
   exportSize,
   matrix,
   photoImg,
   logoImg,
   stressReport,
   isVerifying,
+  onCardCopyChange,
   onDownload,
+  onDownloadCard,
   onLoadExample,
   onRerunStressCheck,
   onApplyStressFix,
@@ -164,6 +170,18 @@ export function QrPreviewStage({
         </div>
 
         <div className="flex items-center gap-2">
+          {context !== 'qr' && (
+            <button
+              type="button"
+              onClick={() => onDownloadCard(context)}
+              aria-label={context === 'slide' ? 'Download Slide Card PNG' : 'Download Print Card PNG'}
+              className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-900/50"
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              <span>{context === 'slide' ? 'Slide PNG' : 'Card PNG'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleCopyPng}
@@ -205,12 +223,15 @@ export function QrPreviewStage({
       </div>
 
       {/* Studio Backdrop Stage */}
-      <div className="flex min-h-[360px] items-center justify-center bg-[radial-gradient(#e4e4e7_1px,transparent_1px)] bg-[length:16px_16px] bg-zinc-50/70 p-5 sm:p-8 dark:bg-[radial-gradient(#27272a_1px,transparent_1px)] dark:bg-zinc-950/70">
+      <div className="flex min-h-[360px] flex-col items-center justify-center gap-5 bg-[radial-gradient(#e4e4e7_1px,transparent_1px)] bg-[length:16px_16px] bg-zinc-50/70 p-5 sm:p-8 dark:bg-[radial-gradient(#27272a_1px,transparent_1px)] dark:bg-zinc-950/70">
         {context === 'qr' && (
           <div className="flex flex-col items-center">
             <div
               className="overflow-hidden rounded-2xl border border-zinc-200/80 p-3 shadow-xl ring-1 ring-black/5 dark:border-zinc-800 dark:ring-white/10"
-              style={{ backgroundColor: stageBgColor }}
+              style={{
+                backgroundColor: stageBgColor,
+                padding: isPhoto && style.photoBleedMargin ? 0 : undefined,
+              }}
             >
               {symbolFrame}
             </div>
@@ -218,49 +239,151 @@ export function QrPreviewStage({
         )}
 
         {context === 'slide' && (
-          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-800 bg-gradient-to-br from-slate-900 via-zinc-900 to-indigo-950 p-6 text-white shadow-2xl">
-            <div className="flex items-center justify-between gap-4">
-              <div className="space-y-2.5">
-                <span className="inline-block rounded-full border border-indigo-400/30 bg-indigo-500/20 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-indigo-200 uppercase">
-                  Keynote Slide
-                </span>
-                <h3 className="text-lg leading-snug font-bold tracking-tight">
-                  Try the live demo right now
-                </h3>
-                <p className="text-xs leading-relaxed text-zinc-300">
-                  Point your phone camera at the QR code to open{' '}
-                  <span className="font-mono text-indigo-300">{displayHost}</span>
-                </p>
-              </div>
+          <>
+            <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-800 bg-gradient-to-br from-slate-900 via-zinc-900 to-indigo-950 p-6 text-white shadow-2xl">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0 space-y-2.5">
+                  <span className="inline-block rounded-full border border-indigo-400/30 bg-indigo-500/20 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-indigo-200 uppercase">
+                    {formatCardTemplateText(cardCopy.slideBadge || 'Keynote Slide', displayHost)}
+                  </span>
+                  <h3 className="text-lg leading-snug font-bold tracking-tight break-words">
+                    {formatCardTemplateText(cardCopy.slideHeadline || 'Try the live demo right now', displayHost)}
+                  </h3>
+                  <p className="text-xs leading-relaxed text-zinc-300 break-words">
+                    {formatCardTemplateText(
+                      cardCopy.slideSubtitle || 'Point your phone camera at the QR code to open {domain}',
+                      displayHost
+                    )}
+                  </p>
+                </div>
 
-              <div
-                className="shrink-0 overflow-hidden rounded-xl p-2 shadow-lg"
-                style={{ backgroundColor: stageBgColor }}
-              >
-                {symbolFrame}
+                <div
+                  className="shrink-0 overflow-hidden rounded-xl shadow-lg"
+                  style={{
+                    backgroundColor: stageBgColor,
+                    padding: isPhoto && style.photoBleedMargin ? 0 : 8,
+                  }}
+                >
+                  {symbolFrame}
+                </div>
               </div>
             </div>
-          </div>
+
+            {/* Editable Slide Deck Text Controls */}
+            <div className="w-full max-w-lg space-y-2.5 rounded-xl border border-zinc-200/90 bg-white/95 p-3.5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900/90">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-800 dark:text-zinc-200">
+                  <Type className="h-3.5 w-3.5 text-indigo-500" />
+                  Edit Slide Deck Text
+                </span>
+                <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
+                  Use <code className="font-mono">{'{domain}'}</code> to auto-insert host
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="qr-slide-badge" className="mb-1 block text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Badge Label
+                  </label>
+                  <input
+                    id="qr-slide-badge"
+                    type="text"
+                    value={cardCopy.slideBadge}
+                    onChange={(e) => onCardCopyChange({ ...cardCopy, slideBadge: e.target.value })}
+                    placeholder="Keynote Slide"
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="qr-slide-headline" className="mb-1 block text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Headline
+                  </label>
+                  <input
+                    id="qr-slide-headline"
+                    type="text"
+                    value={cardCopy.slideHeadline}
+                    onChange={(e) => onCardCopyChange({ ...cardCopy, slideHeadline: e.target.value })}
+                    placeholder="Try the live demo right now"
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="qr-slide-subtitle" className="mb-1 block text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                  Subtitle / Instructions
+                </label>
+                <input
+                  id="qr-slide-subtitle"
+                  type="text"
+                  value={cardCopy.slideSubtitle}
+                  onChange={(e) => onCardCopyChange({ ...cardCopy, slideSubtitle: e.target.value })}
+                  placeholder="Point your phone camera at the QR code to open {domain}"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              </div>
+            </div>
+          </>
         )}
 
         {context === 'flyer' && (
-          <div className="w-full max-w-sm rounded-2xl border border-zinc-200 bg-white p-6 text-center shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
-            <div className="text-[11px] font-semibold tracking-widest text-indigo-600 uppercase dark:text-indigo-400">
-              Scan To Open
+          <>
+            <div className="w-full max-w-sm rounded-2xl border border-zinc-200 bg-white p-6 text-center shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
+              <div className="text-[11px] font-semibold tracking-widest text-indigo-600 uppercase dark:text-indigo-400">
+                {formatCardTemplateText(cardCopy.flyerBadge || 'Scan To Open', displayHost)}
+              </div>
+              <div className="mt-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {displayHost}
+              </div>
+              <div
+                className="mt-4 inline-block overflow-hidden rounded-xl border border-zinc-200 shadow-xs dark:border-zinc-700"
+                style={{
+                  backgroundColor: stageBgColor,
+                  padding: isPhoto && style.photoBleedMargin ? 0 : 8,
+                }}
+              >
+                {symbolFrame}
+              </div>
+              <p className="mt-3 text-[11px] text-zinc-500 dark:text-zinc-400">
+                {formatCardTemplateText(cardCopy.flyerSubtitle || 'Direct link · Never expires', displayHost)}
+              </p>
             </div>
-            <div className="mt-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {displayHost}
+
+            {/* Editable Print Card Text Controls */}
+            <div className="w-full max-w-sm space-y-2 rounded-xl border border-zinc-200/90 bg-white/95 p-3.5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900/90">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-800 dark:text-zinc-200">
+                <Type className="h-3.5 w-3.5 text-indigo-500" />
+                Edit Print Card Text
+              </span>
+              <div className="grid grid-cols-1 gap-2">
+                <div>
+                  <label htmlFor="qr-flyer-badge" className="mb-1 block text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Top Eyebrow
+                  </label>
+                  <input
+                    id="qr-flyer-badge"
+                    type="text"
+                    value={cardCopy.flyerBadge}
+                    onChange={(e) => onCardCopyChange({ ...cardCopy, flyerBadge: e.target.value })}
+                    placeholder="Scan To Open"
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="qr-flyer-subtitle" className="mb-1 block text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Footer Caption
+                  </label>
+                  <input
+                    id="qr-flyer-subtitle"
+                    type="text"
+                    value={cardCopy.flyerSubtitle}
+                    onChange={(e) => onCardCopyChange({ ...cardCopy, flyerSubtitle: e.target.value })}
+                    placeholder="Direct link · Never expires"
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-indigo-500 focus:bg-white dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  />
+                </div>
+              </div>
             </div>
-            <div
-              className="mt-4 inline-block overflow-hidden rounded-xl border border-zinc-200 p-2 shadow-xs dark:border-zinc-700"
-              style={{ backgroundColor: stageBgColor }}
-            >
-              {symbolFrame}
-            </div>
-            <p className="mt-3 text-[11px] text-zinc-500 dark:text-zinc-400">
-              Direct link · Never expires
-            </p>
-          </div>
+          </>
         )}
       </div>
 
