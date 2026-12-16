@@ -195,6 +195,9 @@ export const CanvasAppearanceSchema = z.object({
   webcamShape: z.enum(["circle", "squircle", "rect"]).default("squircle"),
   webcamSize: z.number().min(0.1).max(0.45).default(0.22),
   webcamCutoutMode: z.enum(["off", "bokeh", "cutout", "backdrop"]).default("off"),
+  webcamBokehStrength: z.number().min(0.1).max(1).default(0.65),
+  webcamEdgeSoftness: z.number().min(0).max(1).default(0.45),
+  webcamBackdropColor: z.string().default("linear-gradient(135deg, #312e81 0%, #0f172a 100%)"),
 });
 export type CanvasAppearance = z.infer<typeof CanvasAppearanceSchema>;
 

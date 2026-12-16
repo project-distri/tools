@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { auditionInputSoundPack, type InputSoundPackId } from "../audio/inputSounds";
+import type { WebcamEffectStatus } from "../camera-ai/webcamEffectProcessor";
 import type { CompositorBackendKind } from "../compositor/types";
 import { generateAutoZoomRegions } from "../physics/autoZoom";
 import {
@@ -51,6 +52,7 @@ import {
   saveProjectToStorage,
 } from "../storage/projectPersistence";
 import { useProjectStore } from "../store/useProjectStore";
+import { CameraEffectsControls } from "./CameraEffectsControls";
 import { MasksInspectorPanel, SceneCanvasInspector } from "./CanvasInspector";
 import { DistriDashBridge } from "./DistriDashBridge";
 import { StageCompositorView } from "./StageCompositorView";
@@ -105,6 +107,11 @@ export function StudioWorkspacePreview() {
   const [soundPack, setSoundPack] = useState<InputSoundPackId>("mechanical");
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const [backendKind, setBackendKind] = useState<CompositorBackendKind>("webgl2");
+  const [webcamEffectStatus, setWebcamEffectStatus] = useState<WebcamEffectStatus>({
+    modelCachedOffline: false,
+    cachedBytes: 0,
+    active: false,
+  });
 
   const aspectRatio = project.timeline.appearance.aspectRatio;
   const clips = project.timeline.clipRegions;
@@ -618,13 +625,12 @@ export function StudioWorkspacePreview() {
             )}
 
             {inspectorSection === "webcam" && (
-              <div className="rs-well rounded-xl p-3 space-y-1.5">
-                <div className="font-semibold">AI Cutout &amp; Guided Bokeh</div>
-                <p className="text-[11px] leading-relaxed" style={{ color: "var(--rs-ink-2)" }}>
-                  Opt-in in-browser Selfie Segmentation + color-guided WGSL hairline edge smoothing
-                  with zero green screen required (Step 6).
-                </p>
-              </div>
+              <CameraEffectsControls
+                appearance={project.timeline.appearance}
+                advanced={advanced}
+                effectStatus={webcamEffectStatus}
+                onPatchAppearance={patchAppearance}
+              />
             )}
 
             {inspectorSection === "masks" && (
@@ -744,6 +750,7 @@ export function StudioWorkspacePreview() {
               }
             }}
             onBackendReady={setBackendKind}
+            onWebcamEffectStatusChange={setWebcamEffectStatus}
           />
 
           {/* 3-Column Transport Bar */}

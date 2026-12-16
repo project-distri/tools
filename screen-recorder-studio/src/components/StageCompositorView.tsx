@@ -8,6 +8,10 @@
  * interactive `<MaskGimbalOverlay />` handles.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  WebcamCutoutProcessor,
+  type WebcamEffectStatus,
+} from "../camera-ai/webcamEffectProcessor";
 import { computeProjectedFootageQuad } from "../compositor/maskHomography";
 import { resolveCanvasDimensions } from "../compositor/presets";
 import {
@@ -47,6 +51,7 @@ interface StageCompositorViewProps {
   ) => void;
   onStageClickFocus: (cx: number, cy: number) => void;
   onBackendReady?: (kind: CompositorBackendKind) => void;
+  onWebcamEffectStatusChange?: (status: WebcamEffectStatus) => void;
 }
 
 export function StageCompositorView({
@@ -64,11 +69,13 @@ export function StageCompositorView({
   onUpdateMaskQuad,
   onStageClickFocus,
   onBackendReady,
+  onWebcamEffectStatusChange,
 }: StageCompositorViewProps) {
   const baseCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const backendRef = useRef<StudioCompositorBackend | null>(null);
   const loopRef = useRef<PreviewRenderLoopHandle | null>(null);
+  const cutoutRef = useRef<WebcamCutoutProcessor | null>(null);
 
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const camVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -226,6 +233,29 @@ export function StageCompositorView({
 
       const sv = screenVideoRef.current;
       const cv = camVideoRef.current;
+      let webcamInput = null;
+      if (p.camReady && cv) {
+        const cw = cv.videoWidth || 1280;
+        const ch = cv.videoHeight || 720;
+        if (!cutoutRef.current && p.appearance.webcamCutoutMode !== "off") {
+          cutoutRef.current = new WebcamCutoutProcessor((s) =>
+            onWebcamEffectStatusChange?.(s)
+          );
+        }
+        const processed =
+          p.appearance.webcamCutoutMode === "off"
+            ? (cutoutRef.current?.processFrame(null, 0, 0, p.appearance), null)
+            : cutoutRef.current?.processFrame(cv, cw, ch, p.appearance) ?? null;
+
+        webcamInput = {
+          source: processed ?? cv,
+          width: processed ? processed.width : cw,
+          height: processed ? processed.height : ch,
+          zoomActivity: p.sampledZoom.t,
+          mirrored: true,
+        };
+      }
+
       backend.renderFrame({
         timeMs: p.playheadMs,
         outputWidth: w,
@@ -239,16 +269,7 @@ export function StageCompositorView({
         appearance: p.appearance,
         masks: p.masks,
         cursor: p.sampledCursor,
-        webcam:
-          p.camReady && cv
-            ? {
-                source: cv,
-                width: cv.videoWidth || 1280,
-                height: cv.videoHeight || 720,
-                zoomActivity: p.sampledZoom.t,
-                mirrored: true,
-              }
-            : null,
+        webcam: webcamInput,
         highResSettle,
       });
     };
@@ -280,6 +301,8 @@ export function StageCompositorView({
       disposed = true;
       document.removeEventListener("visibilitychange", onVisibility);
       loop.dispose();
+      cutoutRef.current?.dispose();
+      cutoutRef.current = null;
       backendRef.current?.dispose();
       backendRef.current = null;
     };
