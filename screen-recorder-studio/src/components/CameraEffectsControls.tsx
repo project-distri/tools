@@ -8,6 +8,7 @@
 import { Sparkles } from "lucide-react";
 import type { WebcamEffectStatus } from "../camera-ai/webcamEffectProcessor";
 import type { CanvasAppearance } from "../schema/project";
+import { InspectorCard, SegmentedPill, TactileSlider } from "./ui/StudioControls";
 
 interface CameraEffectsControlsProps {
   appearance: CanvasAppearance;
@@ -33,72 +34,53 @@ export function CameraEffectsControls({
 
   return (
     <div className="space-y-2.5">
-      {/* Frame Shape & Scale */}
-      <div className="rs-well rounded-xl p-3 space-y-2.5">
-        <div className="font-semibold">Webcam Tile &amp; Auto-Shrink</div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {(["circle", "squircle", "rect"] as const).map((shape) => (
-            <button
-              key={shape}
-              type="button"
-              onClick={() => onPatchAppearance({ webcamShape: shape })}
-              className="rounded-lg py-1.5 text-[11px] font-medium capitalize"
-              style={{
-                background:
-                  appearance.webcamShape === shape ? "var(--rs-accent)" : "var(--rs-surface)",
-                color: appearance.webcamShape === shape ? "#fff" : "var(--rs-ink-2)",
-                border: "1px solid var(--rs-border)",
-              }}
-            >
-              {shape}
-            </button>
-          ))}
-        </div>
+      <InspectorCard title="Webcam Tile &amp; Auto-Shrink">
+        <SegmentedPill<"circle" | "squircle" | "rect">
+          ariaLabel="Webcam shape"
+          value={appearance.webcamShape}
+          onChange={(webcamShape) => onPatchAppearance({ webcamShape })}
+          options={[
+            { id: "circle", label: "Circle" },
+            { id: "squircle", label: "Squircle" },
+            { id: "rect", label: "Rounded" },
+          ]}
+        />
 
-        <div>
-          <div className="mb-1 flex justify-between text-[11px]">
-            <span>Bubble Size (auto-shrinks on zoom)</span>
-            <span className="tabular-nums">{Math.round(appearance.webcamSize * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0.1}
-            max={0.4}
-            step={0.01}
-            value={appearance.webcamSize}
-            onChange={(e) =>
-              onPatchAppearance({ webcamSize: Number(e.target.value) }, { coalesce: true })
-            }
-            className="w-full accent-indigo-500"
-          />
-        </div>
-      </div>
+        <TactileSlider
+          label="Tile Size"
+          min={0.1}
+          max={0.4}
+          step={0.01}
+          value={appearance.webcamSize}
+          formatValue={(v) => `${Math.round(v * 100)}%`}
+          onChange={(val, dragging) =>
+            onPatchAppearance({ webcamSize: val }, { coalesce: dragging })
+          }
+        />
+      </InspectorCard>
 
-      {/* Opt-In Guided Cutout & Bokeh */}
-      <div className="rs-well rounded-xl p-3 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 font-semibold">
-            <Sparkles size={13} className="text-indigo-400" />
-            <span>AI Cutout &amp; Bokeh</span>
-          </span>
+      <InspectorCard
+        title="AI Cutout &amp; Bokeh"
+        action={
           <span
-            className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
-            style={{ background: "var(--rs-surface)", color: "var(--rs-ink-3)" }}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+            style={{ background: "var(--rs-well)", color: "var(--rs-ink-3)" }}
           >
+            <Sparkles size={10} className="text-indigo-400" />
             {mode === "off"
-              ? "0% CPU (Idle)"
+              ? "0% CPU"
               : effectStatus.modelCachedOffline
-                ? "Offline Ready"
-                : "256×144 @ 30Hz"}
+                ? "Offline Cached"
+                : "30 Hz AI"}
           </span>
-        </div>
-
+        }
+      >
         <div className="grid grid-cols-2 gap-1.5">
           {(
             [
               { id: "off", label: "Off (Original)" },
               { id: "bokeh", label: "Soft Bokeh" },
-              { id: "cutout", label: "Transparent Cutout" },
+              { id: "cutout", label: "Transparent" },
               { id: "backdrop", label: "Custom Backdrop" },
             ] as const
           ).map((item) => (
@@ -106,11 +88,12 @@ export function CameraEffectsControls({
               key={item.id}
               type="button"
               onClick={() => onPatchAppearance({ webcamCutoutMode: item.id })}
-              className="rounded-lg px-2 py-1.5 text-[11px] font-medium"
+              className="rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition"
               style={{
-                background: mode === item.id ? "var(--rs-accent)" : "var(--rs-surface)",
-                color: mode === item.id ? "#fff" : "var(--rs-ink-2)",
-                border: "1px solid var(--rs-border)",
+                background: mode === item.id ? "var(--rs-grad-candy)" : "var(--rs-well)",
+                color: mode === item.id ? "#ffffff" : "var(--rs-ink-2)",
+                boxShadow:
+                  mode === item.id ? "var(--rs-shadow-candy)" : "var(--rs-shadow-well)",
               }}
             >
               {item.label}
@@ -119,42 +102,38 @@ export function CameraEffectsControls({
         </div>
 
         {mode === "bokeh" && (
-          <div>
-            <div className="mb-1 flex justify-between text-[11px]">
-              <span>Bokeh Lens Blur</span>
-              <span className="tabular-nums">{Math.round(appearance.webcamBokehStrength * 100)}%</span>
-            </div>
-            <input
-              type="range"
-              min={0.15}
-              max={1}
-              step={0.05}
-              value={appearance.webcamBokehStrength}
-              onChange={(e) =>
-                onPatchAppearance({ webcamBokehStrength: Number(e.target.value) }, { coalesce: true })
-              }
-              className="w-full accent-indigo-500"
-            />
-          </div>
+          <TactileSlider
+            label="Bokeh Blur"
+            min={0.15}
+            max={1}
+            step={0.05}
+            value={appearance.webcamBokehStrength}
+            formatValue={(v) => `${Math.round(v * 100)}%`}
+            onChange={(val, dragging) =>
+              onPatchAppearance({ webcamBokehStrength: val }, { coalesce: dragging })
+            }
+          />
         )}
 
         {mode === "backdrop" && (
           <div>
-            <div className="mb-1 text-[11px] font-medium">Webcam Backdrop</div>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="mb-1.5 text-[11px] font-semibold" style={{ color: "var(--rs-ink-2)" }}>
+              Webcam Backdrop
+            </div>
+            <div className="grid grid-cols-4 gap-2">
               {BACKDROP_SWATCHES.map((swatch) => (
                 <button
                   key={swatch}
                   type="button"
                   aria-label="Select webcam backdrop"
                   onClick={() => onPatchAppearance({ webcamBackdropColor: swatch })}
-                  className="h-7 rounded-md"
+                  className="h-7 rounded-lg transition-transform hover:scale-105"
                   style={{
                     background: swatch,
-                    outline:
+                    boxShadow:
                       appearance.webcamBackdropColor === swatch
-                        ? "2px solid var(--rs-ink)"
-                        : "1px solid rgba(255,255,255,0.15)",
+                        ? "0 0 0 2px var(--rs-surface), 0 0 0 4px var(--rs-accent)"
+                        : "inset 0 1px 0 rgba(255,255,255,0.2)",
                   }}
                 />
               ))}
@@ -163,30 +142,23 @@ export function CameraEffectsControls({
         )}
 
         {(mode !== "off" || advanced) && (
-          <div>
-            <div className="mb-1 flex justify-between text-[11px]">
-              <span>Guided Hairline Softness</span>
-              <span className="tabular-nums">{Math.round(appearance.webcamEdgeSoftness * 100)}%</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={appearance.webcamEdgeSoftness}
-              onChange={(e) =>
-                onPatchAppearance({ webcamEdgeSoftness: Number(e.target.value) }, { coalesce: true })
-              }
-              className="w-full accent-indigo-500"
-            />
-          </div>
+          <TactileSlider
+            label="Edge Softness"
+            min={0}
+            max={1}
+            step={0.05}
+            value={appearance.webcamEdgeSoftness}
+            formatValue={(v) => `${Math.round(v * 100)}%`}
+            onChange={(val, dragging) =>
+              onPatchAppearance({ webcamEdgeSoftness: val }, { coalesce: dragging })
+            }
+          />
         )}
 
         <p className="text-[10.5px] leading-relaxed" style={{ color: "var(--rs-ink-3)" }}>
-          No green screen required: union-find speckle cleanup + motion-adaptive EMA (`0.18–0.90`)
-          + color-guided hairline filtering caches lazily into offline PWA storage only when enabled.
+          No green screen needed — guided filter hairline matting caches locally on first enable.
         </p>
-      </div>
+      </InspectorCard>
     </div>
   );
 }

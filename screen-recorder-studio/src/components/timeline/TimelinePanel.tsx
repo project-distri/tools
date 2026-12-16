@@ -7,7 +7,7 @@
  * track indicators.
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ChevronDown, ChevronUp, FileText } from "lucide-react";
+import { ChevronDown, ChevronUp, FileText, ZoomIn, ZoomOut } from "lucide-react";
 import {
   waveformExtractor,
   type AudioPeaksData,
@@ -34,6 +34,7 @@ interface TimelinePanelProps {
   timelineExpanded: boolean;
   onToggleExpanded: () => void;
   timelineZoomLevel: number; // 10..100 (10 = full overview, 100 = tight zoom)
+  onChangeTimelineZoom?: (nextZoom: number) => void;
   clips: readonly ClipRegion[];
   zooms: readonly ZoomRegion[];
   masks: readonly MaskRegion[];
@@ -68,6 +69,7 @@ export function TimelinePanel({
   timelineExpanded,
   onToggleExpanded,
   timelineZoomLevel,
+  onChangeTimelineZoom,
   clips,
   zooms,
   masks,
@@ -324,22 +326,90 @@ export function TimelinePanel({
           className="mt-1.5 flex shrink-0 items-center justify-between gap-2 border-t pt-1.5 text-[10.5px]"
           style={{ borderColor: "var(--rs-border-soft)", color: "var(--rs-ink-3)" }}
         >
-          <div className="flex items-center gap-3 truncate">
-            <span className="hidden lg:inline">
+          <div className="flex items-center gap-2.5 truncate">
+            <span className="hidden xl:inline">
               Space Play • S Split • Del Ripple Delete • 1–4 Quick Zoom
             </span>
             <button
               type="button"
               onClick={onToggleNotes}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition hover:bg-white/10"
+              className="rs-btn-ghost h-6 gap-1 rounded-md px-2 py-0 text-[10.5px]"
               style={{
                 color: notesOpen ? "var(--rs-accent-text)" : "var(--rs-ink-2)",
-                background: notesOpen ? "var(--rs-accent-soft)" : "transparent",
+                background: notesOpen ? "var(--rs-accent-soft)" : undefined,
+                borderColor: notesOpen ? "var(--rs-accent)" : undefined,
               }}
             >
               <FileText size={11.5} />
               <span>Notes ({notesCount})</span>
             </button>
+
+            {onChangeTimelineZoom && (
+              <div
+                className="rs-well hidden h-6 items-center gap-1 rounded-lg px-1.5 sm:inline-flex"
+                title="Timeline horizontal zoom"
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeTimelineZoom(Math.max(10, timelineZoomLevel - 15))}
+                  aria-label="Zoom out timeline"
+                  className="flex h-4 w-4 items-center justify-center rounded transition hover:bg-white/10"
+                  style={{ color: "var(--rs-ink-2)" }}
+                >
+                  <ZoomOut size={11} />
+                </button>
+                <div
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Timeline horizontal zoom"
+                  aria-valuemin={10}
+                  aria-valuemax={100}
+                  aria-valuenow={timelineZoomLevel}
+                  className="rs-slider w-20"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                    onChangeTimelineZoom(Math.round(10 + frac * 90));
+                  }}
+                  onPointerMove={(e) => {
+                    if ((e.buttons & 1) === 0) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                    onChangeTimelineZoom(Math.round(10 + frac * 90));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                      e.preventDefault();
+                      onChangeTimelineZoom(Math.max(10, timelineZoomLevel - 10));
+                    } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                      e.preventDefault();
+                      onChangeTimelineZoom(Math.min(100, timelineZoomLevel + 10));
+                    }
+                  }}
+                >
+                  <div
+                    className="rs-slider-fill"
+                    style={{ width: `${Math.max(0, Math.min(100, ((timelineZoomLevel - 10) / 90) * 100))}%` }}
+                  />
+                  <div
+                    className="rs-slider-knob"
+                    style={{ left: `${Math.max(0, Math.min(100, ((timelineZoomLevel - 10) / 90) * 100))}%` }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChangeTimelineZoom(Math.min(100, timelineZoomLevel + 15))}
+                  aria-label="Zoom in timeline"
+                  className="flex h-4 w-4 items-center justify-center rounded transition hover:bg-white/10"
+                  style={{ color: "var(--rs-ink-2)" }}
+                >
+                  <ZoomIn size={11} />
+                </button>
+                <span className="rs-val min-w-[30px] text-[10px]">{timelineZoomLevel}%</span>
+              </div>
+            )}
           </div>
           <a
             href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screen_recorder_studio"

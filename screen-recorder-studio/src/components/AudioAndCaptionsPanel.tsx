@@ -47,7 +47,16 @@ import {
   type StudioMediaAsset,
   type StudioProject,
 } from "../schema/project";
-import { resolveProjectMediaBlob, storeAuxiliaryMediaBlob } from "../storage/projectPersistence";
+import {
+  resolveProjectMediaBlob,
+  storeAuxiliaryMediaBlob,
+} from "../storage/projectPersistence";
+import {
+  InspectorCard,
+  SegmentedPill,
+  TactileSlider,
+  TactileSwitch,
+} from "./ui/StudioControls";
 
 interface AudioAndCaptionsPanelProps {
   mode: "audio" | "captions";
@@ -286,9 +295,9 @@ export function AudioAndCaptionsPanel({
         />
 
         {/* 1. Master Preview Volume & Broadcast Loudness */}
-        <div className="rs-well rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold">Monitor &amp; Broadcast Mastering</span>
+        <InspectorCard
+          title="Monitor &amp; Mastering"
+          action={
             <button
               type="button"
               onClick={onToggleMuted}
@@ -298,46 +307,32 @@ export function AudioAndCaptionsPanel({
               {muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
               <span>{muted ? "Muted" : `${Math.round(masterVolume * 100)}%`}</span>
             </button>
-          </div>
-
-          <input
-            type="range"
+          }
+        >
+          <TactileSlider
+            label="Volume"
             min={0}
             max={1}
             step={0.02}
             value={muted ? 0 : masterVolume}
-            onChange={(e) => onChangeMasterVolume(Number(e.target.value))}
-            className="w-full accent-indigo-500"
+            formatValue={(v) => `${Math.round(v * 100)}%`}
+            onChange={(val) => onChangeMasterVolume(val)}
           />
 
-          <div className="grid grid-cols-2 gap-1.5 pt-0.5 text-[11px]">
-            <label
-              className="flex cursor-pointer items-center justify-between rounded-lg px-2 py-1.5"
-              style={{ background: "var(--rs-surface)", border: "1px solid var(--rs-border)" }}
-            >
-              <span>-16 LUFS</span>
-              <input
-                type="checkbox"
-                checked={appearance.audioNormalizeLufs}
-                onChange={(e) => onPatchAppearance({ audioNormalizeLufs: e.target.checked })}
-                className="accent-indigo-500"
-              />
-            </label>
-            <label
-              className="flex cursor-pointer items-center justify-between rounded-lg px-2 py-1.5"
-              style={{ background: "var(--rs-surface)", border: "1px solid var(--rs-border)" }}
-            >
-              <span>Duck Music</span>
-              <input
-                type="checkbox"
-                checked={appearance.audioDuckMusic}
-                onChange={(e) => onPatchAppearance({ audioDuckMusic: e.target.checked })}
-                className="accent-indigo-500"
-              />
-            </label>
+          <div className="space-y-2 pt-1">
+            <TactileSwitch
+              label="-16 LUFS Loudness Match"
+              checked={appearance.audioNormalizeLufs}
+              onChange={(checked) => onPatchAppearance({ audioNormalizeLufs: checked })}
+            />
+            <TactileSwitch
+              label="Auto-Duck Music Under Speech"
+              checked={appearance.audioDuckMusic}
+              onChange={(checked) => onPatchAppearance({ audioDuckMusic: checked })}
+            />
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
+          <div className="flex items-center justify-between gap-2 pt-1">
             <button
               type="button"
               disabled={analyzingLufs}
@@ -348,13 +343,13 @@ export function AudioAndCaptionsPanel({
               <span>{analyzingLufs ? "Metering..." : "Meter BS.1770 LUFS"}</span>
             </button>
             <span className="text-[10px] tabular-nums" style={{ color: "var(--rs-ink-3)" }}>
-              -2 dBTP • 240-samp joins
+              -2 dBTP
             </span>
           </div>
           {lufsReport && (
             <div
-              className="rounded-lg px-2.5 py-1.5 text-[10.5px] tabular-nums"
-              style={{ background: "var(--rs-surface)", color: "var(--rs-ink-2)" }}
+              className="rs-well rounded-lg px-2.5 py-1.5 text-[10.5px] tabular-nums"
+              style={{ color: "var(--rs-ink-2)" }}
             >
               Input:{" "}
               <strong>
@@ -369,45 +364,42 @@ export function AudioAndCaptionsPanel({
               </strong>
             </div>
           )}
-        </div>
+        </InspectorCard>
 
         {/* 2. RNNoise & 5-Band Voice EQ */}
-        <div className="rs-well rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold">Voice Cleanup &amp; Tone EQ</span>
-            <label className="flex cursor-pointer items-center gap-1.5 text-[11px]">
-              <input
-                type="checkbox"
-                checked={appearance.audioDenoiseEnabled}
-                onChange={(e) => onPatchAppearance({ audioDenoiseEnabled: e.target.checked })}
-                className="accent-indigo-500"
-              />
-              <span>RNNoise</span>
-            </label>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1">
+        <InspectorCard
+          title="Voice Cleanup &amp; EQ"
+          action={
+            <TactileSwitch
+              label=""
+              checked={appearance.audioDenoiseEnabled}
+              onChange={(checked) => onPatchAppearance({ audioDenoiseEnabled: checked })}
+            />
+          }
+        >
+          <div className="grid grid-cols-2 gap-1.5">
             {(
               [
                 ["studio-clarity", "Studio Clarity"],
-                ["broadcast-warmth", "Broadcast Warmth"],
+                ["broadcast-warmth", "Warmth"],
                 ["de-boom", "De-Boom"],
-                ["flat", "Bypass EQ"],
+                ["flat", "Flat"],
               ] as readonly [VoiceEqPreset, string][]
             ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => onPatchAppearance({ audioEqPreset: id })}
-                className="rounded-lg py-1.5 text-[10.5px] font-medium"
+                className="rounded-xl py-1.5 text-[10.5px] font-semibold transition"
                 style={{
                   background:
-                    appearance.audioEqPreset === id ? "var(--rs-accent-soft)" : "var(--rs-surface)",
+                    appearance.audioEqPreset === id ? "var(--rs-grad-candy)" : "var(--rs-well)",
                   color:
-                    appearance.audioEqPreset === id ? "var(--rs-accent-text)" : "var(--rs-ink-2)",
-                  border: `1px solid ${
-                    appearance.audioEqPreset === id ? "var(--rs-accent-border)" : "var(--rs-border)"
-                  }`,
+                    appearance.audioEqPreset === id ? "#ffffff" : "var(--rs-ink-2)",
+                  boxShadow:
+                    appearance.audioEqPreset === id
+                      ? "var(--rs-shadow-candy)"
+                      : "var(--rs-shadow-well)",
                 }}
               >
                 {label}
@@ -415,36 +407,27 @@ export function AudioAndCaptionsPanel({
             ))}
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[10.5px]">
-            <span style={{ color: "var(--rs-ink-3)" }}>De-clicker:</span>
-            <div className="flex gap-1">
-              {(["off", "light", "strong"] as DeclickStrength[]).map((strength) => (
-                <button
-                  key={strength}
-                  type="button"
-                  onClick={() => onPatchAppearance({ audioDeclickStrength: strength })}
-                  className="rounded-md px-2 py-0.5 capitalize"
-                  style={{
-                    background:
-                      appearance.audioDeclickStrength === strength
-                        ? "var(--rs-accent)"
-                        : "var(--rs-surface)",
-                    color:
-                      appearance.audioDeclickStrength === strength ? "#fff" : "var(--rs-ink-2)",
-                    border: "1px solid var(--rs-border)",
-                  }}
-                >
-                  {strength}
-                </button>
-              ))}
+          <div className="pt-1">
+            <div className="mb-1 text-[10.5px] font-semibold" style={{ color: "var(--rs-ink-3)" }}>
+              De-Clicker
             </div>
+            <SegmentedPill<DeclickStrength>
+              ariaLabel="Declicker strength"
+              value={appearance.audioDeclickStrength}
+              onChange={(audioDeclickStrength) => onPatchAppearance({ audioDeclickStrength })}
+              options={[
+                { id: "off", label: "Off" },
+                { id: "light", label: "Light" },
+                { id: "strong", label: "Strong" },
+              ]}
+            />
           </div>
-        </div>
+        </InspectorCard>
 
         {/* 3. Music Bed & Imported Audio Regions */}
-        <div className="rs-well rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold">Audio &amp; Music Tracks</span>
+        <InspectorCard
+          title="Audio &amp; Music Tracks"
+          action={
             <button
               type="button"
               onClick={() => audioImportRef.current?.click()}
@@ -453,20 +436,19 @@ export function AudioAndCaptionsPanel({
               <Upload size={11.5} />
               <span>Add Music</span>
             </button>
-          </div>
-
+          }
+        >
           {audioRegions.length === 0 ? (
             <p className="text-[10.5px]" style={{ color: "var(--rs-ink-3)" }}>
-              Import background music or generate Pocket TTS narration below. Pitch is preserved
-              on speed changes (0.25x–4x).
+              Import music tracks or generate Pocket TTS narration below. Pitch is preserved
+              across clip speeds (0.25x–4x).
             </p>
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               {audioRegions.map((reg) => (
                 <div
                   key={reg.id}
-                  className="space-y-1.5 rounded-lg p-2 text-[10.5px]"
-                  style={{ background: "var(--rs-surface)", border: "1px solid var(--rs-border)" }}
+                  className="rs-well space-y-1 rounded-xl p-2 text-[10.5px]"
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="flex min-w-0 items-center gap-1 font-semibold truncate">
@@ -482,97 +464,76 @@ export function AudioAndCaptionsPanel({
                       <Trash2 size={12} />
                     </button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-8 tabular-nums">{Math.round(reg.gain * 100)}%</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1.5}
-                      step={0.05}
-                      value={reg.gain}
-                      onChange={(e) =>
-                        onUpdateAudioRegion(reg.id, { gain: Number(e.target.value) }, true)
-                      }
-                      className="w-full accent-indigo-500"
-                    />
-                  </div>
+                  <TactileSlider
+                    label="Level"
+                    min={0}
+                    max={1.5}
+                    step={0.05}
+                    value={reg.gain}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(val, dragging) =>
+                      onUpdateAudioRegion(reg.id, { gain: val }, dragging)
+                    }
+                  />
                 </div>
               ))}
             </div>
           )}
-        </div>
+        </InspectorCard>
 
         {/* 4. Kyutai Pocket TTS No-Mic Voiceover */}
-        <div className="rs-well rounded-xl p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold">No-Mic Mode (Pocket TTS)</span>
+        <InspectorCard
+          title="No-Mic Mode (Pocket TTS)"
+          action={
             <span
-              className="rounded px-1.5 py-0.5 text-[9.5px] font-medium"
+              className="rounded-md px-1.5 py-0.5 text-[9.5px] font-bold"
               style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
             >
               100M CPU
             </span>
-          </div>
+          }
+        >
           <textarea
             rows={2}
             value={ttsScript}
             onChange={(e) => setTtsScript(e.target.value)}
             placeholder="Type narration script..."
-            className="w-full resize-none rounded-lg px-2.5 py-1.5 text-[11px]"
-            style={{
-              background: "var(--rs-surface)",
-              color: "var(--rs-ink-1)",
-              border: "1px solid var(--rs-border)",
-            }}
+            className="rs-well w-full resize-none rounded-xl px-2.5 py-2 text-[11px] outline-none"
+            style={{ color: "var(--rs-ink)" }}
           />
-          <div className="grid grid-cols-3 gap-1">
-            {(Object.keys(POCKET_VOICE_PRESETS) as PocketVoicePreset[]).map((key) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setTtsVoice(key)}
-                className="rounded-lg py-1 text-[10px] font-medium"
-                style={{
-                  background: ttsVoice === key ? "var(--rs-accent)" : "var(--rs-surface)",
-                  color: ttsVoice === key ? "#fff" : "var(--rs-ink-2)",
-                  border: "1px solid var(--rs-border)",
-                }}
-              >
-                {POCKET_VOICE_PRESETS[key].label}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center justify-between gap-2 text-[10.5px]">
-            <span>Speed: {ttsSpeed.toFixed(2)}x</span>
-            <input
-              type="range"
-              min={0.8}
-              max={1.35}
-              step={0.05}
-              value={ttsSpeed}
-              onChange={(e) => setTtsSpeed(Number(e.target.value))}
-              className="w-28 accent-indigo-500"
-            />
-          </div>
-          <label className="flex cursor-pointer items-center justify-between text-[10.5px]">
-            <span>Also sync word captions</span>
-            <input
-              type="checkbox"
-              checked={ttsSyncCaptions}
-              onChange={(e) => setTtsSyncCaptions(e.target.checked)}
-              className="accent-indigo-500"
-            />
-          </label>
+          <SegmentedPill<PocketVoicePreset>
+            ariaLabel="Pocket TTS voice preset"
+            value={ttsVoice}
+            onChange={setTtsVoice}
+            options={Object.values(POCKET_VOICE_PRESETS).map((preset) => ({
+              id: preset.id,
+              label: preset.label.split(" ").pop() ?? preset.label,
+            }))}
+          />
+          <TactileSlider
+            label="Pace"
+            min={0.8}
+            max={1.35}
+            step={0.05}
+            value={ttsSpeed}
+            formatValue={(v) => `${v.toFixed(2)}x`}
+            onChange={(val) => setTtsSpeed(val)}
+          />
+          <TactileSwitch
+            label="Also sync word captions"
+            checked={ttsSyncCaptions}
+            onChange={setTtsSyncCaptions}
+          />
           <button
             type="button"
             disabled={generatingTts}
             onClick={() => void handleGeneratePocketTts()}
-            className="rs-btn-primary w-full justify-center py-1.5 text-[11px]"
+            className="rs-btn-primary w-full justify-center py-2 text-[11px]"
           >
             <Wand2 size={12} />
             <span>{generatingTts ? "Synthesizing..." : "Insert AI Voiceover Track"}</span>
           </button>
-        </div>
+        </InspectorCard>
       </div>
     );
   }
@@ -580,56 +541,34 @@ export function AudioAndCaptionsPanel({
   // Captions Inspector Tab
   return (
     <div className="space-y-2.5">
-      {/* 1. Auto-Captions Generator */}
-      <div className="rs-well rounded-xl p-3 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold">Auto-Captions (Local ASR)</span>
-          <Captions size={13} style={{ color: "var(--rs-accent-text)" }} />
-        </div>
-
-        <div className="grid grid-cols-2 gap-1">
-          {(
-            [
-              ["moonshine-tiny", "Moonshine Tiny"],
-              ["whisper-tiny", "Whisper Tiny"],
-            ] as readonly [AsrEngineId, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setAsrEngine(id)}
-              className="rounded-lg py-1.5 text-[10.5px] font-medium"
-              style={{
-                background: asrEngine === id ? "var(--rs-accent-soft)" : "var(--rs-surface)",
-                color: asrEngine === id ? "var(--rs-accent-text)" : "var(--rs-ink-2)",
-                border: `1px solid ${
-                  asrEngine === id ? "var(--rs-accent-border)" : "var(--rs-border)"
-                }`,
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <InspectorCard
+        title="Auto-Captions (Local ASR)"
+        action={<Captions size={13} style={{ color: "var(--rs-accent-text)" }} />}
+      >
+        <SegmentedPill<AsrEngineId>
+          ariaLabel="Speech model engine"
+          value={asrEngine}
+          onChange={setAsrEngine}
+          options={[
+            { id: "moonshine-tiny", label: "Moonshine Tiny" },
+            { id: "whisper-tiny", label: "Whisper Tiny" },
+          ]}
+        />
 
         <textarea
           rows={2}
           value={transcriptHint}
           onChange={(e) => setTranscriptHint(e.target.value)}
-          placeholder="Optional script/notes to force-align with speech timing..."
-          className="w-full resize-none rounded-lg px-2.5 py-1.5 text-[10.5px]"
-          style={{
-            background: "var(--rs-surface)",
-            color: "var(--rs-ink-1)",
-            border: "1px solid var(--rs-border)",
-          }}
+          placeholder="Optional script/notes to align with speech timing..."
+          className="rs-well w-full resize-none rounded-xl px-2.5 py-2 text-[10.5px] outline-none"
+          style={{ color: "var(--rs-ink)" }}
         />
 
         <button
           type="button"
           disabled={transcribing}
           onClick={() => void handleGenerateAutoCaptions()}
-          className="rs-btn-primary w-full justify-center py-1.5 text-[11px]"
+          className="rs-btn-primary w-full justify-center py-2 text-[11px]"
         >
           <Sparkles size={12} />
           <span>{transcribing ? "Transcribing..." : "Generate Auto-Captions"}</span>
@@ -640,41 +579,25 @@ export function AudioAndCaptionsPanel({
             {asrStatus}
           </div>
         )}
-      </div>
+      </InspectorCard>
 
-      {/* 2. Stage Caption Display & Subtitle Exports */}
-      <div className="rs-well rounded-xl p-3 space-y-2">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="font-semibold">Stage &amp; Export Subtitles</span>
-          <label className="flex cursor-pointer items-center gap-1.5">
-            <input
-              type="checkbox"
-              checked={appearance.burnCaptions}
-              onChange={(e) => onPatchAppearance({ burnCaptions: e.target.checked })}
-              className="accent-indigo-500"
-            />
-            <span>Burn On</span>
-          </label>
-        </div>
+      <InspectorCard title="Stage &amp; Export Subtitles">
+        <TactileSwitch
+          label="Burn Captions on Canvas"
+          checked={appearance.burnCaptions}
+          onChange={(checked) => onPatchAppearance({ burnCaptions: checked })}
+        />
 
-        <div className="grid grid-cols-3 gap-1">
-          {(["top", "center", "bottom"] as const).map((pos) => (
-            <button
-              key={pos}
-              type="button"
-              onClick={() => onPatchAppearance({ captionPosition: pos })}
-              className="rounded-lg py-1 text-[10.5px] font-medium capitalize"
-              style={{
-                background:
-                  appearance.captionPosition === pos ? "var(--rs-accent)" : "var(--rs-surface)",
-                color: appearance.captionPosition === pos ? "#fff" : "var(--rs-ink-2)",
-                border: "1px solid var(--rs-border)",
-              }}
-            >
-              {pos}
-            </button>
-          ))}
-        </div>
+        <SegmentedPill<"top" | "center" | "bottom">
+          ariaLabel="Caption vertical placement"
+          value={appearance.captionPosition}
+          onChange={(captionPosition) => onPatchAppearance({ captionPosition })}
+          options={[
+            { id: "top", label: "Top" },
+            { id: "center", label: "Center" },
+            { id: "bottom", label: "Bottom" },
+          ]}
+        />
 
         <div className="grid grid-cols-2 gap-1.5 pt-0.5">
           <button
@@ -702,29 +625,27 @@ export function AudioAndCaptionsPanel({
             <span>Download .VTT</span>
           </button>
         </div>
-      </div>
+      </InspectorCard>
 
-      {/* 3. Word-Cut Interactive Transcript */}
-      <div className="rs-well rounded-xl p-3 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold">Word-Cut Transcript</span>
+      <InspectorCard
+        title="Word-Cut Transcript"
+        action={
           <span className="text-[10px]" style={{ color: "var(--rs-ink-3)" }}>
-            Click word to seek • × cuts clip
+            Seek / × cuts video
           </span>
-        </div>
-
+        }
+      >
         {captionCues.length === 0 ? (
           <p className="text-[10.5px]" style={{ color: "var(--rs-ink-3)" }}>
-            Generate captions or add a Pocket TTS track to unlock interactive word-level ripple
-            editing.
+            Generate captions or insert a Pocket TTS voiceover to unlock interactive word-level
+            ripple editing.
           </p>
         ) : (
           <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
             {captionCues.map((cue) => (
               <div
                 key={cue.id}
-                className="rounded-lg p-2 space-y-1"
-                style={{ background: "var(--rs-surface)", border: "1px solid var(--rs-border)" }}
+                className="rs-well space-y-1 rounded-xl p-2"
               >
                 <div className="flex items-center justify-between text-[9.5px] tabular-nums" style={{ color: "var(--rs-ink-3)" }}>
                   <span>
@@ -737,10 +658,10 @@ export function AudioAndCaptionsPanel({
                     return (
                       <span
                         key={word.id}
-                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px]"
+                        className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10.5px]"
                         style={{
-                          background: active ? "var(--rs-accent)" : "rgba(255,255,255,0.06)",
-                          color: active ? "#fff" : "var(--rs-ink-1)",
+                          background: active ? "var(--rs-accent)" : "var(--rs-surface)",
+                          color: active ? "#fff" : "var(--rs-ink)",
                         }}
                       >
                         <button
@@ -775,7 +696,7 @@ export function AudioAndCaptionsPanel({
             ))}
           </div>
         )}
-      </div>
+      </InspectorCard>
     </div>
   );
 }

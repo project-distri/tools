@@ -64,6 +64,12 @@ import { ExportModal } from "./ExportModal";
 import { NotesDrawer } from "./NotesDrawer";
 import { StageCompositorView } from "./StageCompositorView";
 import { nextClipSpeed, TimelinePanel } from "./timeline/TimelinePanel";
+import {
+  InspectorCard,
+  SegmentedPill,
+  TactileSlider,
+  TactileSwitch,
+} from "./ui/StudioControls";
 
 const RAIL_SECTIONS: readonly {
   id: EditorInspectorSection;
@@ -113,6 +119,8 @@ export function StudioWorkspacePreview() {
   const timelineZoomLevel = useShellStore((s) => s.timelineZoomLevel);
   const setTimelineZoomLevel = useShellStore((s) => s.setTimelineZoomLevel);
   const setPwaModalOpen = useShellStore((s) => s.setPwaModalOpen);
+  const exportOpen = useShellStore((s) => s.exportModalOpen);
+  const setExportOpen = useShellStore((s) => s.setExportModalOpen);
   const pushToast = useShellStore((s) => s.pushToast);
 
   const [demoPlaying, setDemoPlaying] = useState(false);
@@ -122,7 +130,6 @@ export function StudioWorkspacePreview() {
   const [soundPack, setSoundPack] = useState<InputSoundPackId>("mechanical");
   const [masterVolume, setMasterVolume] = useState(1);
   const [audioMuted, setAudioMuted] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
   const [byokOpen, setByokOpen] = useState(false);
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const [backendKind, setBackendKind] = useState<CompositorBackendKind>("webgl2");
@@ -403,9 +410,17 @@ export function StudioWorkspacePreview() {
           <span className="my-1 h-px w-6" style={{ background: "var(--rs-border)" }} />
           <button
             type="button"
-            title="Presets (Step 5)"
-            aria-label="Presets"
-            onClick={() => pushToast("Style Presets unlock alongside Step 5 compositor.", "info")}
+            title="AI Timeline Copilot (Zero-Key or BYOK)"
+            aria-label="AI Timeline Copilot"
+            onClick={() => setByokOpen(true)}
+          >
+            <Bot size={16} />
+          </button>
+          <button
+            type="button"
+            title="Scene Looks & Presets"
+            aria-label="Scene Looks"
+            onClick={() => setInspectorSection("scene")}
           >
             <SlidersHorizontal size={16} />
           </button>
@@ -419,34 +434,26 @@ export function StudioWorkspacePreview() {
           </button>
         </nav>
 
-        {/* Docked Rounded Inspector Card + Permanent DistriDash Rail Card */}
-        <aside className="rs-panel rs-squircle hidden w-[296px] shrink-0 flex-col overflow-hidden rounded-2xl md:flex xl:w-[316px]">
+        {/* Docked Rounded Inspector Drawer */}
+        <aside className="rs-panel rs-squircle hidden w-[304px] shrink-0 flex-col overflow-hidden rounded-2xl md:flex xl:w-[322px]">
           <header
-            className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5"
+            className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b px-4 py-2"
             style={{ borderColor: "var(--rs-border-soft)" }}
           >
-            <h2 className="text-[13px] font-semibold">{activeMeta.label}</h2>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={advanced}
-              onClick={() => toggleAdvancedSection(inspectorSection)}
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition"
-              style={{
-                background: advanced ? "var(--rs-accent-soft)" : "var(--rs-surface)",
-                color: advanced ? "var(--rs-accent-text)" : "var(--rs-ink-3)",
-                border: `1px solid ${advanced ? "var(--rs-accent-border)" : "var(--rs-border)"}`,
-              }}
-            >
-              <span>Advanced</span>
-              <span
-                className="inline-block h-1.5 w-1.5 rounded-full"
-                style={{ background: advanced ? "var(--rs-accent)" : "var(--rs-ink-3)" }}
+            <h2 className="text-[13px] font-bold tracking-tight">{activeMeta.label}</h2>
+            <div className="flex items-center gap-2">
+              <span className="text-[10.5px] font-medium" style={{ color: "var(--rs-ink-3)" }}>
+                Pro
+              </span>
+              <TactileSwitch
+                label=""
+                checked={advanced}
+                onChange={() => toggleAdvancedSection(inspectorSection)}
               />
-            </button>
+            </div>
           </header>
 
-          <div className="flex-1 space-y-3 overflow-y-auto p-3.5 text-xs">
+          <div className="flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
             {inspectorSection === "scene" && (
               <SceneCanvasInspector
                 appearance={project.timeline.appearance}
@@ -459,12 +466,12 @@ export function StudioWorkspacePreview() {
 
             {inspectorSection === "zoom" && (
               <div className="space-y-2.5">
-                <div className="rs-well rounded-xl p-3 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold">Editing-Time Spring Zooms</span>
+                <InspectorCard
+                  title="Spring Zooms"
+                  action={
                     <button
                       type="button"
-                      className="rs-btn-ghost py-1 text-[11px]"
+                      className="rs-btn-ghost py-1 text-[10.5px]"
                       onClick={() =>
                         addZoomRegion({
                           startMs: Math.max(0, Math.min(totalDurationMs - 1000, Math.round(playheadMs))),
@@ -475,11 +482,10 @@ export function StudioWorkspacePreview() {
                     >
                       + At Playhead
                     </button>
-                  </div>
-
-                  {/* Quick-Zoom Target Presets */}
+                  }
+                >
                   <div>
-                    <div className="mb-1 text-[10.5px] font-medium" style={{ color: "var(--rs-ink-3)" }}>
+                    <div className="mb-1.5 text-[10.5px] font-semibold" style={{ color: "var(--rs-ink-3)" }}>
                       Quick Focus Target (or click stage)
                     </div>
                     <div className="grid grid-cols-5 gap-1">
@@ -508,11 +514,7 @@ export function StudioWorkspacePreview() {
                               });
                             }
                           }}
-                          className="rounded-md py-1 text-[10.5px] font-semibold transition"
-                          style={{
-                            background: "var(--rs-surface)",
-                            border: "1px solid var(--rs-border)",
-                          }}
+                          className="rs-btn-ghost justify-center py-1 text-[10.5px] font-bold"
                         >
                           {p.label}
                         </button>
@@ -520,34 +522,28 @@ export function StudioWorkspacePreview() {
                     </div>
                   </div>
 
-                  {/* Spring Damping Presets + Curve Preview */}
                   <div>
-                    <div className="mb-1 flex items-center justify-between text-[10.5px]">
-                      <span style={{ color: "var(--rs-ink-3)" }}>Closed-Form Spring LUT (125 Hz)</span>
-                      <span className="tabular-nums font-semibold" style={{ color: "var(--rs-accent-text)" }}>
+                    <div className="mb-1.5 flex items-center justify-between text-[10.5px]">
+                      <span style={{ color: "var(--rs-ink-3)" }}>Spring Feel (125 Hz)</span>
+                      <span className="tabular-nums font-bold" style={{ color: "var(--rs-accent-text)" }}>
                         {sampledZoom.amount.toFixed(2)}x
                       </span>
                     </div>
-                    <div className="grid grid-cols-5 gap-1">
-                      {(["mellow", "smooth", "balanced", "snappy", "instant"] as const).map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => setSpringPreset(p)}
-                          className="rounded-md py-1 text-[10px] font-medium capitalize"
-                          style={{
-                            background: springPreset === p ? "var(--rs-accent)" : "var(--rs-surface)",
-                            color: springPreset === p ? "#fff" : "var(--rs-ink-2)",
-                            border: "1px solid var(--rs-border)",
-                          }}
-                        >
-                          {p}
-                        </button>
-                      ))}
-                    </div>
+                    <SegmentedPill<CameraSpringPresetId>
+                      ariaLabel="Spring preset"
+                      value={springPreset}
+                      onChange={setSpringPreset}
+                      options={[
+                        { id: "mellow", label: "Soft" },
+                        { id: "smooth", label: "Smooth" },
+                        { id: "balanced", label: "Crisp" },
+                        { id: "snappy", label: "Snap" },
+                        { id: "instant", label: "Cut" },
+                      ]}
+                    />
                     <svg
                       viewBox="0 0 200 40"
-                      className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-black/25"
+                      className="rs-well mt-2 h-10 w-full rounded-xl p-0.5"
                       aria-label="Spring zoom envelope curve"
                     >
                       <path
@@ -567,12 +563,11 @@ export function StudioWorkspacePreview() {
                     </svg>
                   </div>
 
-                  {/* Auto-Zoom from Clicks & Hover Worker */}
                   <button
                     type="button"
                     disabled={hoverProgress !== null}
                     onClick={() => void handleRunAutoZoom()}
-                    className="rs-btn-ghost w-full justify-center py-1.5 text-[11px]"
+                    className="rs-btn-primary w-full justify-center py-1.5 text-[11px]"
                   >
                     <Wand2 size={12.5} />
                     <span>
@@ -583,44 +578,35 @@ export function StudioWorkspacePreview() {
                   </button>
 
                   {selectedZoom && (
-                    <div className="space-y-1.5 rounded-lg border border-indigo-500/25 bg-black/20 p-2.5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-semibold">Selected Zoom Depth</span>
-                        <span className="tabular-nums">{selectedZoom.depth.toFixed(1)}x</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={1.2}
-                        max={4.0}
-                        step={0.1}
-                        value={selectedZoom.depth}
-                        onChange={(e) =>
-                          updateZoomRegion(
-                            selectedZoom.id,
-                            { depth: Number(e.target.value) },
-                            { coalesce: true }
-                          )
-                        }
-                        className="w-full accent-indigo-500"
-                      />
-                    </div>
+                    <TactileSlider
+                      label="Zoom Depth"
+                      min={1.2}
+                      max={4.0}
+                      step={0.1}
+                      value={selectedZoom.depth}
+                      formatValue={(v) => `${v.toFixed(1)}x`}
+                      onChange={(val, dragging) =>
+                        updateZoomRegion(selectedZoom.id, { depth: val }, { coalesce: dragging })
+                      }
+                    />
                   )}
 
                   {zooms.length > 0 && (
-                    <div className="space-y-1 pt-1">
+                    <div className="space-y-1.5 pt-1">
                       {zooms.map((z) => (
                         <div
                           key={z.id}
                           onClick={() => selectRegion({ selectedZoomId: z.id })}
-                          className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px]"
+                          className="flex cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] transition"
                           style={{
-                            background: "var(--rs-surface)",
-                            border: `1px solid ${
-                              selectedZoomId === z.id ? "var(--rs-accent)" : "var(--rs-border)"
-                            }`,
+                            background: selectedZoomId === z.id ? "var(--rs-accent-soft)" : "var(--rs-well)",
+                            boxShadow:
+                              selectedZoomId === z.id
+                                ? "inset 0 0 0 1px var(--rs-accent-border)"
+                                : "var(--rs-shadow-well)",
                           }}
                         >
-                          <span>
+                          <span className="font-medium">
                             {z.depth.toFixed(1)}x ({z.mode}) • {formatMmSs(z.startMs)}–{formatMmSs(z.endMs)}
                           </span>
                           <button
@@ -630,6 +616,7 @@ export function StudioWorkspacePreview() {
                               deleteZoomRegion(z.id);
                             }}
                             title="Delete zoom"
+                            className="opacity-70 hover:text-rose-400 hover:opacity-100"
                           >
                             <Trash2 size={12} />
                           </button>
@@ -637,64 +624,39 @@ export function StudioWorkspacePreview() {
                       ))}
                     </div>
                   )}
-                </div>
+                </InspectorCard>
               </div>
             )}
 
             {inspectorSection === "cursor" && (
               <div className="space-y-2.5">
-                <div className="rs-well rounded-xl p-3 space-y-2.5">
-                  <div className="font-semibold">Cursor Choreography &amp; Springs</div>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(["on-pointer", "trailing", "hidden"] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => patchAppearance({ cursorMode: m })}
-                        className="rounded-lg py-1.5 text-[11px] font-medium capitalize"
-                        style={{
-                          background:
-                            project.timeline.appearance.cursorMode === m
-                              ? "var(--rs-accent)"
-                              : "var(--rs-surface)",
-                          color:
-                            project.timeline.appearance.cursorMode === m
-                              ? "#fff"
-                              : "var(--rs-ink-2)",
-                          border: "1px solid var(--rs-border)",
-                        }}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-[11px]">
-                      <span>Cursor Scale</span>
-                      <span className="tabular-nums">
-                        {project.timeline.appearance.cursorScale.toFixed(2)}x
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.6}
-                      max={2.0}
-                      step={0.05}
-                      value={project.timeline.appearance.cursorScale}
-                      onChange={(e) =>
-                        patchAppearance(
-                          { cursorScale: Number(e.target.value) },
-                          { coalesce: true }
-                        )
-                      }
-                      className="w-full accent-indigo-500"
-                    />
-                  </div>
-                </div>
+                <InspectorCard title="Cursor Choreography">
+                  <SegmentedPill<"on-pointer" | "trailing" | "hidden">
+                    ariaLabel="Cursor display mode"
+                    value={project.timeline.appearance.cursorMode}
+                    onChange={(cursorMode) => patchAppearance({ cursorMode })}
+                    options={[
+                      { id: "on-pointer", label: "Pointer" },
+                      { id: "trailing", label: "Trailing" },
+                      { id: "hidden", label: "Hidden" },
+                    ]}
+                  />
+                  <TactileSlider
+                    label="Cursor Size"
+                    min={0.6}
+                    max={2.0}
+                    step={0.05}
+                    value={project.timeline.appearance.cursorScale}
+                    formatValue={(v) => `${v.toFixed(2)}x`}
+                    onChange={(val, dragging) =>
+                      patchAppearance({ cursorScale: val }, { coalesce: dragging })
+                    }
+                  />
+                </InspectorCard>
 
-                <div className="rs-well rounded-xl p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold">Input Foley Sound Pack</span>
+                <InspectorCard
+                  title="Input Foley Sound Pack"
+                  action={
                     <button
                       type="button"
                       onClick={() => auditionInputSoundPack(soundPack)}
@@ -703,20 +665,20 @@ export function StudioWorkspacePreview() {
                       <Volume2 size={12} />
                       <span>Audition</span>
                     </button>
-                  </div>
+                  }
+                >
                   <div className="grid grid-cols-2 gap-1.5">
                     {(["mechanical", "laptop", "soft-pop", "mouse-click"] as const).map((pack) => (
                       <button
                         key={pack}
                         type="button"
                         onClick={() => setSoundPack(pack)}
-                        className="rounded-lg py-1.5 text-[11px] font-medium capitalize"
+                        className="rounded-xl py-1.5 text-[11px] font-semibold capitalize transition"
                         style={{
-                          background: soundPack === pack ? "var(--rs-accent-soft)" : "var(--rs-surface)",
-                          color: soundPack === pack ? "var(--rs-accent-text)" : "var(--rs-ink-2)",
-                          border: `1px solid ${
-                            soundPack === pack ? "var(--rs-accent-border)" : "var(--rs-border)"
-                          }`,
+                          background: soundPack === pack ? "var(--rs-grad-candy)" : "var(--rs-well)",
+                          color: soundPack === pack ? "#ffffff" : "var(--rs-ink-2)",
+                          boxShadow:
+                            soundPack === pack ? "var(--rs-shadow-candy)" : "var(--rs-shadow-well)",
                         }}
                       >
                         {pack}
@@ -726,7 +688,7 @@ export function StudioWorkspacePreview() {
                   <p className="text-[10.5px]" style={{ color: "var(--rs-ink-3)" }}>
                     Deterministic ±1.5% pitch jitter, cursor-X panning &amp; -1 dBFS tanh soft limiter.
                   </p>
-                </div>
+                </InspectorCard>
               </div>
             )}
 
@@ -816,33 +778,50 @@ export function StudioWorkspacePreview() {
           <DistriDashBridge variant="rail" />
         </aside>
 
-        {/* Center Preview Viewport */}
-        <div className="rs-panel rs-squircle flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
+        {/* Center Workbench Viewport */}
+        <div className="rs-stage-dots rs-panel rs-squircle flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
           <div
-            className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-4 text-xs"
-            style={{ borderColor: "var(--rs-border-soft)" }}
+            className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-4 text-xs backdrop-blur-md"
+            style={{
+              borderColor: "var(--rs-border-soft)",
+              background: "color-mix(in srgb, var(--rs-surface) 72%, transparent)",
+            }}
           >
             <div className="flex items-center gap-2">
-              <span className="font-semibold">Stage Canvas</span>
+              <span className="font-bold tracking-tight">Stage Canvas</span>
               <span
-                className="rounded-md px-2 py-0.5 text-[11px] font-medium tabular-nums"
-                style={{
-                  background: "var(--rs-surface)",
-                  color: "var(--rs-ink-2)",
-                  border: "1px solid var(--rs-border)",
-                }}
+                className="rs-well rounded-md px-2 py-0.5 text-[10.5px] font-semibold tabular-nums"
+                style={{ color: "var(--rs-ink-2)" }}
               >
                 {aspectRatio}
               </span>
+              {selectedZoom && (
+                <span
+                  className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                  style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
+                >
+                  Click canvas to set focus
+                </span>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="rs-btn-ghost py-1 text-[11px]"
-            >
-              <FolderOpen size={12.5} />
-              <span>Import Clip (OPFS)</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setByokOpen(true)}
+                className="rs-btn-ghost py-1 text-[11px]"
+              >
+                <Bot size={12.5} />
+                <span className="hidden sm:inline">AI Copilot</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="rs-btn-ghost py-1 text-[11px]"
+              >
+                <FolderOpen size={12.5} />
+                <span>Import Video</span>
+              </button>
+            </div>
           </div>
 
           <StageCompositorView
@@ -882,19 +861,16 @@ export function StudioWorkspacePreview() {
             onWebcamEffectStatusChange={setWebcamEffectStatus}
           />
 
-          {/* 3-Column Transport Bar */}
-          <div
-            className="grid min-h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-t px-4"
-            style={{ borderColor: "var(--rs-border-soft)" }}
-          >
-            <div className="flex min-w-0 items-center gap-1">
+          {/* Floating Frosted Transport & Stage Dock */}
+          <div className="flex shrink-0 items-center justify-center px-3 pb-3 pt-1">
+            <div className="rs-stage-dock">
               <button
                 type="button"
-                className="rs-btn-ghost h-7.5 px-2.5 text-xs"
+                className="rs-icon-btn"
+                title="Import Clip"
                 onClick={() => fileInputRef.current?.click()}
               >
-                <Plus size={13} />
-                <span className="hidden sm:inline">Add Clip</span>
+                <Plus size={14} />
               </button>
               <button
                 type="button"
@@ -905,7 +881,7 @@ export function StudioWorkspacePreview() {
                   setInspectorSection("zoom");
                 }}
               >
-                <ZoomIn size={15} />
+                <ZoomIn size={14} />
               </button>
               <button
                 type="button"
@@ -913,7 +889,7 @@ export function StudioWorkspacePreview() {
                 title="Split Clip at Playhead (S)"
                 onClick={handleSplitAtPlayhead}
               >
-                <Scissors size={15} />
+                <Scissors size={14} />
               </button>
               <button
                 type="button"
@@ -924,20 +900,15 @@ export function StudioWorkspacePreview() {
                   void handleRunAutoZoom();
                 }}
               >
-                <Wand2 size={15} />
+                <Wand2 size={14} />
               </button>
-              <button
-                type="button"
-                className="rs-icon-btn"
-                title="AI Timeline Copilot (Zero-Key or BYOK)"
-                onClick={() => setByokOpen(true)}
-              >
-                <Bot size={15} />
-              </button>
-            </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-medium tabular-nums" style={{ color: "var(--rs-ink-2)" }}>
+              <span className="rs-launch-divider" aria-hidden="true" />
+
+              <span
+                className="px-1 text-[11px] font-semibold tabular-nums"
+                style={{ color: "var(--rs-ink-2)" }}
+              >
                 {formatMmSs(playheadMs)}
               </span>
               <button
@@ -946,13 +917,13 @@ export function StudioWorkspacePreview() {
                 title="Skip Back 2s"
                 onClick={() => setPlayheadMs((p) => Math.max(0, p - 2000))}
               >
-                <SkipBack size={13.5} />
+                <SkipBack size={13} />
               </button>
               <button
                 type="button"
                 onClick={() => setDemoPlaying((p) => !p)}
-                className="flex h-8 w-8 items-center justify-center rounded-full shadow-sm transition"
-                style={{ background: "var(--rs-ink)", color: "var(--rs-bg)" }}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-white transition-transform hover:scale-105 active:scale-95"
+                style={{ background: "var(--rs-grad-candy)", boxShadow: "var(--rs-shadow-candy)" }}
                 title={demoPlaying ? "Pause Preview" : "Play Preview"}
               >
                 {demoPlaying ? <Pause size={13} /> : <Play size={13} />}
@@ -963,14 +934,17 @@ export function StudioWorkspacePreview() {
                 title="Skip Forward 2s"
                 onClick={() => setPlayheadMs((p) => Math.min(totalDurationMs, p + 2000))}
               >
-                <SkipForward size={13.5} />
+                <SkipForward size={13} />
               </button>
-              <span className="text-[11px] font-medium tabular-nums" style={{ color: "var(--rs-ink-3)" }}>
+              <span
+                className="px-1 text-[11px] font-medium tabular-nums"
+                style={{ color: "var(--rs-ink-3)" }}
+              >
                 {formatMmSs(totalDurationMs)}
               </span>
-            </div>
 
-            <div className="ml-auto flex items-center gap-2">
+              <span className="rs-launch-divider" aria-hidden="true" />
+
               <button
                 type="button"
                 className="rs-icon-btn"
@@ -980,18 +954,9 @@ export function StudioWorkspacePreview() {
               >
                 <FileText size={14} />
               </button>
-              <input
-                type="range"
-                min={10}
-                max={100}
-                value={timelineZoomLevel}
-                onChange={(e) => setTimelineZoomLevel(Number(e.target.value))}
-                aria-label="Timeline horizontal zoom"
-                className="hidden w-20 accent-indigo-600 sm:block"
-              />
               <button
                 type="button"
-                className="rs-icon-btn"
+                className="rs-icon-btn hover:text-rose-400"
                 title="Delete selected item (Del)"
                 onClick={handleRippleDeleteSelected}
               >
@@ -1022,6 +987,7 @@ export function StudioWorkspacePreview() {
         timelineExpanded={timelineExpanded}
         onToggleExpanded={toggleTimelineExpanded}
         timelineZoomLevel={timelineZoomLevel}
+        onChangeTimelineZoom={setTimelineZoomLevel}
         clips={clips}
         zooms={zooms}
         masks={masks}

@@ -34,6 +34,7 @@ import {
 import { deleteRecoveredRecordingSpool, type RecoveredRecordingSpool } from "../storage/recordingSpool";
 import { useProjectStore } from "../store/useProjectStore";
 import { DistriDashBridge } from "./DistriDashBridge";
+import { InspectorCard } from "./ui/StudioControls";
 
 interface Props {
   pwa: PwaInstallState;
@@ -253,13 +254,7 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
             )}
 
             {/* Search Row */}
-            <div
-              className="flex items-center gap-2 rounded-xl px-3 py-2"
-              style={{
-                background: "var(--rs-surface)",
-                border: "1px solid var(--rs-border)",
-              }}
-            >
+            <div className="rs-well flex items-center gap-2 rounded-xl px-3 py-2">
               <Search size={15} style={{ color: "var(--rs-ink-3)" }} />
               <input
                 type="text"
@@ -274,29 +269,31 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
 
             {/* Saved Projects List */}
             {filteredProjects.length > 0 && (
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2">
                 {filteredProjects.map((proj) => {
                   const isCurrent = proj.id === activeProjectId;
                   return (
                     <div
                       key={proj.id}
-                      className="rs-well flex flex-col justify-between gap-2 rounded-xl p-3.5 transition"
+                      className="rs-tray flex flex-col justify-between gap-2.5 p-3.5 transition"
                       style={{
-                        borderColor: isCurrent ? "var(--rs-accent)" : "var(--rs-border)",
+                        borderColor: isCurrent ? "var(--rs-accent)" : undefined,
                       }}
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-semibold">{proj.title}</span>
+                          <span className="truncate text-xs font-bold tracking-tight">
+                            {proj.title}
+                          </span>
                           {isCurrent && (
                             <span
-                              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                              className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
                               style={{
                                 background: "var(--rs-accent-soft)",
                                 color: "var(--rs-accent-text)",
                               }}
                             >
-                              Open
+                              Active
                             </span>
                           )}
                         </div>
@@ -309,9 +306,13 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                         <button
                           type="button"
                           onClick={() => void handleOpenProject(proj.id)}
-                          className="rs-btn-ghost py-1 text-[11px]"
+                          className={
+                            isCurrent
+                              ? "rs-btn-primary py-1.5 text-[11px]"
+                              : "rs-btn-ghost py-1.5 text-[11px]"
+                          }
                         >
-                          Open in Studio
+                          {isCurrent ? "Continue Editing" : "Open in Studio"}
                         </button>
                         <button
                           type="button"
@@ -342,16 +343,19 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                 setDragActive(false);
                 void handleImportFile(e.dataTransfer.files?.[0]);
               }}
-              className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed p-7 text-center transition"
+              className="rs-well flex flex-col items-center justify-center gap-2.5 rounded-2xl border-dashed p-7 text-center transition"
               style={{
                 borderColor: dragActive ? "var(--rs-accent)" : "var(--rs-border-strong)",
-                background: dragActive ? "var(--rs-accent-soft)" : "var(--rs-surface)",
+                background: dragActive ? "var(--rs-accent-soft)" : undefined,
                 color: "var(--rs-ink-2)",
               }}
             >
               <div
-                className="flex h-10 w-10 items-center justify-center rounded-xl"
-                style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
+                className="flex h-11 w-11 items-center justify-center rounded-xl shadow-sm"
+                style={{
+                  background: "var(--rs-accent-soft)",
+                  color: "var(--rs-accent-text)",
+                }}
               >
                 <Plus size={18} />
               </div>
@@ -368,15 +372,10 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
 
           {/* Right Column: Live Quota Inspector + Permanent Bottom-Right DistriDash Banner */}
           <div className="flex flex-col gap-4">
-            <div className="rs-panel rs-squircle space-y-3 rounded-2xl p-5">
-              <div
-                className="flex items-center gap-2 text-xs font-semibold tracking-wide uppercase"
-                style={{ color: "var(--rs-ink-2)" }}
-              >
-                <Film size={14} style={{ color: "var(--rs-accent)" }} />
-                <span>Local Workspace Storage</span>
-              </div>
-
+            <InspectorCard
+              title="Local Workspace Storage"
+              icon={<Film size={13} style={{ color: "var(--rs-accent)" }} />}
+            >
               <div className="rs-well rounded-xl p-3">
                 <div
                   className="flex items-center gap-2 text-xs font-medium"
@@ -385,10 +384,10 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                   <HardDrive size={14} />
                   <span>Origin Disk Quota</span>
                 </div>
-                <div className="mt-1 text-base font-semibold">
+                <div className="mt-1 text-base font-bold tabular-nums">
                   {pwa.storage.supported ? formatBytes(pwa.storage.quotaBytes) : "Unavailable"}
                 </div>
-                <div className="text-[11px]" style={{ color: "var(--rs-ink-3)" }}>
+                <div className="text-[11px] tabular-nums" style={{ color: "var(--rs-ink-3)" }}>
                   Used: {formatBytes(pwa.storage.usageBytes)}
                 </div>
               </div>
@@ -415,7 +414,7 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                   <button
                     type="button"
                     onClick={handlePersist}
-                    className="mt-1.5 text-[11px] font-medium underline"
+                    className="rs-btn-ghost mt-2 py-1 text-[11px]"
                     style={{ color: "var(--rs-accent-text)" }}
                   >
                     Enable SSD Persistence →
@@ -432,10 +431,11 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                   {pwa.cacheStats && pwa.cacheStats.modelEntries > 0 && (
                     <button
                       type="button"
+                      className="rs-icon-btn h-6 w-6"
                       onClick={() => void pwa.clearModelCache()}
                       title="Clear cached AI weights"
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={12} />
                     </button>
                   )}
                 </div>
@@ -445,7 +445,7 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                     : "Active in production / installed PWA"}
                 </div>
               </div>
-            </div>
+            </InspectorCard>
 
             <DistriDashBridge variant="banner" />
           </div>

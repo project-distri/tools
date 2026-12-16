@@ -48,6 +48,7 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
   const theme = useShellStore((s) => s.theme);
   const setTheme = useShellStore((s) => s.setTheme);
   const setPwaModalOpen = useShellStore((s) => s.setPwaModalOpen);
+  const setExportModalOpen = useShellStore((s) => s.setExportModalOpen);
   const pushToast = useShellStore((s) => s.pushToast);
 
   const [editingTitle, setEditingTitle] = useState(false);
@@ -88,10 +89,7 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
   };
 
   return (
-    <header
-      className="rs-surface sticky top-0 z-30 flex h-13 shrink-0 items-center justify-between gap-2.5 px-4"
-      style={{ borderTop: 0, borderLeft: 0, borderRight: 0, boxShadow: "none" }}
-    >
+    <header className="rs-header-bar">
       {/* Left: Tools Return + Screen Studio Brand + by DistriDash + Editable Project Title */}
       <div className="flex min-w-0 items-center gap-2">
         {!embed && (
@@ -294,12 +292,8 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
           <button
             type="button"
             className="rs-btn-primary hidden sm:inline-flex"
-            onClick={() =>
-              pushToast(
-                "Hardware WebCodecs MP4, WebM, WASM GIF, and Raw Stems ZIP export in Step 9.",
-                "info"
-              )
-            }
+            onClick={() => setExportModalOpen(true)}
+            title="Export MP4, WebM, GIF, or Raw Stems ZIP"
           >
             <Download size={14} />
             <span>Export</span>

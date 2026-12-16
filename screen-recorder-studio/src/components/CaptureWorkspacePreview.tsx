@@ -2,10 +2,9 @@
  * @module CaptureWorkspacePreview
  *
  * Pre-flight and active capture stage featuring the 16:9 monitor bezel with live webcam
- * preview/corner bubble, dynamic RMS microphone meter, interactive Teleprompter overlay,
- * device/SSD destination controls, Document PiP HUD trigger, Still Screenshot modal
- * (PNG + Clipboard + Screenshot Beautifier handoff), Instant Composite ready banner, and the
- * permanent bottom-right `<DistriDashBridge />` spotlight card.
+ * preview/corner bubble, 1-click capture recipes, dynamic RMS microphone meter, interactive
+ * Teleprompter overlay, hardware device selectors, Document PiP HUD trigger, Still Screenshot
+ * modal, Instant Composite ready banner, and the permanent `<DistriDashBridge />` spotlight.
  */
 import { useEffect, useRef } from "react";
 import {
@@ -27,6 +26,7 @@ import {
   Play,
   Sparkles,
   Square,
+  Video,
   Volume2,
   VolumeX,
   X,
@@ -42,6 +42,7 @@ import {
 } from "../state/useShellStore";
 import { DistriDashBridge } from "./DistriDashBridge";
 import { TeleprompterOverlay } from "./TeleprompterOverlay";
+import { InspectorCard, SegmentedPill, TactileSwitch } from "./ui/StudioControls";
 
 export type RecorderControllerHandle = ReturnType<typeof useRecorderController>;
 
@@ -60,29 +61,29 @@ const TARGETS: readonly {
   {
     id: "screen",
     label: "Entire Laptop Screen",
-    short: "Full Screen",
-    desc: "Captures your entire desktop, VS Code, browser & apps.",
+    short: "Display",
+    desc: "Captures your desktop, editor, browser & apps at up to 60 fps.",
     icon: Monitor,
   },
   {
     id: "window",
     label: "Application Window",
-    short: "App Window",
-    desc: "Records a single application window cleanly.",
+    short: "Window",
+    desc: "Records a single application window cleanly with crisp borders.",
     icon: Square,
   },
   {
     id: "tab",
-    label: "Chrome / Browser Tab",
-    short: "Browser Tab",
-    desc: "Captures one browser tab with native tab audio.",
+    label: "Browser Tab",
+    short: "Tab",
+    desc: "Captures one browser tab with clean native system tab audio.",
     icon: Layers,
   },
   {
     id: "still",
     label: "Still Screenshot Grab",
-    short: "Screenshot",
-    desc: "Grabs a full-res frame for PNG or Screenshot Beautifier.",
+    short: "Snapshot",
+    desc: "Grabs a crisp full-res PNG to download or style in Beautifier.",
     icon: ImageIcon,
   },
 ];
@@ -135,10 +136,10 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
 
   return (
     <div className="rs-stage-dots flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-5 sm:px-7">
-      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-5">
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center gap-5">
         {/* Instant Mode Ready Banner */}
         {recorder.instantClip && (
-          <div className="rs-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl border-emerald-500/30 px-4 py-3">
+          <div className="rs-tray flex flex-wrap items-center justify-between gap-3 border border-emerald-500/35 px-4 py-3">
             <div className="flex items-center gap-2.5 text-xs">
               <Sparkles size={16} className="text-emerald-400" />
               <div>
@@ -179,7 +180,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
 
         {/* Still Screenshot Grab Modal Card */}
         {recorder.capturedStill && (
-          <div className="rs-surface flex flex-wrap items-center justify-between gap-4 rounded-2xl border-indigo-400/35 px-4 py-3">
+          <div className="rs-tray flex flex-wrap items-center justify-between gap-4 border border-indigo-400/35 px-4 py-3">
             <div className="flex items-center gap-3">
               <img
                 src={recorder.capturedStill.previewUrl}
@@ -227,12 +228,11 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
           </div>
         )}
 
-        {/* Split Stage: Bezel Preview (left) + Structured Row Settings Panel (right) */}
-        <div className="grid items-start gap-5 lg:grid-cols-[1fr_360px]">
-          {/* Left Column: Bezel Preview + Quick Capsule Dock + Primary Record CTA */}
+        {/* Split Stage: Cinematic Monitor Stage (left) + Structured Hardware Controls (right) */}
+        <div className="grid items-start gap-6 lg:grid-cols-[1fr_348px]">
           <div className="flex flex-col items-center gap-4">
             <div className="rs-rec-frame">
-              {/* Top-left frosted target / live status badge */}
+              {/* Top-left live recording / source badge */}
               <div className="rs-rec-pill absolute top-4 left-4 z-10">
                 <span
                   className={`inline-block h-2 w-2 rounded-full ${
@@ -242,7 +242,9 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                     background:
                       recorder.phase === "paused"
                         ? "#f59e0b"
-                        : "var(--rs-danger)",
+                        : isLive
+                          ? "#ef4444"
+                          : "#10b981",
                   }}
                   aria-hidden="true"
                 />
@@ -259,9 +261,10 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                 )}
               </div>
 
-              {/* Top-right capture mode indicator */}
-              <div className="rs-rec-pill absolute top-4 right-4 z-10 text-[11px] text-white/80">
-                <span>{topology === "studio" ? "Studio Multi-Track" : "Instant Composite"}</span>
+              {/* Top-right capture pipeline pill */}
+              <div className="rs-rec-pill absolute top-4 right-4 z-10 text-[11px] text-white/85">
+                <Sparkles size={11} className="text-indigo-300" />
+                <span>{topology === "studio" ? "Studio Multi-Track • 60 FPS" : "Instant Composite"}</span>
               </div>
 
               {/* Interactive Teleprompter Overlay */}
@@ -271,29 +274,52 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                 autoScrollActive={recorder.phase === "recording"}
               />
 
-              {/* Center Stage Status */}
-              <div className="flex max-w-sm flex-col items-center px-6 text-center text-white/90">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/15 bg-white/10">
-                  <ActiveIcon size={22} className="text-indigo-300" />
+              {/* Center Stage Hero & 1-Click Scenario Chips */}
+              <div className="flex max-w-md flex-col items-center px-6 text-center text-white/95">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/15 bg-white/10 shadow-lg backdrop-blur-md">
+                  <ActiveIcon size={24} className="text-indigo-300" />
                 </div>
-                <div className="mt-3 text-sm font-semibold">
+                <div className="mt-3.5 text-base font-bold tracking-tight">
                   {recorder.phase === "recording"
-                    ? "Recording in Progress"
+                    ? "Capturing Studio Tracks Locally"
                     : recorder.phase === "paused"
-                      ? "Recording Paused"
+                      ? "Capture Paused"
                       : recorder.phase === "acquiring"
-                        ? "Choose Window or Screen in Picker..."
+                        ? "Select Window, Tab, or Screen..."
                         : recorder.phase === "finalizing"
-                          ? "Flushing OPFS / Disk Project..."
+                          ? "Flushing OPFS Tracks to Studio..."
                           : activeTarget.label}
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-white/65">
+                <p className="mt-1.5 text-xs leading-relaxed text-white/65">
                   {isLive
-                    ? "Switch to any app or window — your chunks stream safely to local disk with automatic Bluetooth audio isolation."
-                    : topology === "studio"
-                      ? `${activeTarget.desc} Zooms, rounded corners, AI cutout & captions edit cleanly afterward in Studio.`
-                      : `${activeTarget.desc} Composites live on OffscreenCanvas so you can download immediately on stop.`}
+                    ? "Work naturally in any window — video encodes smoothly in real time with automatic Bluetooth audio isolation."
+                    : activeTarget.desc}
                 </p>
+
+                {!isLive && !isBusy && (
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+                    {TARGETS.map((preset) => {
+                      const PIcon = preset.icon;
+                      const on = preset.id === sourceTarget;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setSourceTarget(preset.id)}
+                          className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition"
+                          style={{
+                            background: on ? "rgba(99, 102, 241, 0.28)" : "rgba(255,255,255,0.06)",
+                            borderColor: on ? "rgba(129, 140, 248, 0.6)" : "rgba(255,255,255,0.12)",
+                            color: on ? "#ffffff" : "rgba(255,255,255,0.75)",
+                          }}
+                        >
+                          <PIcon size={11.5} />
+                          <span>{preset.short}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Bottom-left frosted Live RMS Mic VU Meter pill */}
@@ -309,29 +335,40 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                           className="w-1 rounded-full transition-all duration-75"
                           style={{
                             height: `${6 + i * 2}px`,
-                            background: active ? "#34d399" : "rgba(52, 211, 153, 0.28)",
+                            background: active ? "#34d399" : "rgba(52, 211, 153, 0.26)",
                           }}
                         />
                       );
                     })}
                   </div>
-                  <span className="text-[11px] text-white/75">
-                    {recorder.micLevel > 0.08 ? "Receiving Audio" : "Mic Ready"}
+                  <span className="text-[11px] text-white/80">
+                    {recorder.micLevel > 0.08 ? "Voice Active" : "Mic Ready"}
                   </span>
                 </div>
               )}
 
-              {/* Live Webcam Corner Bubble (renders live <video> when stream is active) */}
+              {/* Interactive Live Webcam Corner Bubble */}
               {cameraEnabled && (
-                <div
-                  className="absolute right-4 bottom-4 flex h-20 w-20 flex-col items-center justify-center overflow-hidden border-2 border-white/85 bg-zinc-900/90 text-[10px] font-semibold text-white shadow-2xl"
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCameraShape(
+                      cameraShape === "circle"
+                        ? "squircle"
+                        : cameraShape === "squircle"
+                          ? "rect"
+                          : "circle"
+                    )
+                  }
+                  title="Click to cycle webcam frame shape (Circle / Squircle / Rounded)"
+                  className="group absolute right-4 bottom-4 flex h-24 w-24 flex-col items-center justify-center overflow-hidden border-2 border-white/85 bg-zinc-900/90 text-[10px] font-semibold text-white shadow-2xl transition-transform hover:scale-105"
                   style={{
                     borderRadius:
                       cameraShape === "circle"
                         ? "9999px"
                         : cameraShape === "squircle"
-                          ? "22px"
-                          : "10px",
+                          ? "24px"
+                          : "12px",
                   }}
                 >
                   {recorder.previewCameraStream ? (
@@ -343,16 +380,16 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                     />
                   ) : (
                     <>
-                      <Camera size={16} className="text-indigo-300" />
-                      <span className="mt-0.5 capitalize">{cameraShape}</span>
+                      <Camera size={17} className="text-indigo-300" />
+                      <span className="mt-1 capitalize">{cameraShape}</span>
                     </>
                   )}
-                </div>
+                </button>
               )}
             </div>
 
-            {/* Capsule Quick-Dock + Primary Record / Active Controls */}
-            <div className="flex flex-wrap items-center justify-center gap-3">
+            {/* Capsule Quick-Dock + Primary Halo Record CTA */}
+            <div className="flex flex-wrap items-center justify-center gap-3.5 pt-0.5">
               <div className="rs-launch-bar" role="group" aria-label="Quick capture controls">
                 <button
                   type="button"
@@ -392,7 +429,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                   type="button"
                   onClick={cycleCountdownDelay}
                   disabled={isLive}
-                  className="rs-btn-ghost h-7.5 gap-1 px-2 text-xs tabular-nums disabled:opacity-45"
+                  className="rs-btn-ghost h-7.5 gap-1 px-2.5 text-xs tabular-nums disabled:opacity-45"
                   title="Pre-roll countdown delay"
                 >
                   <Clock size={13} />
@@ -446,7 +483,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                   className="rs-big-rec-btn disabled:opacity-60"
                   onClick={() => void recorder.startCapture()}
                 >
-                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-white" aria-hidden="true" />
+                  <Video size={16} />
                   <span>
                     {recorder.phase === "acquiring"
                       ? "Selecting Source..."
@@ -463,11 +500,11 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
             </div>
 
             <p className="text-center text-xs" style={{ color: "var(--rs-ink-3)" }}>
-              All recording &amp; editing stays 100% on your machine • Add spring zooms non-destructively in{" "}
+              Zero cloud uploads • Import existing videos or polish takes non-destructively in{" "}
               <button
                 type="button"
                 onClick={() => setWorkspaceTab("studio")}
-                className="font-medium underline"
+                className="font-semibold underline underline-offset-2"
                 style={{ color: "var(--rs-accent-text)" }}
               >
                 Studio Editor
@@ -475,230 +512,150 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
             </p>
           </div>
 
-          {/* Right Column: Structured Row Settings + Bottom-Right DistriDash Card */}
-          <div className="flex flex-col gap-4">
-            <div className="rs-panel rs-squircle overflow-hidden rounded-2xl">
-              {/* Target Row */}
-              <div className="rs-rec-row">
-                <div className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--rs-ink-2)" }}>
-                  <Monitor size={15} />
-                  <span>Source</span>
-                </div>
-                <div className="flex gap-1">
-                  {TARGETS.map((src) => {
-                    const Icon = src.icon;
-                    const active = src.id === sourceTarget;
-                    return (
-                      <button
-                        key={src.id}
-                        type="button"
-                        disabled={isLive || isBusy}
-                        onClick={() => setSourceTarget(src.id)}
-                        title={src.label}
-                        className="rounded-lg p-1.5 transition disabled:opacity-45"
-                        style={{
-                          background: active ? "var(--rs-accent-soft)" : "var(--rs-surface)",
-                          color: active ? "var(--rs-accent-text)" : "var(--rs-ink-3)",
-                          border: `1px solid ${active ? "var(--rs-accent-border)" : "var(--rs-border)"}`,
-                        }}
-                      >
-                        <Icon size={14} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+          {/* Right Column: Layered Tactile Trays + DistriDash Spotlight */}
+          <div className="flex flex-col gap-3">
+            <InspectorCard title="Recording Pipeline">
+              <SegmentedPill<CaptureTopology>
+                ariaLabel="Recording pipeline mode"
+                value={topology}
+                onChange={(m) => {
+                  if (!isLive && !isBusy) setTopology(m);
+                }}
+                options={[
+                  { id: "studio", label: "Studio Multi-Track" },
+                  { id: "instant", label: "Instant Export" },
+                ]}
+              />
+              <p className="text-[11px] leading-relaxed" style={{ color: "var(--rs-ink-3)" }}>
+                {topology === "studio"
+                  ? "Captures separate full-FPS screen & webcam tracks so you can add spring zooms, AI cutout & blur afterward."
+                  : "Composites bezels and webcam live on GPU/worker canvas for instant one-click download on stop."}
+              </p>
+            </InspectorCard>
 
-              {/* Mode Row (Studio vs Instant) */}
-              <div className="rs-rec-row">
-                <div className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--rs-ink-2)" }}>
-                  <Layers size={15} />
-                  <span>Pipeline</span>
-                </div>
-                <div className="rs-well flex rounded-lg p-0.5">
-                  {(
-                    [
-                      { id: "studio", label: "Studio" },
-                      { id: "instant", label: "Instant" },
-                    ] as { id: CaptureTopology; label: string }[]
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      disabled={isLive || isBusy}
-                      onClick={() => setTopology(m.id)}
-                      className="rounded-md px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-45"
-                      style={{
-                        background: topology === m.id ? "var(--rs-surface)" : "transparent",
-                        color: topology === m.id ? "var(--rs-ink)" : "var(--rs-ink-3)",
-                      }}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* System Audio Row */}
-              <div className="rs-rec-row">
-                <div className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--rs-ink-2)" }}>
-                  {systemAudioEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-                  <span>System audio</span>
-                </div>
-                <button
-                  type="button"
-                  disabled={isLive}
-                  className="rs-rec-toggle disabled:opacity-45"
-                  aria-pressed={systemAudioEnabled}
-                  onClick={toggleSystemAudio}
-                >
-                  {systemAudioEnabled ? "On" : "Off"}
-                </button>
-              </div>
-
-              {/* Microphone Row + Device Dropdown */}
-              <div className="rs-rec-row">
-                <div className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--rs-ink-2)" }}>
-                  {micEnabled ? <Mic size={15} /> : <MicOff size={15} />}
-                  <span>Microphone</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {micEnabled && recorder.microphones.length > 0 && (
-                    <select
-                      aria-label="Select microphone device"
-                      value={recorder.selectedMicId}
-                      onChange={(e) => recorder.setSelectedMicId(e.target.value)}
-                      disabled={isLive}
-                      className="max-w-[130px] truncate rounded-md border border-white/10 bg-transparent px-1.5 py-1 text-[11px]"
-                      style={{ color: "var(--rs-ink-2)" }}
-                    >
-                      <option value="">Default Mic</option>
-                      {recorder.microphones.map((m) => (
-                        <option key={m.deviceId} value={m.deviceId}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <button
-                    type="button"
-                    className="rs-rec-toggle"
-                    aria-pressed={micEnabled}
-                    onClick={toggleMic}
-                  >
-                    {micEnabled ? "On" : "Off"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Webcam Row + Device & Shape Controls */}
-              <div className="rs-rec-row">
-                <div className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--rs-ink-2)" }}>
-                  {cameraEnabled ? <Camera size={15} /> : <CameraOff size={15} />}
-                  <span>Camera</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {cameraEnabled && recorder.cameras.length > 0 && (
-                    <select
-                      aria-label="Select camera device"
-                      value={recorder.selectedCameraId}
-                      onChange={(e) => recorder.setSelectedCameraId(e.target.value)}
-                      disabled={isLive}
-                      className="max-w-[100px] truncate rounded-md border border-white/10 bg-transparent px-1.5 py-1 text-[11px]"
-                      style={{ color: "var(--rs-ink-2)" }}
-                    >
-                      <option value="">Default</option>
-                      {recorder.cameras.map((c) => (
-                        <option key={c.deviceId} value={c.deviceId}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  {cameraEnabled && (
-                    <button
-                      type="button"
-                      className="rs-rec-toggle capitalize"
-                      onClick={() =>
-                        setCameraShape(
-                          cameraShape === "circle"
-                            ? "squircle"
-                            : cameraShape === "squircle"
-                              ? "rect"
-                              : "circle"
-                        )
-                      }
-                    >
-                      {cameraShape}
-                    </button>
-                  )}
-                  <button
-                    type="button"
+            <InspectorCard title="Inputs & Hardware">
+              <div className="space-y-2.5">
+                <TactileSwitch
+                  label="System & Tab Audio"
+                  subtitle="Bluetooth sinkId:none safe"
+                  checked={systemAudioEnabled}
+                  onChange={() => {
+                    if (!isLive) toggleSystemAudio();
+                  }}
+                />
+                <TactileSwitch
+                  label="Microphone"
+                  checked={micEnabled}
+                  onChange={toggleMic}
+                />
+                {micEnabled && recorder.microphones.length > 0 && (
+                  <select
+                    aria-label="Select microphone device"
+                    value={recorder.selectedMicId}
+                    onChange={(e) => recorder.setSelectedMicId(e.target.value)}
                     disabled={isLive}
-                    className="rs-rec-toggle disabled:opacity-45"
-                    aria-pressed={cameraEnabled}
-                    onClick={toggleCamera}
+                    className="rs-select w-full truncate"
                   >
-                    {cameraEnabled ? "On" : "Off"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Optional Direct SSD Save Row (Chromium showSaveFilePicker) */}
-              {supportsSaveFilePicker() && (
-                <div className="rs-rec-row">
-                  <div className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--rs-ink-2)" }}>
-                    <HardDrive size={15} />
-                    <span>Direct SSD file</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {recorder.directSaveName ? (
-                      <>
-                        <span className="max-w-[120px] truncate text-[11px] font-medium text-emerald-400">
-                          {recorder.directSaveName}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isLive}
-                          onClick={recorder.clearDirectSaveFile}
-                          className="rs-rec-toggle disabled:opacity-45"
-                        >
-                          Clear
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
+                    <option value="">System Default Microphone</option>
+                    {recorder.microphones.map((m) => (
+                      <option key={m.deviceId} value={m.deviceId}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <TactileSwitch
+                  label="Webcam Bubble"
+                  checked={cameraEnabled}
+                  onChange={() => {
+                    if (!isLive) toggleCamera();
+                  }}
+                />
+                {cameraEnabled && (
+                  <div className="space-y-2 pt-0.5">
+                    {recorder.cameras.length > 0 && (
+                      <select
+                        aria-label="Select camera device"
+                        value={recorder.selectedCameraId}
+                        onChange={(e) => recorder.setSelectedCameraId(e.target.value)}
                         disabled={isLive}
-                        onClick={() => void recorder.chooseDirectSaveFile()}
-                        className="rs-rec-toggle disabled:opacity-45"
+                        className="rs-select w-full truncate"
                       >
-                        Choose Folder
-                      </button>
+                        <option value="">Default Camera</option>
+                        {recorder.cameras.map((c) => (
+                          <option key={c.deviceId} value={c.deviceId}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
                     )}
+                    <SegmentedPill<"circle" | "squircle" | "rect">
+                      ariaLabel="Camera bubble shape"
+                      value={cameraShape}
+                      onChange={setCameraShape}
+                      options={[
+                        { id: "circle", label: "Circle" },
+                        { id: "squircle", label: "Squircle" },
+                        { id: "rect", label: "Rounded" },
+                      ]}
+                    />
                   </div>
-                </div>
-              )}
+                )}
+              </div>
+            </InspectorCard>
 
-              {/* PiP / Engine Info Footer Row */}
-              <div className="rs-rec-row">
-                <div className="flex items-center gap-2 text-xs font-medium" style={{ color: "var(--rs-ink-2)" }}>
-                  <PictureInPicture2 size={15} />
-                  <span>Runtime</span>
-                </div>
+            <InspectorCard
+              title="Storage & Desktop App"
+              action={
                 <button
                   type="button"
                   onClick={() => setPwaModalOpen(true)}
-                  className="inline-flex items-center gap-1 text-xs font-semibold"
+                  className="inline-flex items-center gap-0.5 text-[11px] font-semibold"
                   style={{ color: "var(--rs-accent-text)" }}
                 >
-                  <span>{pwa.isStandalone ? "PWA Desktop App" : "Browser Tab (PWA Info)"}</span>
-                  <ChevronRight size={13} />
+                  <span>{pwa.isStandalone ? "PWA Active" : "PWA Info"}</span>
+                  <ChevronRight size={12} />
                 </button>
-              </div>
-            </div>
+              }
+            >
+              {supportsSaveFilePicker() ? (
+                <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                  <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: "var(--rs-ink-2)" }}>
+                    <HardDrive size={13} />
+                    <span>Direct SSD Stream</span>
+                  </span>
+                  {recorder.directSaveName ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="max-w-[105px] truncate font-medium text-emerald-400">
+                        {recorder.directSaveName}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isLive}
+                        onClick={recorder.clearDirectSaveFile}
+                        className="rs-rec-toggle h-6.5 px-2 text-[10.5px]"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isLive}
+                      onClick={() => void recorder.chooseDirectSaveFile()}
+                      className="rs-btn-ghost h-7 px-2.5 text-[11px]"
+                    >
+                      Pick Folder
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="text-[11px]" style={{ color: "var(--rs-ink-3)" }}>
+                  Streaming crash-safely via OPFS &amp; IndexedDB local spool.
+                </div>
+              )}
+            </InspectorCard>
 
-            {/* Permanent Bottom-Right DistriDash Banner */}
             <DistriDashBridge variant="banner" />
           </div>
         </div>

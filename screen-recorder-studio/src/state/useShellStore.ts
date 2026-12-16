@@ -39,6 +39,7 @@ interface ShellState {
 
   theme: ThemeMode;
   pwaModalOpen: boolean;
+  exportModalOpen: boolean;
   toasts: StudioToast[];
 
   renameProject: (title: string) => void;
@@ -60,6 +61,7 @@ interface ShellState {
 
   setTheme: (theme: ThemeMode) => void;
   setPwaModalOpen: (open: boolean) => void;
+  setExportModalOpen: (open: boolean) => void;
   pushToast: (message: string, tone?: StudioToast["tone"]) => void;
   dismissToast: (id: string) => void;
 }
@@ -110,6 +112,7 @@ export const useShellStore = create<ShellState>((set, get) => ({
 
   theme: resolveInitialTheme(),
   pwaModalOpen: false,
+  exportModalOpen: false,
   toasts: [],
 
   renameProject: (title) => {
@@ -146,6 +149,7 @@ export const useShellStore = create<ShellState>((set, get) => ({
     set({ theme });
   },
   setPwaModalOpen: (pwaModalOpen) => set({ pwaModalOpen }),
+  setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   pushToast: (message, tone = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { id, message, tone }] }));
