@@ -32,6 +32,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { auditionInputSoundPack, type InputSoundPackId } from "../audio/inputSounds";
 import { useAudioPreviewSync } from "../audio/useAudioPreviewSync";
+import { subscribeCompanionTelemetry } from "../capture/extensionBridge";
 import type { WebcamEffectStatus } from "../camera-ai/webcamEffectProcessor";
 import type { CompositorBackendKind } from "../compositor/types";
 import { useEditorShortcuts } from "../hooks/useEditorShortcuts";
@@ -99,6 +100,7 @@ export function StudioWorkspacePreview() {
   const addOrUpdateNote = useProjectStore((s) => s.addOrUpdateNote);
   const deleteNote = useProjectStore((s) => s.deleteNote);
   const commitTimelineEdit = useProjectStore((s) => s.commitTimelineEdit);
+  const appendCursorSamples = useProjectStore((s) => s.appendCursorSamples);
   const patchAppearance = useProjectStore((s) => s.patchAppearance);
   const markSaved = useProjectStore((s) => s.markSaved);
 
@@ -136,6 +138,26 @@ export function StudioWorkspacePreview() {
   const masks = project.timeline.maskRegions;
   const totalDurationMs =
     clips.length > 0 ? clips.reduce((max, c) => Math.max(max, c.endMs), 0) : 18_000;
+
+  useEffect(() => {
+    return subscribeCompanionTelemetry(
+      ({ cursorSamples, masks: extMasks }) => {
+        if (cursorSamples.length > 0) {
+          appendCursorSamples(cursorSamples);
+        }
+        if (extMasks.length > 0) {
+          commitTimelineEdit((draft) => {
+            draft.maskRegions = [...draft.maskRegions, ...extMasks];
+          });
+        }
+        pushToast(
+          `Imported ${cursorSamples.length} telemetry points & ${extMasks.length} DOM blur mask(s) from Companion Extension.`,
+          "success"
+        );
+      },
+      () => totalDurationMs
+    );
+  }, [appendCursorSamples, commitTimelineEdit, pushToast, totalDurationMs]);
 
   const handleSplitAtPlayhead = useCallback(() => {
     const splitPoint = playheadMs > 50 && playheadMs < totalDurationMs - 50

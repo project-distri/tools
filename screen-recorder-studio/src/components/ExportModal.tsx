@@ -25,11 +25,10 @@ import {
   type ExportEncodingMode,
   type ExportQualityPreset,
 } from "../export/backpressure";
-import {
-  exportProjectMedia,
-  type ExportFormat,
-  type ExportMediaResult,
-  type ExportResolutionPreset,
+import type {
+  ExportFormat,
+  ExportMediaResult,
+  ExportResolutionPreset,
 } from "../export/exportWorker";
 import type { StudioProject } from "../schema/project";
 import { DistriDashBridge } from "./DistriDashBridge";
@@ -124,8 +123,9 @@ export function ExportModal({
     setStatusMessage("Initializing encoder pipeline...");
 
     try {
-      let saveFileHandle: NonNullable<Parameters<typeof exportProjectMedia>[1]["saveFileHandle"]> | null =
-        null;
+      const { exportProjectMedia } = await import("../export/exportWorker");
+      type ExportOpts = Parameters<typeof exportProjectMedia>[1];
+      let saveFileHandle: ExportOpts["saveFileHandle"] | null = null;
 
       if (useStreamToDisk && supportsFilePicker && (format === "mp4" || format === "webm")) {
         const showSave = (

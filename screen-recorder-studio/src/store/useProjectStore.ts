@@ -66,6 +66,9 @@ interface ProjectStoreState extends TimelineSelection {
     options?: { appendClip?: boolean; cursorSamples?: CursorSample[] }
   ) => ClipRegion | null;
 
+  /** Append recorded or companion extension pointer telemetry sorted chronologically. */
+  appendCursorSamples: (samples: CursorSample[]) => void;
+
   /** Commit an arbitrary timeline mutation atomically to the 3,000-entry undo stack. */
   commitTimelineEdit: (
     updater: (draft: EditorHistorySnapshot) => void,
@@ -272,6 +275,20 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     }
 
     return createdClip;
+  },
+
+  appendCursorSamples: (samples) => {
+    if (samples.length === 0) return;
+    set((curr) => ({
+      project: {
+        ...curr.project,
+        cursorSamples: [...curr.project.cursorSamples, ...samples].sort(
+          (a, b) => a.tMs - b.tMs
+        ),
+        updatedAt: Date.now(),
+      },
+      dirty: true,
+    }));
   },
 
   commitTimelineEdit: (updater, options) => {

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>DistriDash Studio Companion</title>
+    <style>
+      body {
+        width: 268px;
+        margin: 0;
+        padding: 14px;
+        font-family: Inter, system-ui, -apple-system, sans-serif;
+        background: #09090b;
+        color: #fafafa;
+      }
+      h1 { font-size: 13px; margin: 0 0 4px; color: #a5b4fc; }
+      p { font-size: 11px; color: #a1a1aa; margin: 0 0 12px; line-height: 1.4; }
+      button {
+        display: block;
+        width: 100%;
+        margin-bottom: 8px;
+        padding: 8px 10px;
+        border-radius: 9px;
+        border: 1px solid #27272a;
+        background: #18181b;
+        color: #fafafa;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+      }
+      button:hover { border-color: #6366f1; background: #1e1b4b; }
+      button.primary { background: #4f46e5; border-color: #6366f1; text-align: center; }
+      .note { font-size: 10px; color: #71717a; margin-top: 6px; }
+    </style>
+  </head>
+  <body>
+    <h1>DistriDash Studio Companion</h1>
+    <p>100% optional tab telemetry, DOM click-to-blur privacy, and live screen drawing pen.</p>
+    <button id="btn-blur">Click-to-Blur Page Elements</button>
+    <button id="btn-draw">Live Pen / Telestrator Ink</button>
+    <button id="btn-open" class="primary">Open Screen Studio →</button>
+    <div id="status" class="note">Zero background servers or telemetry leaks.</div>
+    <script src="popup.js"></script>
+  </body>
+</html>
