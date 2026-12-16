@@ -8,6 +8,7 @@
  * interactive `<MaskGimbalOverlay />` handles.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { renderBurnedCaptionOverlay } from "../ai/captionRenderer";
 import {
   WebcamCutoutProcessor,
   type WebcamEffectStatus,
@@ -25,6 +26,7 @@ import type { InterpolatedZoom } from "../physics/cameraMath";
 import type { SmoothedCursorFrame } from "../physics/cursorPipeline";
 import type {
   CanvasAppearance,
+  CaptionCue,
   MaskRegion,
   Point2D,
   StudioMediaAsset,
@@ -41,6 +43,7 @@ interface StageCompositorViewProps {
   sampledZoom: InterpolatedZoom;
   sampledCursor: SmoothedCursorFrame | null;
   masks: readonly MaskRegion[];
+  captionCues?: CaptionCue[];
   selectedMaskId: string | null;
   selectedZoomActive: boolean;
   onSelectMask: (id: string) => void;
@@ -63,6 +66,7 @@ export function StageCompositorView({
   sampledZoom,
   sampledCursor,
   masks,
+  captionCues = [],
   selectedMaskId,
   selectedZoomActive,
   onSelectMask,
@@ -88,6 +92,7 @@ export function StageCompositorView({
     sampledZoom,
     sampledCursor,
     masks,
+    captionCues,
     screenReady,
     camReady,
   });
@@ -97,6 +102,7 @@ export function StageCompositorView({
     sampledZoom,
     sampledCursor,
     masks,
+    captionCues,
     screenReady,
     camReady,
   };
@@ -272,6 +278,20 @@ export function StageCompositorView({
         webcam: webcamInput,
         highResSettle,
       });
+
+      if (p.appearance.burnCaptions && p.captionCues.length > 0) {
+        const overlayCtx = overlay.getContext("2d");
+        if (overlayCtx) {
+          renderBurnedCaptionOverlay(
+            overlayCtx,
+            overlay.width,
+            overlay.height,
+            p.captionCues,
+            p.playheadMs,
+            p.appearance.captionPosition
+          );
+        }
+      }
     };
 
     const loop = createPreviewRenderLoop({
@@ -317,7 +337,7 @@ export function StageCompositorView({
     if (!playing) {
       loop.requestRender({ immediateScrub: true });
     }
-  }, [playheadMs, playing, appearance, sampledZoom, sampledCursor, masks]);
+  }, [playheadMs, playing, appearance, sampledZoom, sampledCursor, masks, captionCues]);
 
   const cardQuad = useMemo(() => {
     const pad = appearance.padding;

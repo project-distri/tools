@@ -198,6 +198,13 @@ export const CanvasAppearanceSchema = z.object({
   webcamBokehStrength: z.number().min(0.1).max(1).default(0.65),
   webcamEdgeSoftness: z.number().min(0).max(1).default(0.45),
   webcamBackdropColor: z.string().default("linear-gradient(135deg, #312e81 0%, #0f172a 100%)"),
+  burnCaptions: z.boolean().default(true),
+  captionPosition: z.enum(["bottom", "center", "top"]).default("bottom"),
+  audioNormalizeLufs: z.boolean().default(true),
+  audioDenoiseEnabled: z.boolean().default(false),
+  audioDeclickStrength: z.enum(["off", "light", "strong"]).default("light"),
+  audioEqPreset: z.enum(["flat", "studio-clarity", "broadcast-warmth", "de-boom"]).default("studio-clarity"),
+  audioDuckMusic: z.boolean().default(true),
 });
 export type CanvasAppearance = z.infer<typeof CanvasAppearanceSchema>;
 

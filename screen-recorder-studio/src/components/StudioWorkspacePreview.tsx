@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { auditionInputSoundPack, type InputSoundPackId } from "../audio/inputSounds";
+import { useAudioPreviewSync } from "../audio/useAudioPreviewSync";
 import type { WebcamEffectStatus } from "../camera-ai/webcamEffectProcessor";
 import type { CompositorBackendKind } from "../compositor/types";
 import { useEditorShortcuts } from "../hooks/useEditorShortcuts";
@@ -52,6 +53,7 @@ import {
   saveProjectToStorage,
 } from "../storage/projectPersistence";
 import { useProjectStore } from "../store/useProjectStore";
+import { AudioAndCaptionsPanel } from "./AudioAndCaptionsPanel";
 import { CameraEffectsControls } from "./CameraEffectsControls";
 import { MasksInspectorPanel, SceneCanvasInspector } from "./CanvasInspector";
 import { DistriDashBridge } from "./DistriDashBridge";
@@ -113,6 +115,8 @@ export function StudioWorkspacePreview() {
   const [notesOpen, setNotesOpen] = useState(false);
   const [springPreset, setSpringPreset] = useState<CameraSpringPresetId>("smooth");
   const [soundPack, setSoundPack] = useState<InputSoundPackId>("mechanical");
+  const [masterVolume, setMasterVolume] = useState(1);
+  const [audioMuted, setAudioMuted] = useState(false);
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const [backendKind, setBackendKind] = useState<CompositorBackendKind>("webgl2");
   const [webcamEffectStatus, setWebcamEffectStatus] = useState<WebcamEffectStatus>({
@@ -304,6 +308,15 @@ export function StudioWorkspacePreview() {
   const screenAsset =
     project.assets.find((a) => a.kind === "screen" || a.kind === "mixed") ?? null;
   const webcamAsset = project.assets.find((a) => a.kind === "webcam") ?? null;
+
+  useAudioPreviewSync({
+    project,
+    playheadMs,
+    playing: demoPlaying,
+    masterVolume,
+    muted: audioMuted,
+    syncPrimaryClipAudio: true,
+  });
 
   const formatMmSs = (ms: number) => {
     const secs = Math.max(0, Math.floor(ms / 1000));
@@ -717,24 +730,50 @@ export function StudioWorkspacePreview() {
               />
             )}
 
-            {inspectorSection === "captions" && (
-              <div className="rs-well rounded-xl p-3 space-y-1.5">
-                <div className="font-semibold">Moonshine / Whisper Auto-Captions</div>
-                <p className="text-[11px] leading-relaxed" style={{ color: "var(--rs-ink-2)" }}>
-                  Lazy-cached browser speech-to-text with word-level cut editing, SRT/VTT export,
-                  and burned captions (Step 8).
-                </p>
-              </div>
-            )}
-
-            {inspectorSection === "audio" && (
-              <div className="rs-well rounded-xl p-3 space-y-1.5">
-                <div className="font-semibold">RNNoise, -16 LUFS &amp; Pocket TTS</div>
-                <p className="text-[11px] leading-relaxed" style={{ color: "var(--rs-ink-2)" }}>
-                  Pitch-preserving Chromium speed audio sync, RNNoise voice cleanup, music ducking,
-                  and Kyutai Pocket TTS 100M CPU voiceover (Step 8).
-                </p>
-              </div>
+            {(inspectorSection === "captions" || inspectorSection === "audio") && (
+              <AudioAndCaptionsPanel
+                mode={inspectorSection}
+                project={project}
+                playheadMs={playheadMs}
+                totalDurationMs={totalDurationMs}
+                primaryAsset={screenAsset}
+                masterVolume={masterVolume}
+                muted={audioMuted}
+                onChangeMasterVolume={(vol) => {
+                  setMasterVolume(vol);
+                  if (vol > 0 && audioMuted) setAudioMuted(false);
+                }}
+                onToggleMuted={() => setAudioMuted((m) => !m)}
+                onSeekPlayhead={(ms) => setPlayheadMs(ms)}
+                onPatchAppearance={(patch, coalesce) => patchAppearance(patch, { coalesce })}
+                onAddAudioAssetAndRegion={(asset, region, extraCues) => {
+                  commitTimelineEdit((draft) => {
+                    draft.audioRegions.push(region);
+                    if (extraCues && extraCues.length > 0) {
+                      draft.captionCues = [...draft.captionCues, ...extraCues].sort(
+                        (a, b) => a.startMs - b.startMs
+                      );
+                    }
+                  });
+                  addMediaAsset(asset, { appendClip: false });
+                }}
+                onUpdateAudioRegion={(id, patch, coalesce) =>
+                  commitTimelineEdit(
+                    (draft) => {
+                      const target = draft.audioRegions.find((r) => r.id === id);
+                      if (target) Object.assign(target, patch);
+                    },
+                    { coalesce }
+                  )
+                }
+                onDeleteAudioRegion={(id) =>
+                  commitTimelineEdit((draft) => {
+                    draft.audioRegions = draft.audioRegions.filter((r) => r.id !== id);
+                  })
+                }
+                onCommitTimelineEdit={commitTimelineEdit}
+                onNotify={pushToast}
+              />
             )}
 
             <button
@@ -793,6 +832,7 @@ export function StudioWorkspacePreview() {
             sampledZoom={sampledZoom}
             sampledCursor={sampledCursor}
             masks={masks}
+            captionCues={project.timeline.captionCues}
             selectedMaskId={selectedMaskId}
             selectedZoomActive={Boolean(selectedZoom)}
             onSelectMask={(id) => {

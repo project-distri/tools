@@ -254,7 +254,32 @@ export async function resolveProjectMediaBlob(asset: StudioMediaAsset): Promise<
     const recovered = await recoverRecordingSpoolSession(asset.storageKey);
     return recovered?.blob ?? null;
   }
+  if (asset.storageBackend === "memory") {
+    return memoryBlobCache.get(asset.storageKey) ?? null;
+  }
   return null;
+}
+
+const memoryBlobCache = new Map<string, Blob>();
+
+/**
+ * Stores generated voiceover WAVs or imported companion audio beds in OPFS when
+ * available, falling back seamlessly to an in-memory map if OPFS is unavailable.
+ */
+export async function storeAuxiliaryMediaBlob(
+  storageKey: string,
+  blob: Blob
+): Promise<StudioMediaAsset["storageBackend"]> {
+  if (hasOpfsSupport()) {
+    try {
+      await copyMediaToBrowserOpfs(storageKey, blob);
+      return "opfs";
+    } catch {
+      // Fall through cleanly to memory cache if OPFS quota/write is rejected.
+    }
+  }
+  memoryBlobCache.set(storageKey, blob);
+  return "memory";
 }
 
 /** Probe basic HTML5 video metadata safely when running in a browser context. */
