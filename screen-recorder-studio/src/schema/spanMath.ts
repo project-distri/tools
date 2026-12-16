@@ -1,0 +1,353 @@
+/**
+ * @module schema/spanMath
+ *
+ * Non-destructive timeline region math and contiguous clip sequence operations.
+ * Adapted directly from proven timeline engines in the reference corpus:
+ *   - `coalesceByIdentity` & `clampSpanAgainstNeighbours` (monotonic, zero-cascade edits)
+ *   - `closeClipGaps`, `packClipSequence`, `reorderClipSequence`, `mapClipSequenceTime`,
+ *     `rippleRegions`, `rippleRegionAnchors` (contiguous clip sequence preserving source in-points)
+ *   - `normalizeRegionSpan`, `spansOverlap`, `splitClipAtTime`, `deleteClipAndRipple`
+ */
+
+export interface SpanLike {
+  startMs: number;
+  endMs: number;
+}
+
+export interface IdentifiedSpan {
+  id: string;
+  start: number;
+  end: number;
+  identity: string;
+}
+
+export interface MergedSpan {
+  start: number;
+  end: number;
+  ids: string[];
+  identity: string;
+}
+
+export interface ClipSpanLike {
+  id: string;
+  assetId: string;
+  startMs: number;
+  endMs: number;
+  sourceStartMs?: number;
+  sourceEndMs?: number;
+  sourceMinMs?: number;
+  sourceMaxMs?: number;
+  speed: number;
+  muted: boolean;
+  gain: number;
+  showSourceAudio: boolean;
+}
+
+const NON_IDENTITY_FIELDS = new Set([
+  "id",
+  "clipId",
+  "assetId",
+  "sourceStartSec",
+  "sourceEndSec",
+  "sourceStartMs",
+  "sourceEndMs",
+  "startMs",
+  "endMs",
+  "startSec",
+  "endSec",
+  "reason",
+  "origin",
+  "source",
+  "groupId",
+]);
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`;
+}
+
+/**
+ * Computes canonical semantic identity for any timeline modifier region, ignoring position
+ * and provenance fields so adjacent identical regions can coalesce cleanly on the ruler.
+ */
+export function regionIdentityKey(region: Record<string, unknown>): string {
+  const payload: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(region)) {
+    if (!NON_IDENTITY_FIELDS.has(key) && value !== undefined) payload[key] = value;
+  }
+  return stableStringify(payload);
+}
+
+/** Merges touching or nearly touching spans that share the exact same semantic identity. */
+export function coalesceByIdentity(spans: IdentifiedSpan[], epsilonSec = 0.001): MergedSpan[] {
+  const byIdentity = new Map<string, IdentifiedSpan[]>();
+  for (const span of spans) {
+    const list = byIdentity.get(span.identity) ?? [];
+    list.push(span);
+    byIdentity.set(span.identity, list);
+  }
+  const out: MergedSpan[] = [];
+  for (const [identity, list] of byIdentity) {
+    let cur: MergedSpan | null = null;
+    for (const span of [...list].sort((a, b) => a.start - b.start)) {
+      if (cur && span.start - cur.end <= epsilonSec) {
+        cur.end = Math.max(cur.end, span.end);
+        cur.ids.push(span.id);
+      } else {
+        cur = { start: span.start, end: span.end, ids: [span.id], identity };
+        out.push(cur);
+      }
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Clamps a desired span edit against non-overlapping neighbours ("walls") relative to the
+ * pre-edit span `from`, preserving move length without ever modifying neighbouring regions.
+ */
+export function clampSpanAgainstNeighbours(
+  desired: { start: number; end: number },
+  others: Array<{ start: number; end: number }>,
+  from: { start: number; end: number }
+): { start: number; end: number } {
+  let start = Math.min(desired.start, desired.end);
+  let end = Math.max(desired.start, desired.end);
+  const walls = others.filter((o) => o.end <= from.start || o.start >= from.end);
+  for (;;) {
+    const wall = walls.find((o) => o.start < end && o.end > start);
+    if (!wall) return { start, end };
+    walls.splice(walls.indexOf(wall), 1);
+    if (wall.start >= from.end) {
+      const denom = end - from.end;
+      const t = denom !== 0 ? (wall.start - from.end) / denom : 0;
+      if (start > from.start) start = from.start + t * (start - from.start);
+      end = wall.start;
+    } else {
+      const denom = from.start - start;
+      const t = denom !== 0 ? (from.start - wall.end) / denom : 0;
+      if (end < from.end) end = from.end + t * (end - from.end);
+      start = wall.end;
+    }
+  }
+}
+
+export function spansOverlap(left: SpanLike, right: SpanLike): boolean {
+  return left.endMs > right.startMs && left.startMs < right.endMs;
+}
+
+export function normalizeRegionSpan(params: {
+  startMs: number;
+  endMs: number;
+  totalMs: number;
+  minDurationMs: number;
+}): SpanLike {
+  const { startMs, endMs, totalMs, minDurationMs } = params;
+  const safeTotalMs = Math.max(0, totalMs);
+  const safeMinDurationMs = Math.max(0, Math.min(minDurationMs, safeTotalMs));
+  const clampedStart = Math.max(0, Math.min(startMs, safeTotalMs));
+  const normalizedStart = Math.max(0, Math.min(clampedStart, safeTotalMs - safeMinDurationMs));
+  const normalizedEnd = Math.min(
+    safeTotalMs,
+    Math.max(endMs, normalizedStart + safeMinDurationMs)
+  );
+  return { startMs: normalizedStart, endMs: normalizedEnd };
+}
+
+export function getClipSourceStartMs(clip: Pick<ClipSpanLike, "startMs" | "sourceStartMs">): number {
+  return clip.sourceStartMs ?? clip.startMs;
+}
+
+export function sortClipRegions<T extends Pick<ClipSpanLike, "startMs" | "endMs">>(clips: T[]): T[] {
+  return [...clips].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+}
+
+function safeSpeed(clip: Pick<ClipSpanLike, "speed">): number {
+  return Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1;
+}
+
+/** Packs clips contiguously from t = 0 while preserving each clip's source in-point. */
+export function packClipSequence<T extends ClipSpanLike>(clips: T[]): T[] {
+  let cursor = 0;
+  return clips.map((clip) => {
+    const duration = Math.max(1, clip.endMs - clip.startMs);
+    const next =
+      clip.startMs === cursor && clip.endMs === cursor + duration
+        ? clip
+        : {
+            ...clip,
+            sourceStartMs: getClipSourceStartMs(clip),
+            startMs: cursor,
+            endMs: cursor + duration,
+          };
+    cursor += duration;
+    return next;
+  });
+}
+
+export function closeClipGaps<T extends ClipSpanLike>(clips: T[]): T[] {
+  return packClipSequence(sortClipRegions(clips));
+}
+
+export function reorderClipSequence<T extends ClipSpanLike>(
+  clips: T[],
+  id: string,
+  sequenceIndex: number
+): T[] {
+  const ordered = sortClipRegions(clips);
+  const activeIndex = ordered.findIndex((c) => c.id === id);
+  if (activeIndex < 0 || !Number.isFinite(sequenceIndex)) return closeClipGaps(clips);
+  const [active] = ordered.splice(activeIndex, 1);
+  if (!active) return closeClipGaps(clips);
+  ordered.splice(Math.max(0, Math.min(ordered.length, Math.round(sequenceIndex))), 0, active);
+  return packClipSequence(ordered);
+}
+
+function mapWithinClip(timeMs: number, before: ClipSpanLike, after: ClipSpanLike): number {
+  const source = getClipSourceStartMs(before) + (timeMs - before.startMs) * safeSpeed(before);
+  return Math.round(
+    Math.max(
+      after.startMs,
+      Math.min(
+        after.endMs,
+        after.startMs + (source - getClipSourceStartMs(after)) / safeSpeed(after)
+      )
+    )
+  );
+}
+
+export function mapClipSequenceTime(
+  timeMs: number,
+  before: ClipSpanLike[],
+  after: ClipSpanLike[]
+): number {
+  if (before.length === 0) return timeMs;
+  const sorted = sortClipRegions(before);
+  const owner = sorted.find((c) => timeMs >= c.startMs && timeMs < c.endMs);
+  const next = owner && after.find((c) => c.id === owner.id);
+  if (owner && next) return mapWithinClip(timeMs, owner, next);
+
+  const beforeEnd = Math.max(...before.map((c) => c.endMs));
+  const afterEnd = Math.max(0, ...after.map((c) => c.endMs));
+  if (timeMs >= beforeEnd) return Math.round(afterEnd + timeMs - beforeEnd);
+  const following = sorted.find(
+    (c) => c.startMs >= timeMs && after.some((cand) => cand.id === c.id)
+  );
+  return following ? after.find((c) => c.id === following.id)!.startMs : afterEnd;
+}
+
+export function rippleRegionAnchors<T extends SpanLike>(
+  regions: T[],
+  before: ClipSpanLike[],
+  after: ClipSpanLike[]
+): T[] {
+  return regions.map((region) => {
+    const startMs = mapClipSequenceTime(region.startMs, before, after);
+    return { ...region, startMs, endMs: startMs + (region.endMs - region.startMs) };
+  });
+}
+
+/** Remaps continuous effects (zooms/masks) across clip splits, deletes, or speed changes. */
+export function rippleRegions<T extends { id?: string; startMs: number; endMs: number }>(
+  regions: T[],
+  before: ClipSpanLike[],
+  after: ClipSpanLike[]
+): T[] {
+  const usedIds = new Set(regions.flatMap((r) => (r.id ? [r.id] : [])));
+  return regions.flatMap((region) => {
+    const retainedSpans = before.flatMap((clip) => {
+      const next = after.find((cand) => cand.id === clip.id);
+      const start = Math.max(region.startMs, clip.startMs);
+      const end = Math.min(region.endMs, clip.endMs);
+      if (!next || end <= start) return [];
+      const startMs = mapWithinClip(start, clip, next);
+      const endMs = mapWithinClip(end, clip, next);
+      return endMs > startMs ? [{ startMs, endMs }] : [];
+    });
+    if (retainedSpans.length === 0) return [];
+    const merged: SpanLike[] = [];
+    for (const span of retainedSpans.sort((a, b) => a.startMs - b.startMs)) {
+      const prev = merged[merged.length - 1];
+      if (prev && span.startMs <= prev.endMs) {
+        prev.endMs = Math.max(prev.endMs, span.endMs);
+      } else {
+        merged.push({ ...span });
+      }
+    }
+    let part = 1;
+    return merged.map((span, idx) => {
+      if (idx === 0 || !region.id) return { ...region, ...span };
+      let id: string;
+      do {
+        id = `${region.id}-part-${part++}`;
+      } while (usedIds.has(id));
+      usedIds.add(id);
+      return { ...region, ...span, id };
+    });
+  });
+}
+
+/** Splits the clip enclosing `splitTimeMs` into two contiguous clips preserving source bounds. */
+export function splitClipAtTime<T extends ClipSpanLike>(
+  clips: T[],
+  splitTimeMs: number,
+  createRightId: () => string,
+  minClipDurationMs = 100
+): T[] {
+  const ordered = sortClipRegions(clips);
+  const idx = ordered.findIndex(
+    (c) => splitTimeMs >= c.startMs + minClipDurationMs && splitTimeMs <= c.endMs - minClipDurationMs
+  );
+  if (idx < 0) return ordered;
+
+  const clip = ordered[idx]!;
+  const spd = safeSpeed(clip);
+  const leftSourceStart = getClipSourceStartMs(clip);
+  const splitSourceMs = Math.round(leftSourceStart + (splitTimeMs - clip.startMs) * spd);
+  const originalSourceEnd = clip.sourceEndMs ?? Math.round(leftSourceStart + (clip.endMs - clip.startMs) * spd);
+
+  const left: T = {
+    ...clip,
+    endMs: Math.round(splitTimeMs),
+    sourceStartMs: leftSourceStart,
+    sourceEndMs: splitSourceMs,
+  };
+  const right: T = {
+    ...clip,
+    id: createRightId(),
+    startMs: Math.round(splitTimeMs),
+    endMs: clip.endMs,
+    sourceStartMs: splitSourceMs,
+    sourceEndMs: originalSourceEnd,
+  };
+
+  const next = [...ordered];
+  next.splice(idx, 1, left, right);
+  return packClipSequence(next);
+}
+
+/** Changes playback speed of a single clip and ripples downstream clip + region timings. */
+export function setClipSpeedAndPack<T extends ClipSpanLike>(
+  clips: T[],
+  clipId: string,
+  nextSpeed: number
+): T[] {
+  const clamped = Math.max(0.25, Math.min(4, nextSpeed));
+  const updated = sortClipRegions(clips).map((clip) => {
+    if (clip.id !== clipId) return clip;
+    const oldSpeed = safeSpeed(clip);
+    const sourceSpan = (clip.endMs - clip.startMs) * oldSpeed;
+    const nextDurationMs = Math.max(50, Math.round(sourceSpan / clamped));
+    return {
+      ...clip,
+      speed: clamped,
+      endMs: clip.startMs + nextDurationMs,
+    };
+  });
+  return packClipSequence(updated);
+}

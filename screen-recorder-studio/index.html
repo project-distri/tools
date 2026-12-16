@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Screen Recorder &amp; Demo Studio | DistriDash</title>
+    <meta
+      name="description"
+      content="Free, zero-backend browser &amp; PWA screen recorder and video demo studio. Record entire screen, webcam, and system audio locally with smooth spring zooms, rounded backgrounds, privacy blur, AI captions, and fast MP4/GIF export."
+    />
+    <meta name="theme-color" content="#4f46e5" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Screen Studio" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <script>
+      (function () {
+        try {
+          var q = new URLSearchParams(window.location.search);
+          var qt = q.get("theme");
+          if (qt === "dark" || qt === "light") {
+            document.documentElement.setAttribute("data-theme", qt);
+            return;
+          }
+          var saved = localStorage.getItem("distri-studio-theme");
+          if (saved === "dark" || saved === "light") {
+            document.documentElement.setAttribute("data-theme", saved);
+            return;
+          }
+          var prefersDark =
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          document.documentElement.setAttribute("data-theme", prefersDark ? "dark" : "light");
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,116 @@
+/* DistriDash Screen Studio Design Tokens
+ * Combines DistriDash Crisp Zinc + Indigo (Light) & Obsidian Zinc (Dark) palettes
+ * with layered studio surface depth and candy timeline tokens.
+ */
+
+:root:root {
+  color-scheme: light;
+
+  /* Canvas & Surfaces (DistriDash Light Zinc + Elevated White Cards) */
+  --rs-bg: #f1f3f7;
+  --rs-stage: #e9ecf2;
+  --rs-surface: #ffffff;
+  --rs-surface-1: #f8fafc;
+  --rs-surface-2: #eef1f6;
+  --rs-surface-3: #e2e6ee;
+  --rs-well: #f4f5f8;
+  --rs-well-hover: #e7e9f0;
+
+  /* Hairlines & Rules */
+  --rs-border: #dfe3ec;
+  --rs-border-soft: #e7eaf1;
+  --rs-border-strong: #c8cfdc;
+  --rs-dots: rgba(100, 116, 139, 0.16);
+
+  /* Foreground Hierarchy */
+  --rs-ink: #09090b;
+  --rs-ink-2: #3f3f46;
+  --rs-ink-3: #71717a;
+
+  /* DistriDash Indigo Accent */
+  --rs-accent: #4f46e5;
+  --rs-accent-hover: #4338ca;
+  --rs-accent-soft: rgba(79, 70, 229, 0.11);
+  --rs-accent-border: rgba(79, 70, 229, 0.28);
+  --rs-accent-text: #4338ca;
+  --rs-grad-candy: linear-gradient(180deg, #6366f1 0%, #4f46e5 55%, #4338ca 100%);
+
+  /* Semantic & Timeline Candy Tokens */
+  --rs-playhead: #4f46e5;
+  --rs-playhead-glow: rgba(79, 70, 229, 0.55);
+  --rs-clip: #6366f1;
+  --rs-zoom: #0ea5e9;
+  --rs-mask: #f59e0b;
+  --rs-audio-track: #ec4899;
+  --rs-caption-track: #10b981;
+  --rs-candy-glow: 14%;
+
+  --rs-danger: #ef4444;
+  --rs-danger-soft: rgba(239, 68, 68, 0.12);
+  --rs-success: #10b981;
+  --rs-success-soft: rgba(16, 185, 129, 0.12);
+  --rs-warn: #f59e0b;
+  --rs-warn-soft: rgba(245, 158, 11, 0.14);
+
+  /* Elevations */
+  --rs-shadow-tray: 0 1px 2px rgba(9, 9, 11, 0.04), 0 8px 24px -12px rgba(9, 9, 11, 0.08);
+  --rs-shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(9, 9, 11, 0.06);
+  --rs-shadow-float: 0 10px 30px -10px rgba(9, 9, 11, 0.18), 0 4px 12px rgba(9, 9, 11, 0.08);
+  --rs-shadow-candy: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 14px -4px rgba(79, 70, 229, 0.45);
+}
+
+:root[data-theme="dark"]:root {
+  color-scheme: dark;
+
+  /* Canvas & Surfaces (DistriDash Obsidian Zinc + Layered Studio Panels) */
+  --rs-bg: #09090b;
+  --rs-stage: #0d0e12;
+  --rs-surface: #121318;
+  --rs-surface-1: #16181f;
+  --rs-surface-2: #1e2029;
+  --rs-surface-3: #272a36;
+  --rs-well: #1a1c24;
+  --rs-well-hover: #252834;
+
+  /* Hairlines & Rules */
+  --rs-border: #252834;
+  --rs-border-soft: #1d202a;
+  --rs-border-strong: #383d4e;
+  --rs-dots: rgba(255, 255, 255, 0.055);
+
+  /* Foreground Hierarchy */
+  --rs-ink: #fafafa;
+  --rs-ink-2: #b4b8c5;
+  --rs-ink-3: #71778a;
+
+  /* DistriDash Indigo Accent */
+  --rs-accent: #6366f1;
+  --rs-accent-hover: #818cf8;
+  --rs-accent-soft: rgba(99, 102, 241, 0.16);
+  --rs-accent-border: rgba(129, 140, 248, 0.34);
+  --rs-accent-text: #a5b4fc;
+  --rs-grad-candy: linear-gradient(180deg, #818cf8 0%, #6366f1 55%, #4f46e5 100%);
+
+  /* Semantic & Timeline Candy Tokens */
+  --rs-playhead: #818cf8;
+  --rs-playhead-glow: rgba(129, 140, 248, 0.65);
+  --rs-clip: #6366f1;
+  --rs-zoom: #38bdf8;
+  --rs-mask: #fbbf24;
+  --rs-audio-track: #f472b6;
+  --rs-caption-track: #34d399;
+  --rs-candy-glow: 26%;
+
+  --rs-danger: #ef4444;
+  --rs-danger-soft: rgba(239, 68, 68, 0.16);
+  --rs-success: #10b981;
+  --rs-success-soft: rgba(16, 185, 129, 0.16);
+  --rs-warn: #f59e0b;
+  --rs-warn-soft: rgba(245, 158, 11, 0.16);
+
+  /* Elevations */
+  --rs-shadow-tray: 0 2px 6px rgba(0, 0, 0, 0.35), 0 14px 32px -12px rgba(0, 0, 0, 0.6);
+  --rs-shadow-raised: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.38);
+  --rs-shadow-float: 0 20px 48px -14px rgba(0, 0, 0, 0.7), 0 6px 16px rgba(0, 0, 0, 0.45);
+  --rs-shadow-candy: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 6px 18px -4px rgba(99, 102, 241, 0.52);
+}

@@ -1,0 +1,794 @@
+/**
+ * @module capture/useRecorderController
+ *
+ * Unified browser capture session controller orchestrating:
+ * - Pre-flight microphone / webcam device enumeration, live webcam preview, and RMS mic meter
+ * - 3-tier constraint ladder screen/window/tab capture & still PNG capture
+ * - Bluetooth-safe `sinkId: "none"` audio mixer + `DynamicsCompressorNode` soft clipping
+ * - Studio Multi-Track mode (separate screen + webcam disk sinks -> StudioProject editor)
+ * - Instant Composite mode (`InstantCompositor` live framing -> instant WebM/MP4 download + edit)
+ * - Optional direct-to-SSD `showSaveFilePicker()` destination mirroring
+ * - Countdown cancellation guard (`140 ms` unmount lead), Pause/Resume stopwatch, & Document PiP HUD
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createProjectId, type StudioMediaAsset } from "../schema/project";
+import { useShellStore } from "../state/useShellStore";
+import { probeVideoFileMetadata, saveProjectToStorage } from "../storage/projectPersistence";
+import { useProjectStore } from "../store/useProjectStore";
+import { createStudioAudioMixer, type StudioAudioMixer } from "./audioMixer";
+import {
+  attachRecorderChunkPipeline,
+  createTrackChunkSink,
+  pickDirectSaveWritable,
+  type AttachedRecorderPipeline,
+  type DirectSaveWritable,
+  type TrackChunkSink,
+} from "./chunkSink";
+import {
+  acquireCameraStream,
+  acquireDisplayStream,
+  acquireMicrophoneStream,
+  enumerateCaptureDevices,
+  getCaptureErrorMessage,
+  getMediaRecorderOptions,
+  selectRecordingPipeline,
+  type EnumeratedDeviceOption,
+} from "./displayCapture";
+import { openDocumentPipWindow, supportsDocumentPip } from "./documentPip";
+import {
+  createInstantCompositor,
+  type InstantCompositorHandle,
+} from "./instantCompositor";
+import {
+  captureStillPngFromStream,
+  copyPngBlobToClipboard,
+  resolveScreenshotBeautifierUrl,
+  triggerBlobDownload,
+  type StillGrabResult,
+} from "./stillCapture";
+import { computeCountdownSchedule } from "../components/CountdownOverlay";
+
+export type RecorderPhase =
+  | "idle"
+  | "acquiring"
+  | "countdown"
+  | "recording"
+  | "paused"
+  | "finalizing";
+
+export interface InstantFinishedClip {
+  blob: Blob;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationMs: number;
+  projectId: string;
+}
+
+export interface StillCapturedModalState extends StillGrabResult {
+  previewUrl: string;
+  clipboardCopied: boolean;
+}
+
+interface ActiveSession {
+  topology: "studio" | "instant";
+  displayStream: MediaStream;
+  micStream: MediaStream | null;
+  cameraStream: MediaStream | null;
+  mixer: StudioAudioMixer | null;
+  compositor: InstantCompositorHandle | null;
+  primarySink: TrackChunkSink;
+  cameraSink: TrackChunkSink | null;
+  primaryRecorder: MediaRecorder;
+  cameraRecorder: MediaRecorder | null;
+  primaryPipeline: AttachedRecorderPipeline;
+  cameraPipeline: AttachedRecorderPipeline | null;
+  primaryExt: "webm" | "mp4";
+  primaryMimeType: string;
+  cameraMimeType: string | null;
+  accumulatedActiveMs: number;
+  lastResumedAt: number | null;
+  paused: boolean;
+  finalizing: boolean;
+}
+
+function stopMediaStreamTracks(stream: MediaStream | null | undefined): void {
+  if (!stream) return;
+  for (const track of stream.getTracks()) {
+    try {
+      track.stop();
+    } catch {
+      // Ignore already ended track
+    }
+  }
+}
+
+export function useRecorderController() {
+  const topology = useShellStore((s) => s.captureTopology);
+  const sourceTarget = useShellStore((s) => s.captureSourceTarget);
+  const micEnabled = useShellStore((s) => s.micEnabled);
+  const systemAudioEnabled = useShellStore((s) => s.systemAudioEnabled);
+  const cameraEnabled = useShellStore((s) => s.cameraEnabled);
+  const cameraShape = useShellStore((s) => s.cameraShape);
+  const countdownDelay = useShellStore((s) => s.countdownDelay);
+  const toggleMic = useShellStore((s) => s.toggleMic);
+  const setCameraShape = useShellStore((s) => s.setCameraShape);
+  const setWorkspaceTab = useShellStore((s) => s.setWorkspaceTab);
+  const pushToast = useShellStore((s) => s.pushToast);
+
+  const [phase, setPhase] = useState<RecorderPhase>("idle");
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [recordedBytes, setRecordedBytes] = useState(0);
+  const [micLevel, setMicLevel] = useState(0);
+
+  const [microphones, setMicrophones] = useState<EnumeratedDeviceOption[]>([]);
+  const [cameras, setCameras] = useState<EnumeratedDeviceOption[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState<string>("");
+  const [selectedCameraId, setSelectedCameraId] = useState<string>("");
+
+  const [previewCameraStream, setPreviewCameraStream] = useState<MediaStream | null>(null);
+  const [pipWindow, setPipWindow] = useState<Window | null>(null);
+  const [directSaveName, setDirectSaveName] = useState<string | null>(null);
+  const [instantClip, setInstantClip] = useState<InstantFinishedClip | null>(null);
+  const [capturedStill, setCapturedStill] = useState<StillCapturedModalState | null>(null);
+
+  const directWritableRef = useRef<{ name: string; writable: DirectSaveWritable } | null>(null);
+  const sessionRef = useRef<ActiveSession | null>(null);
+  const previewMicStreamRef = useRef<MediaStream | null>(null);
+  const previewCamStreamRef = useRef<MediaStream | null>(null);
+  const previewMixerRef = useRef<StudioAudioMixer | null>(null);
+  const countdownCancelRef = useRef<(() => void) | null>(null);
+
+  const refreshDevices = useCallback(async () => {
+    const { microphones: mics, cameras: cams } = await enumerateCaptureDevices();
+    setMicrophones(mics);
+    setCameras(cams);
+  }, []);
+
+  useEffect(() => {
+    void refreshDevices();
+    const md = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+    if (!md?.addEventListener) return undefined;
+    const onChange = () => void refreshDevices();
+    md.addEventListener("devicechange", onChange);
+    return () => md.removeEventListener("devicechange", onChange);
+  }, [refreshDevices]);
+
+  // Pre-flight lightweight camera preview when toggled on while idle
+  useEffect(() => {
+    if (phase !== "idle") return undefined;
+    let cancelled = false;
+
+    if (!cameraEnabled) {
+      stopMediaStreamTracks(previewCamStreamRef.current);
+      previewCamStreamRef.current = null;
+      setPreviewCameraStream(null);
+      return undefined;
+    }
+
+    void acquireCameraStream(selectedCameraId || undefined)
+      .then((stream) => {
+        if (cancelled || sessionRef.current) {
+          stopMediaStreamTracks(stream);
+          return;
+        }
+        stopMediaStreamTracks(previewCamStreamRef.current);
+        previewCamStreamRef.current = stream;
+        setPreviewCameraStream(stream);
+        void refreshDevices();
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPreviewCameraStream(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cameraEnabled, selectedCameraId, phase, refreshDevices]);
+
+  // Pre-flight mic VU meter + active recording mic meter polling
+  useEffect(() => {
+    let cancelled = false;
+    if (!micEnabled) {
+      setMicLevel(0);
+      if (previewMicStreamRef.current) {
+        stopMediaStreamTracks(previewMicStreamRef.current);
+        previewMicStreamRef.current = null;
+      }
+      if (previewMixerRef.current) {
+        void previewMixerRef.current.dispose();
+        previewMixerRef.current = null;
+      }
+      sessionRef.current?.mixer?.setMicMuted(true);
+      return undefined;
+    }
+
+    sessionRef.current?.mixer?.setMicMuted(false);
+
+    if (phase === "idle" && typeof AudioContext !== "undefined") {
+      void acquireMicrophoneStream(selectedMicId || undefined)
+        .then(async (stream) => {
+          if (cancelled || sessionRef.current) {
+            stopMediaStreamTracks(stream);
+            return;
+          }
+          stopMediaStreamTracks(previewMicStreamRef.current);
+          previewMicStreamRef.current = stream;
+          if (!previewMixerRef.current) {
+            previewMixerRef.current = createStudioAudioMixer();
+          }
+          await previewMixerRef.current.resumeIfSuspended();
+          previewMixerRef.current.setMicStream(stream);
+          void refreshDevices();
+        })
+        .catch(() => {
+          setMicLevel(0);
+        });
+    }
+
+    const levelTimer = window.setInterval(() => {
+      const mixer = sessionRef.current?.mixer ?? previewMixerRef.current;
+      setMicLevel(mixer ? mixer.sampleMicLevel() : 0);
+    }, 65);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(levelTimer);
+    };
+  }, [micEnabled, selectedMicId, phase, refreshDevices]);
+
+  // Keep Instant Compositor styling synced dynamically even mid-recording!
+  useEffect(() => {
+    sessionRef.current?.compositor?.updateConfig({ cameraShape });
+  }, [cameraShape]);
+
+  // Stopwatch ticker while recording
+  useEffect(() => {
+    if (phase !== "recording" && phase !== "paused") return undefined;
+    const timer = window.setInterval(() => {
+      const s = sessionRef.current;
+      if (!s) return;
+      const total =
+        s.paused || s.lastResumedAt === null
+          ? s.accumulatedActiveMs
+          : s.accumulatedActiveMs + Math.max(0, Date.now() - s.lastResumedAt);
+      setElapsedMs(total);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [phase]);
+
+  // Cleanup everything on unmount
+  useEffect(() => {
+    return () => {
+      stopMediaStreamTracks(previewMicStreamRef.current);
+      stopMediaStreamTracks(previewCamStreamRef.current);
+      void previewMixerRef.current?.dispose();
+      if (capturedStill?.previewUrl) URL.revokeObjectURL(capturedStill.previewUrl);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const chooseDirectSaveFile = useCallback(async () => {
+    try {
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:.]/g, "-");
+      const picked = await pickDirectSaveWritable(`distridash-demo-${stamp}.webm`, "webm");
+      if (!picked) {
+        pushToast("Direct folder saving requires Chromium File System Access API.", "info");
+        return;
+      }
+      directWritableRef.current = picked;
+      setDirectSaveName(picked.name);
+      pushToast(`Streaming primary capture directly to SSD file "${picked.name}".`, "success");
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      pushToast("Could not select direct destination file.", "warning");
+    }
+  }, [pushToast]);
+
+  const clearDirectSaveFile = useCallback(() => {
+    if (directWritableRef.current) {
+      void directWritableRef.current.writable.abort?.().catch(() => undefined);
+      directWritableRef.current = null;
+    }
+    setDirectSaveName(null);
+  }, []);
+
+  const finalizeActiveSession = useCallback(async () => {
+    const session = sessionRef.current;
+    if (!session || session.finalizing) return;
+    session.finalizing = true;
+    setPhase("finalizing");
+
+    const finalDurationMs =
+      session.paused || session.lastResumedAt === null
+        ? session.accumulatedActiveMs
+        : session.accumulatedActiveMs + Math.max(0, Date.now() - session.lastResumedAt);
+
+    try {
+      await Promise.all([
+        session.primaryPipeline.stopAndDrain(),
+        session.cameraPipeline?.stopAndDrain() ?? Promise.resolve(null),
+      ]);
+
+      const [primaryOut, cameraOut] = await Promise.all([
+        session.primarySink.finalize(),
+        session.cameraSink ? session.cameraSink.finalize() : Promise.resolve(null),
+      ]);
+
+      session.compositor?.dispose();
+      await session.mixer?.dispose();
+      stopMediaStreamTracks(session.displayStream);
+      stopMediaStreamTracks(session.micStream);
+      stopMediaStreamTracks(session.cameraStream);
+      directWritableRef.current = null;
+      setDirectSaveName(null);
+
+      if (pipWindow && !pipWindow.closed) {
+        try {
+          pipWindow.close();
+        } catch {
+          // Ignore close errors
+        }
+      }
+      setPipWindow(null);
+      sessionRef.current = null;
+
+      const meta = await probeVideoFileMetadata(primaryOut.blob);
+      const durationMs = Math.max(finalDurationMs, meta.durationMs, 500);
+
+      const store = useProjectStore.getState();
+      const shellTitle = useShellStore.getState().projectTitle || "Recorded Demo";
+      const created = store.newEmptyProject(`${shellTitle}`);
+
+      const screenAsset: StudioMediaAsset = {
+        id: createProjectId("asset"),
+        name: `screen-capture.${session.primaryExt}`,
+        kind: session.topology === "instant" ? "mixed" : "screen",
+        mimeType: session.primaryMimeType,
+        storageBackend: primaryOut.storageBackend,
+        storageKey: primaryOut.storageKey,
+        sizeBytes: primaryOut.sizeBytes,
+        durationMs,
+        width: meta.width,
+        height: meta.height,
+        fps: 30,
+        createdAt: Date.now(),
+      };
+      store.addMediaAsset(screenAsset, { appendClip: true });
+
+      if (cameraOut) {
+        const camMeta = await probeVideoFileMetadata(cameraOut.blob);
+        const camAsset: StudioMediaAsset = {
+          id: createProjectId("asset"),
+          name: `webcam-track.${session.primaryExt}`,
+          kind: "webcam",
+          mimeType: session.cameraMimeType || session.primaryMimeType,
+          storageBackend: cameraOut.storageBackend,
+          storageKey: cameraOut.storageKey,
+          sizeBytes: cameraOut.sizeBytes,
+          durationMs: Math.max(durationMs, camMeta.durationMs),
+          width: camMeta.width,
+          height: camMeta.height,
+          fps: 30,
+          createdAt: Date.now(),
+        };
+        store.addMediaAsset(camAsset, { appendClip: false });
+      }
+
+      const saved = await saveProjectToStorage(useProjectStore.getState().project);
+      store.markSaved(saved.updatedAt);
+
+      setPhase("idle");
+      setElapsedMs(0);
+      setRecordedBytes(0);
+
+      if (session.topology === "instant") {
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:.]/g, "-");
+        setInstantClip({
+          blob: primaryOut.blob,
+          filename: `distridash-instant-${stamp}.${session.primaryExt}`,
+          mimeType: session.primaryMimeType,
+          sizeBytes: primaryOut.sizeBytes,
+          durationMs,
+          projectId: created.id,
+        });
+        pushToast("Instant composite ready to download or polish in Studio!", "success");
+      } else {
+        setWorkspaceTab("studio");
+        pushToast(
+          `Saved multi-track recording (${Math.round(durationMs / 1000)}s) directly to Studio Editor.`,
+          "success"
+        );
+      }
+    } catch (err) {
+      sessionRef.current = null;
+      setPhase("idle");
+      pushToast(getCaptureErrorMessage(err, "finalizing recording"), "warning");
+    }
+  }, [pipWindow, pushToast, setWorkspaceTab]);
+
+  const stopRecording = useCallback(() => {
+    void finalizeActiveSession();
+  }, [finalizeActiveSession]);
+
+  const togglePause = useCallback(() => {
+    const s = sessionRef.current;
+    if (!s || s.finalizing) return;
+    if (s.paused) {
+      try {
+        if (s.primaryRecorder.state === "paused") s.primaryRecorder.resume();
+        if (s.cameraRecorder?.state === "paused") s.cameraRecorder.resume();
+      } catch {
+        // Ignore resume errors on ended tracks
+      }
+      s.lastResumedAt = Date.now();
+      s.paused = false;
+      setPhase("recording");
+    } else {
+      try {
+        if (s.primaryRecorder.state === "recording") s.primaryRecorder.pause();
+        if (s.cameraRecorder?.state === "recording") s.cameraRecorder.pause();
+      } catch {
+        // Ignore pause errors
+      }
+      if (s.lastResumedAt !== null) {
+        s.accumulatedActiveMs += Math.max(0, Date.now() - s.lastResumedAt);
+        s.lastResumedAt = null;
+      }
+      s.paused = true;
+      setPhase("paused");
+    }
+  }, []);
+
+  const launchFloatingPip = useCallback(async () => {
+    if (!supportsDocumentPip()) {
+      pushToast("Floating Document Picture-in-Picture HUD is supported in Chromium browsers.", "info");
+      return;
+    }
+    if (pipWindow && !pipWindow.closed) {
+      pipWindow.focus();
+      return;
+    }
+    try {
+      const win = await openDocumentPipWindow({
+        onClose: () => setPipWindow(null),
+      });
+      setPipWindow(win);
+    } catch {
+      pushToast("Could not open floating PiP window (blocked by popup policy).", "warning");
+    }
+  }, [pipWindow, pushToast]);
+
+  const dismissCapturedStill = useCallback(() => {
+    setCapturedStill((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+  }, []);
+
+  const cancelCountdown = useCallback(() => {
+    countdownCancelRef.current?.();
+  }, []);
+
+  const startCapture = useCallback(async () => {
+    if (phase !== "idle") return;
+    setInstantClip(null);
+    setPhase("acquiring");
+
+    // Stop pre-flight preview handles cleanly before live capture allocates hardware
+    if (previewMixerRef.current) {
+      await previewMixerRef.current.dispose();
+      previewMixerRef.current = null;
+    }
+    stopMediaStreamTracks(previewMicStreamRef.current);
+    previewMicStreamRef.current = null;
+    stopMediaStreamTracks(previewCamStreamRef.current);
+    previewCamStreamRef.current = null;
+    setPreviewCameraStream(null);
+
+    let displayStream: MediaStream | null = null;
+    let micStream: MediaStream | null = null;
+    let camStream: MediaStream | null = null;
+    let mixer: StudioAudioMixer | null = null;
+    let compositor: InstantCompositorHandle | null = null;
+    let primarySink: TrackChunkSink | null = null;
+    let cameraSink: TrackChunkSink | null = null;
+
+    try {
+      // 1. Handle Still Screenshot Grab mode cleanly
+      if (sourceTarget === "still") {
+        displayStream = await acquireDisplayStream({
+          target: "screen",
+          includeSystemAudio: false,
+        });
+        const still = await captureStillPngFromStream(displayStream);
+        stopMediaStreamTracks(displayStream);
+        const copied = await copyPngBlobToClipboard(still.blob);
+        const previewUrl = URL.createObjectURL(still.blob);
+        setCapturedStill({
+          ...still,
+          previewUrl,
+          clipboardCopied: copied,
+        });
+        setPhase("idle");
+        pushToast(
+          copied
+            ? "Crisp PNG grabbed & copied to clipboard — download or paste into Screenshot Beautifier!"
+            : "Crisp PNG grabbed — ready to download!",
+          "success"
+        );
+        return;
+      }
+
+      // 2. Acquire Display Stream via 3-tier ladder + macrotask cancel guard
+      displayStream = await acquireDisplayStream({
+        target: sourceTarget,
+        includeSystemAudio: systemAudioEnabled,
+        onSystemAudioFallback: () => {
+          pushToast(
+            "System audio wasn't granted on this surface; continuing cleanly with video + mic.",
+            "info"
+          );
+        },
+      });
+
+      // 3. Open PiP window while user activation token is still warm if recording & supported
+      if (supportsDocumentPip() && !pipWindow) {
+        const win = await openDocumentPipWindow({
+          onClose: () => setPipWindow(null),
+        }).catch(() => null);
+        if (win) setPipWindow(win);
+      }
+
+      // 4. Optional Microphone + Camera acquisition in parallel
+      const [acquiredMic, acquiredCam] = await Promise.all([
+        micEnabled
+          ? acquireMicrophoneStream(selectedMicId || undefined).catch(() => {
+              pushToast("Microphone permission unavailable — continuing without mic.", "warning");
+              return null;
+            })
+          : Promise.resolve(null),
+        cameraEnabled
+          ? acquireCameraStream(selectedCameraId || undefined).catch(() => {
+              pushToast("Webcam unavailable — continuing without camera overlay.", "warning");
+              return null;
+            })
+          : Promise.resolve(null),
+      ]);
+      micStream = acquiredMic;
+      camStream = acquiredCam;
+
+      // 5. Build AudioContext({ sinkId: "none" }) mixer whenever mic or system audio is present
+      const hasAnyAudio =
+        (displayStream.getAudioTracks().length ?? 0) > 0 || (micStream?.getAudioTracks().length ?? 0) > 0;
+      if (hasAnyAudio && typeof AudioContext !== "undefined") {
+        mixer = createStudioAudioMixer();
+        await mixer.resumeIfSuspended();
+        mixer.setSystemStream(displayStream);
+        mixer.setMicStream(micStream);
+        mixer.setMicMuted(!micEnabled);
+        mixer.setSystemMuted(!systemAudioEnabled);
+      }
+
+      // 6. Optional Pre-Roll Countdown (unmounts 140ms early so frame 0 never captures overlay)
+      if (countdownDelay > 0) {
+        setPhase("countdown");
+        const schedule = computeCountdownSchedule(countdownDelay);
+        const aborted = await new Promise<boolean>((resolve) => {
+          let finished = false;
+          const timer = window.setTimeout(() => {
+            if (finished) return;
+            finished = true;
+            countdownCancelRef.current = null;
+            resolve(false);
+          }, schedule.unmountMs);
+          countdownCancelRef.current = () => {
+            if (finished) return;
+            finished = true;
+            window.clearTimeout(timer);
+            countdownCancelRef.current = null;
+            resolve(true);
+          };
+        });
+        if (aborted) {
+          await mixer?.dispose();
+          stopMediaStreamTracks(displayStream);
+          stopMediaStreamTracks(micStream);
+          stopMediaStreamTracks(camStream);
+          setPhase("idle");
+          pushToast("Countdown cancelled before recording started.", "info");
+          return;
+        }
+      }
+
+      // 7. Build Primary Stream (Studio Multi-Track raw screen+audio OR Instant Compositor stream)
+      let primaryStream: MediaStream;
+      if (topology === "instant") {
+        compositor = createInstantCompositor({
+          screenStream: displayStream,
+          cameraStream: camStream,
+          audioStream: mixer?.mixedStream ?? null,
+          initialConfig: { cameraShape },
+        });
+        primaryStream = compositor.outputStream;
+      } else {
+        const tracks: MediaStreamTrack[] = [...displayStream.getVideoTracks()];
+        if (mixer) {
+          tracks.push(...mixer.mixedStream.getAudioTracks());
+        } else {
+          for (const a of displayStream.getAudioTracks()) tracks.push(a);
+          if (micStream) for (const a of micStream.getAudioTracks()) tracks.push(a);
+        }
+        primaryStream = new MediaStream(tracks);
+      }
+
+      const hasAudio = primaryStream.getAudioTracks().length > 0;
+      const pipelineChoice = selectRecordingPipeline(hasAudio, "webm");
+      if (!pipelineChoice) {
+        throw new Error("No supported MediaRecorder video codec is available in this browser.");
+      }
+
+      const directWritable = directWritableRef.current?.writable ?? null;
+      primarySink = await createTrackChunkSink({
+        entryKey: `${createProjectId("screen")}.${pipelineChoice.fileExtension}`,
+        mimeType: pipelineChoice.mimeType,
+        directWritable,
+      });
+
+      const primaryRecorder = new MediaRecorder(
+        primaryStream,
+        getMediaRecorderOptions(pipelineChoice.mimeType, primaryStream)
+      );
+
+      const primaryPipeline = attachRecorderChunkPipeline({
+        recorder: primaryRecorder,
+        sink: primarySink,
+        onBytesWritten: (bytes) => setRecordedBytes(bytes),
+        onUnexpectedError: () => void finalizeActiveSession(),
+      });
+
+      // Studio Mode secondary camera stream (independent lossless/native cam track for resizing/cutout)
+      let cameraRecorder: MediaRecorder | null = null;
+      let cameraPipeline: AttachedRecorderPipeline | null = null;
+      let cameraMimeType: string | null = null;
+      if (topology === "studio" && camStream && camStream.getVideoTracks().length > 0) {
+        const camChoice = selectRecordingPipeline(false, "webm");
+        if (camChoice) {
+          cameraMimeType = camChoice.mimeType;
+          cameraSink = await createTrackChunkSink({
+            entryKey: `${createProjectId("cam")}.${camChoice.fileExtension}`,
+            mimeType: camChoice.mimeType,
+          });
+          cameraRecorder = new MediaRecorder(
+            camStream,
+            getMediaRecorderOptions(camChoice.mimeType, camStream)
+          );
+          cameraPipeline = attachRecorderChunkPipeline({
+            recorder: cameraRecorder,
+            sink: cameraSink,
+          });
+        }
+      }
+
+      const activeSession: ActiveSession = {
+        topology,
+        displayStream,
+        micStream,
+        cameraStream: camStream,
+        mixer,
+        compositor,
+        primarySink,
+        cameraSink,
+        primaryRecorder,
+        cameraRecorder,
+        primaryPipeline,
+        cameraPipeline,
+        primaryExt: pipelineChoice.fileExtension,
+        primaryMimeType: pipelineChoice.mimeType,
+        cameraMimeType,
+        accumulatedActiveMs: 0,
+        lastResumedAt: Date.now(),
+        paused: false,
+        finalizing: false,
+      };
+      sessionRef.current = activeSession;
+
+      // Stop gracefully if user clicks browser's native "Stop sharing" banner
+      const screenVideoTrack = displayStream.getVideoTracks()[0];
+      if (screenVideoTrack) {
+        screenVideoTrack.onended = () => {
+          void finalizeActiveSession();
+        };
+      }
+
+      primaryPipeline.start();
+      cameraPipeline?.start();
+      setElapsedMs(0);
+      setRecordedBytes(0);
+      setPhase("recording");
+    } catch (err) {
+      compositor?.dispose();
+      await mixer?.dispose().catch(() => undefined);
+      await primarySink?.abortCleanup().catch(() => undefined);
+      await cameraSink?.abortCleanup().catch(() => undefined);
+      stopMediaStreamTracks(displayStream);
+      stopMediaStreamTracks(micStream);
+      stopMediaStreamTracks(camStream);
+      setPhase("idle");
+      pushToast(getCaptureErrorMessage(err, sourceTarget), "warning");
+    }
+  }, [
+    phase,
+    sourceTarget,
+    systemAudioEnabled,
+    micEnabled,
+    cameraEnabled,
+    selectedMicId,
+    selectedCameraId,
+    countdownDelay,
+    topology,
+    cameraShape,
+    pipWindow,
+    pushToast,
+    finalizeActiveSession,
+  ]);
+
+  const sendStillToBeautifier = useCallback(async () => {
+    if (!capturedStill) return;
+    const copied = await copyPngBlobToClipboard(capturedStill.blob);
+    const url = resolveScreenshotBeautifierUrl();
+    window.open(url, "_blank", "noopener,noreferrer");
+    pushToast(
+      copied
+        ? "Screenshot copied! Press Ctrl+V (Cmd+V) inside Screenshot Beautifier."
+        : "Opened Screenshot Beautifier — drop or upload the downloaded PNG.",
+      "info"
+    );
+  }, [capturedStill, pushToast]);
+
+  return {
+    phase,
+    elapsedMs,
+    recordedBytes,
+    micLevel,
+    microphones,
+    cameras,
+    selectedMicId,
+    setSelectedMicId,
+    selectedCameraId,
+    setSelectedCameraId,
+    previewCameraStream,
+    pipWindow,
+    directSaveName,
+    instantClip,
+    capturedStill,
+    supportsPip: supportsDocumentPip(),
+    startCapture,
+    stopRecording,
+    togglePause,
+    cancelCountdown,
+    launchFloatingPip,
+    chooseDirectSaveFile,
+    clearDirectSaveFile,
+    dismissInstantClip: () => setInstantClip(null),
+    downloadInstantClip: () => {
+      if (instantClip) triggerBlobDownload(instantClip.blob, instantClip.filename);
+    },
+    editInstantClipInStudio: () => {
+      setInstantClip(null);
+      setWorkspaceTab("studio");
+    },
+    dismissCapturedStill,
+    downloadCapturedStill: () => {
+      if (capturedStill) triggerBlobDownload(capturedStill.blob, capturedStill.filename);
+    },
+    sendStillToBeautifier,
+    toggleMic,
+    cycleCameraShape: () =>
+      setCameraShape(
+        cameraShape === "circle" ? "squircle" : cameraShape === "squircle" ? "rect" : "circle"
+      ),
+  };
+}
