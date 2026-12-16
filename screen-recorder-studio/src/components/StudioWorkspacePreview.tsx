@@ -9,10 +9,9 @@ import {
   AudioLines,
   Camera,
   Captions,
-  ChevronDown,
-  ChevronUp,
   Download,
   EyeOff,
+  FileText,
   FolderOpen,
   Frame,
   MousePointerClick,
@@ -29,10 +28,11 @@ import {
   Wand2,
   ZoomIn,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { auditionInputSoundPack, type InputSoundPackId } from "../audio/inputSounds";
 import type { WebcamEffectStatus } from "../camera-ai/webcamEffectProcessor";
 import type { CompositorBackendKind } from "../compositor/types";
+import { useEditorShortcuts } from "../hooks/useEditorShortcuts";
 import { generateAutoZoomRegions } from "../physics/autoZoom";
 import {
   presetTargetCenter,
@@ -55,7 +55,9 @@ import { useProjectStore } from "../store/useProjectStore";
 import { CameraEffectsControls } from "./CameraEffectsControls";
 import { MasksInspectorPanel, SceneCanvasInspector } from "./CanvasInspector";
 import { DistriDashBridge } from "./DistriDashBridge";
+import { NotesDrawer } from "./NotesDrawer";
 import { StageCompositorView } from "./StageCompositorView";
+import { nextClipSpeed, TimelinePanel } from "./timeline/TimelinePanel";
 
 const RAIL_SECTIONS: readonly {
   id: EditorInspectorSection;
@@ -75,6 +77,7 @@ export function StudioWorkspacePreview() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const project = useProjectStore((s) => s.project);
+  const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
   const selectedMaskId = useProjectStore((s) => s.selectedMaskId);
   const selectRegion = useProjectStore((s) => s.selectRegion);
@@ -86,6 +89,10 @@ export function StudioWorkspacePreview() {
   const addMaskRegion = useProjectStore((s) => s.addMaskRegion);
   const deleteMaskRegion = useProjectStore((s) => s.deleteMaskRegion);
   const splitClipAt = useProjectStore((s) => s.splitClipAt);
+  const deleteClipAndRipple = useProjectStore((s) => s.deleteClipAndRipple);
+  const setClipSpeed = useProjectStore((s) => s.setClipSpeed);
+  const addOrUpdateNote = useProjectStore((s) => s.addOrUpdateNote);
+  const deleteNote = useProjectStore((s) => s.deleteNote);
   const commitTimelineEdit = useProjectStore((s) => s.commitTimelineEdit);
   const patchAppearance = useProjectStore((s) => s.patchAppearance);
   const markSaved = useProjectStore((s) => s.markSaved);
@@ -103,6 +110,7 @@ export function StudioWorkspacePreview() {
 
   const [demoPlaying, setDemoPlaying] = useState(false);
   const [playheadMs, setPlayheadMs] = useState(0);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [springPreset, setSpringPreset] = useState<CameraSpringPresetId>("smooth");
   const [soundPack, setSoundPack] = useState<InputSoundPackId>("mechanical");
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
@@ -119,6 +127,64 @@ export function StudioWorkspacePreview() {
   const masks = project.timeline.maskRegions;
   const totalDurationMs =
     clips.length > 0 ? clips.reduce((max, c) => Math.max(max, c.endMs), 0) : 18_000;
+
+  const handleSplitAtPlayhead = useCallback(() => {
+    const splitPoint = playheadMs > 50 && playheadMs < totalDurationMs - 50
+      ? Math.round(playheadMs)
+      : Math.round(totalDurationMs / 2);
+    const didSplit = splitClipAt(splitPoint);
+    pushToast(
+      didSplit
+        ? `Split clip cleanly at ${Math.round(splitPoint / 100) / 10}s (Ctrl/Cmd+Z to undo).`
+        : "Place playhead inside an active clip to split.",
+      didSplit ? "success" : "info"
+    );
+  }, [playheadMs, totalDurationMs, splitClipAt, pushToast]);
+
+  const handleRippleDeleteSelected = useCallback(() => {
+    if (selectedZoomId) {
+      deleteZoomRegion(selectedZoomId);
+      return;
+    }
+    if (selectedMaskId) {
+      deleteMaskRegion(selectedMaskId);
+      return;
+    }
+    if (selectedClipId && deleteClipAndRipple(selectedClipId)) {
+      pushToast("Removed clip & rippled downstream zooms/masks.", "success");
+      return;
+    }
+    pushToast("Select a clip, zoom, or mask pill first to delete.", "info");
+  }, [
+    selectedZoomId,
+    selectedMaskId,
+    selectedClipId,
+    deleteZoomRegion,
+    deleteMaskRegion,
+    deleteClipAndRipple,
+    pushToast,
+  ]);
+
+  const handleQuickZoomDepth = useCallback(
+    (depth: number) => {
+      const startMs = Math.max(0, Math.min(totalDurationMs - 1000, Math.round(playheadMs)));
+      const endMs = Math.min(totalDurationMs, startMs + 2200);
+      addZoomRegion({ startMs, endMs, depth });
+      setInspectorSection("zoom");
+    },
+    [playheadMs, totalDurationMs, addZoomRegion, setInspectorSection]
+  );
+
+  useEditorShortcuts({
+    enabled: true,
+    onTogglePlay: () => setDemoPlaying((p) => !p),
+    onSplitAtPlayhead: handleSplitAtPlayhead,
+    onRippleDeleteSelected: handleRippleDeleteSelected,
+    onQuickZoomDepth: handleQuickZoomDepth,
+    onToggleNotes: () => setNotesOpen((o) => !o),
+    onNudgePlayhead: (delta) =>
+      setPlayheadMs((p) => Math.max(0, Math.min(totalDurationMs, p + delta))),
+  });
 
   useEffect(() => {
     setPlayheadMs((prev) => Math.min(prev, totalDurationMs));
@@ -781,16 +847,8 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Split Clip at Midpoint"
-                onClick={() => {
-                  const didSplit = splitClipAt(Math.round(totalDurationMs / 2));
-                  pushToast(
-                    didSplit
-                      ? "Split clip into two contiguous segments (Ctrl/Cmd+Z to undo)."
-                      : "Import or record a clip first to test razor split.",
-                    didSplit ? "success" : "info"
-                  );
-                }}
+                title="Split Clip at Playhead (S)"
+                onClick={handleSplitAtPlayhead}
               >
                 <Scissors size={15} />
               </button>
@@ -842,6 +900,15 @@ export function StudioWorkspacePreview() {
             </div>
 
             <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                className="rs-icon-btn"
+                title="Timestamped Notes (N)"
+                aria-pressed={notesOpen}
+                onClick={() => setNotesOpen((o) => !o)}
+              >
+                <FileText size={14} />
+              </button>
               <input
                 type="range"
                 min={10}
@@ -854,154 +921,77 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Delete selected zoom"
-                onClick={() => {
-                  if (selectedZoomId) deleteZoomRegion(selectedZoomId);
-                  else pushToast("Select a zoom pill to remove it.", "info");
-                }}
+                title="Delete selected item (Del)"
+                onClick={handleRippleDeleteSelected}
               >
                 <Trash2 size={14} />
               </button>
             </div>
           </div>
         </div>
+
+        {/* Optional Right Notes Drawer */}
+        <NotesDrawer
+          open={notesOpen}
+          notes={project.timeline.notes}
+          playheadMs={playheadMs}
+          onClose={() => setNotesOpen(false)}
+          onJumpToTimestamp={(ms) => setPlayheadMs(ms)}
+          onSaveNote={addOrUpdateNote}
+          onDeleteNote={deleteNote}
+          onNotify={(m) => pushToast(m, "success")}
+        />
       </div>
 
-      {/* Bottom Expandable Candy Timeline */}
-      <div
-        className="relative shrink-0 px-2.5 pb-2.5 pt-2 transition-[height] duration-200 sm:px-4"
-        style={{ height: timelineExpanded ? "38%" : "196px" }}
-      >
-        <button
-          type="button"
-          onClick={toggleTimelineExpanded}
-          aria-expanded={timelineExpanded}
-          title={timelineExpanded ? "Collapse Timeline" : "Expand Timeline"}
-          className="rs-btn-ghost absolute top-0 left-1/2 z-20 h-5 w-10 -translate-x-1/2 rounded-md p-0"
-        >
-          {timelineExpanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-        </button>
-
-        <div
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-            setPlayheadMs(Math.round(frac * totalDurationMs));
-          }}
-          className="rs-panel rs-squircle relative flex h-full cursor-pointer flex-col justify-between overflow-hidden rounded-2xl px-4 py-2.5"
-        >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 bottom-0 z-10 flex flex-col items-center"
-            style={{ left: `${(playheadMs / Math.max(1, totalDurationMs)) * 100}%` }}
-          >
-            <div className="rs-playhead-head" />
-            <div className="rs-playhead-line flex-1" />
-          </div>
-
-          <div
-            className="flex items-end justify-between border-b pb-1 text-[10.5px] font-medium tabular-nums"
-            style={{ borderColor: "var(--rs-border-soft)", color: "var(--rs-ink-3)" }}
-          >
-            <span>00:00</span>
-            <span>{formatMmSs(Math.round(totalDurationMs * 0.25))}</span>
-            <span>{formatMmSs(Math.round(totalDurationMs * 0.5))}</span>
-            <span>{formatMmSs(Math.round(totalDurationMs * 0.75))}</span>
-            <span>{formatMmSs(totalDurationMs)}</span>
-          </div>
-
-          <div className="my-auto space-y-1.5">
-            <div className="rs-tl-lane flex items-center px-1">
-              {zooms.map((z) => {
-                const leftPct = (z.startMs / Math.max(1, totalDurationMs)) * 100;
-                const widthPct = Math.max(4, ((z.endMs - z.startMs) / Math.max(1, totalDurationMs)) * 100);
-                return (
-                  <div
-                    key={z.id}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      selectRegion({ selectedZoomId: z.id });
-                      setInspectorSection("zoom");
-                      setPlayheadMs(Math.round((z.startMs + z.endMs) * 0.5));
-                    }}
-                    className="rs-candy-pill absolute cursor-pointer"
-                    style={{
-                      left: `${leftPct}%`,
-                      width: `${widthPct}%`,
-                      outline: selectedZoomId === z.id ? "2px solid var(--rs-ink)" : "none",
-                      ["--_c" as string]: "var(--rs-zoom)",
-                    }}
-                  >
-                    <ZoomIn size={11} />
-                    <span>{z.depth}x</span>
-                  </div>
-                );
-              })}
-              {masks.map((m) => {
-                const leftPct = (m.startMs / Math.max(1, totalDurationMs)) * 100;
-                const widthPct = Math.max(4, ((m.endMs - m.startMs) / Math.max(1, totalDurationMs)) * 100);
-                return (
-                  <div
-                    key={m.id}
-                    className="rs-candy-pill absolute"
-                    style={{
-                      left: `${leftPct}%`,
-                      width: `${widthPct}%`,
-                      outline: selectedMaskId === m.id ? "2px solid var(--rs-ink)" : "none",
-                      ["--_c" as string]: "var(--rs-mask)",
-                    }}
-                  >
-                    <EyeOff size={11} />
-                    <span className="capitalize">{m.mode}</span>
-                  </div>
-                );
-              })}
-              {zooms.length === 0 && masks.length === 0 && (
-                <span className="mx-auto text-[11px]" style={{ color: "var(--rs-ink-3)" }}>
-                  Click + Zoom or + Mask in the toolbar/inspector (tracked with 3,000-step undo)
-                </span>
-              )}
-            </div>
-
-            <div className="flex gap-1.5">
-              {clips.length > 0 ? (
-                clips.map((c, idx) => (
-                  <div
-                    key={c.id}
-                    className="rs-tl-clip flex items-center justify-between px-3"
-                    style={{
-                      width: `${Math.max(8, ((c.endMs - c.startMs) / Math.max(1, totalDurationMs)) * 100)}%`,
-                    }}
-                  >
-                    <span className="truncate text-xs font-semibold">Clip {idx + 1}</span>
-                    <span className="text-[11px] font-medium opacity-80 tabular-nums">
-                      {formatMmSs(c.endMs - c.startMs)}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <div className="rs-tl-clip flex w-full items-center justify-between px-3 opacity-70">
-                  <span className="text-xs font-semibold">No clip imported yet (click + Add Clip)</span>
-                  <span className="text-[11px] font-medium opacity-80 tabular-nums">00:18</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between text-[10.5px]" style={{ color: "var(--rs-ink-3)" }}>
-            <span>Non-destructive timeline (full scrubbing &amp; waveform lanes in Step 7)</span>
-            <a
-              href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screen_recorder_studio"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium hover:underline"
-              style={{ color: "var(--rs-accent-text)" }}
-            >
-              Built by DistriDash — Track Demo MRR Attribution →
-            </a>
-          </div>
-        </div>
-      </div>
+      {/* Multi-Track NLE Timeline + Audio Waveforms */}
+      <TimelinePanel
+        totalDurationMs={totalDurationMs}
+        playheadMs={playheadMs}
+        onSeekPlayhead={setPlayheadMs}
+        timelineExpanded={timelineExpanded}
+        onToggleExpanded={toggleTimelineExpanded}
+        timelineZoomLevel={timelineZoomLevel}
+        clips={clips}
+        zooms={zooms}
+        masks={masks}
+        audioRegions={project.timeline.audioRegions}
+        captionCues={project.timeline.captionCues}
+        assets={project.assets}
+        selectedClipId={selectedClipId}
+        selectedZoomId={selectedZoomId}
+        selectedMaskId={selectedMaskId}
+        notesCount={project.timeline.notes.length}
+        notesOpen={notesOpen}
+        onToggleNotes={() => setNotesOpen((o) => !o)}
+        onSelectClip={(id) => selectRegion({ selectedClipId: id })}
+        onSelectZoom={(id) => {
+          selectRegion({ selectedZoomId: id });
+          setInspectorSection("zoom");
+        }}
+        onSelectMask={(id) => {
+          selectRegion({ selectedMaskId: id });
+          setInspectorSection("masks");
+        }}
+        onUpdateZoomSpan={(id, startMs, endMs, coalesce) =>
+          updateZoomRegion(id, { startMs, endMs }, { coalesce })
+        }
+        onUpdateMaskSpan={(id, startMs, endMs, coalesce) =>
+          commitTimelineEdit(
+            (draft) => {
+              const m = draft.maskRegions.find((item) => item.id === id);
+              if (m) {
+                m.startMs = startMs;
+                m.endMs = endMs;
+              }
+            },
+            { coalesce }
+          )
+        }
+        onCycleClipSpeed={(id) => {
+          const clip = clips.find((c) => c.id === id);
+          if (clip) setClipSpeed(id, nextClipSpeed(clip.speed));
+        }}
+      />
     </div>
   );
 }
