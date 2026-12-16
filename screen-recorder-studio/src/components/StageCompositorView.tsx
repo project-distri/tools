@@ -1,0 +1,363 @@
+/**
+ * @module components/StageCompositorView
+ *
+ * Mounts the dual-tier GPU compositor canvas (`WebGpuCompositor` primary WGSL pipeline with
+ * automatic `WebglFallbackCompositor` WebGL2/Canvas2D fallback), synchronizes active OPFS/IDB
+ * screen + webcam `<video>` elements with `playheadMs`, drives `createPreviewRenderLoop` with
+ * tab-visibility suspension and `33 ms -> 150 ms` high-res settle passes, and overlays
+ * interactive `<MaskGimbalOverlay />` handles.
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { computeProjectedFootageQuad } from "../compositor/maskHomography";
+import { resolveCanvasDimensions } from "../compositor/presets";
+import {
+  createPreviewRenderLoop,
+  type PreviewRenderLoopHandle,
+} from "../compositor/renderLoop";
+import type { CompositorBackendKind, StudioCompositorBackend } from "../compositor/types";
+import { WebglFallbackCompositor } from "../compositor/webgl/WebglFallbackCompositor";
+import { WebGpuCompositor } from "../compositor/webgpu/WebGpuCompositor";
+import type { InterpolatedZoom } from "../physics/cameraMath";
+import type { SmoothedCursorFrame } from "../physics/cursorPipeline";
+import type {
+  CanvasAppearance,
+  MaskRegion,
+  Point2D,
+  StudioMediaAsset,
+} from "../schema/project";
+import { resolveProjectMediaBlob } from "../storage/projectPersistence";
+import { MaskGimbalOverlay } from "./MaskGimbalOverlay";
+
+interface StageCompositorViewProps {
+  playheadMs: number;
+  playing: boolean;
+  appearance: CanvasAppearance;
+  screenAsset: StudioMediaAsset | null;
+  webcamAsset: StudioMediaAsset | null;
+  sampledZoom: InterpolatedZoom;
+  sampledCursor: SmoothedCursorFrame | null;
+  masks: readonly MaskRegion[];
+  selectedMaskId: string | null;
+  selectedZoomActive: boolean;
+  onSelectMask: (id: string) => void;
+  onUpdateMaskQuad: (
+    id: string,
+    quad: readonly [Point2D, Point2D, Point2D, Point2D],
+    coalesce: boolean
+  ) => void;
+  onStageClickFocus: (cx: number, cy: number) => void;
+  onBackendReady?: (kind: CompositorBackendKind) => void;
+}
+
+export function StageCompositorView({
+  playheadMs,
+  playing,
+  appearance,
+  screenAsset,
+  webcamAsset,
+  sampledZoom,
+  sampledCursor,
+  masks,
+  selectedMaskId,
+  selectedZoomActive,
+  onSelectMask,
+  onUpdateMaskQuad,
+  onStageClickFocus,
+  onBackendReady,
+}: StageCompositorViewProps) {
+  const baseCanvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const backendRef = useRef<StudioCompositorBackend | null>(null);
+  const loopRef = useRef<PreviewRenderLoopHandle | null>(null);
+
+  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const camVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [screenReady, setScreenReady] = useState(false);
+  const [camReady, setCamReady] = useState(false);
+
+  const latestPropsRef = useRef({
+    playheadMs,
+    appearance,
+    sampledZoom,
+    sampledCursor,
+    masks,
+    screenReady,
+    camReady,
+  });
+  latestPropsRef.current = {
+    playheadMs,
+    appearance,
+    sampledZoom,
+    sampledCursor,
+    masks,
+    screenReady,
+    camReady,
+  };
+
+  const dims = resolveCanvasDimensions(appearance.aspectRatio);
+  const ratioNumber = dims.width / dims.height;
+
+  // Bind OPFS/IDB blobs to off-DOM HTMLVideoElements for frame compositing
+  useEffect(() => {
+    let cancelled = false;
+    let url: string | null = null;
+    setScreenReady(false);
+    if (!screenAsset) {
+      if (screenVideoRef.current) screenVideoRef.current.src = "";
+      return undefined;
+    }
+
+    void resolveProjectMediaBlob(screenAsset).then((blob) => {
+      if (cancelled || !blob) return;
+      url = URL.createObjectURL(blob);
+      const vid = screenVideoRef.current ?? document.createElement("video");
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = "auto";
+      vid.src = url;
+      vid.onloadeddata = () => {
+        if (!cancelled) {
+          setScreenReady(true);
+          loopRef.current?.requestRender();
+        }
+      };
+      screenVideoRef.current = vid;
+    });
+
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [screenAsset]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let url: string | null = null;
+    setCamReady(false);
+    if (!webcamAsset) {
+      if (camVideoRef.current) camVideoRef.current.src = "";
+      return undefined;
+    }
+
+    void resolveProjectMediaBlob(webcamAsset).then((blob) => {
+      if (cancelled || !blob) return;
+      url = URL.createObjectURL(blob);
+      const vid = camVideoRef.current ?? document.createElement("video");
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = "auto";
+      vid.src = url;
+      vid.onloadeddata = () => {
+        if (!cancelled) {
+          setCamReady(true);
+          loopRef.current?.requestRender();
+        }
+      };
+      camVideoRef.current = vid;
+    });
+
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [webcamAsset]);
+
+  // Synchronize video currentTime cleanly when scrubbed/jumped
+  useEffect(() => {
+    const vid = screenVideoRef.current;
+    if (vid && screenReady) {
+      const targetSec = playheadMs / 1000;
+      if (Math.abs(vid.currentTime - targetSec) > (playing ? 0.25 : 0.03)) {
+        vid.currentTime = targetSec;
+      }
+    }
+    const cam = camVideoRef.current;
+    if (cam && camReady) {
+      const targetSec = playheadMs / 1000;
+      if (Math.abs(cam.currentTime - targetSec) > (playing ? 0.25 : 0.03)) {
+        cam.currentTime = targetSec;
+      }
+    }
+  }, [playheadMs, playing, screenReady, camReady]);
+
+  // Initialize GPU Compositor (WebGPU WGSL -> WebGL2/Canvas2D fallback) & idle-aware RenderLoop
+  useEffect(() => {
+    const base = baseCanvasRef.current;
+    const overlay = overlayCanvasRef.current;
+    if (!base || !overlay) return undefined;
+
+    let disposed = false;
+    let rafTickerId: number | null = null;
+    let tickerStarted = false;
+
+    const ticker = {
+      get started() {
+        return tickerStarted;
+      },
+      start() {
+        if (tickerStarted || disposed) return;
+        tickerStarted = true;
+        const step = () => {
+          if (!tickerStarted || disposed) return;
+          loopRef.current?.requestRender();
+          drawNow(false);
+          rafTickerId = requestAnimationFrame(step);
+        };
+        rafTickerId = requestAnimationFrame(step);
+      },
+      stop() {
+        tickerStarted = false;
+        if (rafTickerId !== null) {
+          cancelAnimationFrame(rafTickerId);
+          rafTickerId = null;
+        }
+      },
+    };
+
+    const drawNow = (highResSettle: boolean) => {
+      const backend = backendRef.current;
+      if (!backend) return;
+      const p = latestPropsRef.current;
+      const outDims = resolveCanvasDimensions(p.appearance.aspectRatio);
+      const scale = Math.min(1, 1280 / outDims.width);
+      const w = Math.max(320, Math.round(outDims.width * scale));
+      const h = Math.max(180, Math.round(outDims.height * scale));
+      backend.resize(w, h);
+
+      const sv = screenVideoRef.current;
+      const cv = camVideoRef.current;
+      backend.renderFrame({
+        timeMs: p.playheadMs,
+        outputWidth: w,
+        outputHeight: h,
+        screenSource: p.screenReady && sv ? sv : null,
+        screenWidth: p.screenReady && sv?.videoWidth ? sv.videoWidth : 1920,
+        screenHeight: p.screenReady && sv?.videoHeight ? sv.videoHeight : 1080,
+        zoomBounds: p.sampledZoom.bounds,
+        zoomAmount: p.sampledZoom.amount,
+        zoomCenter: p.sampledZoom.center,
+        appearance: p.appearance,
+        masks: p.masks,
+        cursor: p.sampledCursor,
+        webcam:
+          p.camReady && cv
+            ? {
+                source: cv,
+                width: cv.videoWidth || 1280,
+                height: cv.videoHeight || 720,
+                zoomActivity: p.sampledZoom.t,
+                mirrored: true,
+              }
+            : null,
+        highResSettle,
+      });
+    };
+
+    const loop = createPreviewRenderLoop({
+      ticker,
+      compose: () => undefined,
+      render: (highResSettle) => drawNow(highResSettle),
+    });
+    loopRef.current = loop;
+
+    void WebGpuCompositor.create(base, overlay).then((gpu) => {
+      if (disposed) {
+        gpu?.dispose();
+        return;
+      }
+      const selected = gpu ?? new WebglFallbackCompositor(base, overlay);
+      backendRef.current = selected;
+      onBackendReady?.(selected.kind);
+      loop.requestRender();
+    });
+
+    const onVisibility = () => {
+      loop.setState(playing, document.hidden);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      loop.dispose();
+      backendRef.current?.dispose();
+      backendRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Trigger coalesced / scrub-throttled renders on any parameter change
+  useEffect(() => {
+    const loop = loopRef.current;
+    if (!loop) return;
+    loop.setState(playing, typeof document !== "undefined" ? document.hidden : false);
+    if (!playing) {
+      loop.requestRender({ immediateScrub: true });
+    }
+  }, [playheadMs, playing, appearance, sampledZoom, sampledCursor, masks]);
+
+  const cardQuad = useMemo(() => {
+    const pad = appearance.padding;
+    const availW = 1 - pad * 2;
+    const availH = 1 - pad * 2;
+    const srcAspect = 16 / 9;
+    let cardW = availW;
+    let cardH = availH;
+    if (srcAspect > ratioNumber) cardH = cardW * (ratioNumber / srcAspect);
+    else cardW = cardH * (srcAspect / ratioNumber);
+    return computeProjectedFootageQuad({
+      cardRect: {
+        x: (1 - cardW) * 0.5,
+        y: (1 - cardH) * 0.5,
+        width: cardW,
+        height: cardH,
+      },
+      tiltXDeg: appearance.tilt3dDeg.x,
+      tiltYDeg: appearance.tilt3dDeg.y,
+    });
+  }, [appearance.padding, appearance.tilt3dDeg.x, appearance.tilt3dDeg.y, ratioNumber]);
+
+  return (
+    <div
+      className="relative flex min-h-0 flex-1 items-center justify-center p-4"
+      style={{ containerType: "size" }}
+    >
+      <div
+        onClick={(e) => {
+          if (!selectedZoomActive) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const cx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+          const cy = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+          onStageClickFocus(cx, cy);
+        }}
+        className={`relative overflow-hidden rounded-2xl shadow-2xl ${
+          selectedZoomActive ? "cursor-crosshair" : "cursor-default"
+        }`}
+        style={{
+          width: `min(100cqw, calc(100cqh * ${ratioNumber}))`,
+          height: `min(100cqh, calc(100cqw / ${ratioNumber}))`,
+          aspectRatio: ratioNumber,
+          background:
+            appearance.backgroundType === "transparent"
+              ? "repeating-conic-gradient(#1f2937 0% 25%, #111827 0% 50%) 50% / 16px 16px"
+              : undefined,
+        }}
+      >
+        <canvas ref={baseCanvasRef} className="h-full w-full block" />
+        <canvas
+          ref={overlayCanvasRef}
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        />
+        <MaskGimbalOverlay
+          masks={masks}
+          selectedMaskId={selectedMaskId}
+          timeMs={playheadMs}
+          cardQuad={cardQuad}
+          zoomBounds={sampledZoom.bounds}
+          onSelectMask={onSelectMask}
+          onUpdateMaskQuad={onUpdateMaskQuad}
+        />
+      </div>
+    </div>
+  );
+}

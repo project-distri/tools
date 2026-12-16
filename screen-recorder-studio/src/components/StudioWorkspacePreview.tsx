@@ -24,7 +24,6 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Volume2,
   Wand2,
@@ -32,6 +31,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { auditionInputSoundPack, type InputSoundPackId } from "../audio/inputSounds";
+import type { CompositorBackendKind } from "../compositor/types";
 import { generateAutoZoomRegions } from "../physics/autoZoom";
 import {
   presetTargetCenter,
@@ -51,7 +51,9 @@ import {
   saveProjectToStorage,
 } from "../storage/projectPersistence";
 import { useProjectStore } from "../store/useProjectStore";
+import { MasksInspectorPanel, SceneCanvasInspector } from "./CanvasInspector";
 import { DistriDashBridge } from "./DistriDashBridge";
+import { StageCompositorView } from "./StageCompositorView";
 
 const RAIL_SECTIONS: readonly {
   id: EditorInspectorSection;
@@ -80,6 +82,7 @@ export function StudioWorkspacePreview() {
   const updateZoomRegion = useProjectStore((s) => s.updateZoomRegion);
   const deleteZoomRegion = useProjectStore((s) => s.deleteZoomRegion);
   const addMaskRegion = useProjectStore((s) => s.addMaskRegion);
+  const deleteMaskRegion = useProjectStore((s) => s.deleteMaskRegion);
   const splitClipAt = useProjectStore((s) => s.splitClipAt);
   const commitTimelineEdit = useProjectStore((s) => s.commitTimelineEdit);
   const patchAppearance = useProjectStore((s) => s.patchAppearance);
@@ -101,6 +104,7 @@ export function StudioWorkspacePreview() {
   const [springPreset, setSpringPreset] = useState<CameraSpringPresetId>("smooth");
   const [soundPack, setSoundPack] = useState<InputSoundPackId>("mechanical");
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
+  const [backendKind, setBackendKind] = useState<CompositorBackendKind>("webgl2");
 
   const aspectRatio = project.timeline.appearance.aspectRatio;
   const clips = project.timeline.clipRegions;
@@ -224,16 +228,9 @@ export function StudioWorkspacePreview() {
 
   const advanced = Boolean(advancedSections[inspectorSection]);
   const activeMeta = RAIL_SECTIONS.find((s) => s.id === inspectorSection) ?? RAIL_SECTIONS[0]!;
-  const ratioNumber =
-    aspectRatio === "16:9"
-      ? 16 / 9
-      : aspectRatio === "9:16"
-        ? 9 / 16
-        : aspectRatio === "1:1"
-          ? 1
-          : aspectRatio === "21:9"
-            ? 21 / 9
-            : 4 / 5;
+  const screenAsset =
+    project.assets.find((a) => a.kind === "screen" || a.kind === "mixed") ?? null;
+  const webcamAsset = project.assets.find((a) => a.kind === "webcam") ?? null;
 
   const formatMmSs = (ms: number) => {
     const secs = Math.max(0, Math.floor(ms / 1000));
@@ -338,42 +335,13 @@ export function StudioWorkspacePreview() {
 
           <div className="flex-1 space-y-3 overflow-y-auto p-3.5 text-xs">
             {inspectorSection === "scene" && (
-              <>
-                <div className="rs-well rounded-xl p-3">
-                  <div className="font-semibold">Frame &amp; Aspect Ratio</div>
-                  <div className="mt-2 grid grid-cols-4 gap-1.5">
-                    {(["16:9", "9:16", "1:1", "4:5"] as const).map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        onClick={() => setProjectAspectRatio(r)}
-                        className="rounded-lg py-1.5 text-[11px] font-semibold transition"
-                        style={{
-                          background: aspectRatio === r ? "var(--rs-accent)" : "var(--rs-surface)",
-                          color: aspectRatio === r ? "#ffffff" : "var(--rs-ink-2)",
-                          border: "1px solid var(--rs-border)",
-                        }}
-                      >
-                        {r}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="rs-well rounded-xl p-3 space-y-1.5">
-                  <div className="font-semibold">Stage &amp; Shader Pipeline</div>
-                  <p className="text-[11px] leading-relaxed" style={{ color: "var(--rs-ink-2)" }}>
-                    Step 5 mounts our WebGPU WGSL + PixiJS v8 compositor: squircle L⁴ corners,
-                    curated mesh gradients, shrink-ring anti-shimmer, Lanczos-3 + RCAS Retina
-                    sharpen, and 3D tilt.
-                  </p>
-                </div>
-                {advanced && (
-                  <div className="rs-well rounded-xl p-3 text-[11px]" style={{ color: "var(--rs-ink-2)" }}>
-                    Advanced: Dual backend (WebGPU primary / PixiJS WebGL2 fallback) and custom
-                    padding bounds wire cleanly in Step 5.
-                  </div>
-                )}
-              </>
+              <SceneCanvasInspector
+                appearance={project.timeline.appearance}
+                advanced={advanced}
+                backendKind={backendKind}
+                onSetAspectRatio={setProjectAspectRatio}
+                onPatchAppearance={patchAppearance}
+              />
             )}
 
             {inspectorSection === "zoom" && (
@@ -660,22 +628,21 @@ export function StudioWorkspacePreview() {
             )}
 
             {inspectorSection === "masks" && (
-              <div className="rs-well rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold">Privacy Masks</span>
-                  <button
-                    type="button"
-                    className="rs-btn-ghost py-1 text-[11px]"
-                    onClick={() => addMaskRegion({ mode: "blur" })}
-                  >
-                    + Add Mask
-                  </button>
-                </div>
-                <p className="text-[11px] leading-relaxed" style={{ color: "var(--rs-ink-2)" }}>
-                  Pixelate, Blur, Solid, and Spotlight regions with 4-corner perspective handles
-                  ({masks.length} configured).
-                </p>
-              </div>
+              <MasksInspectorPanel
+                masks={masks}
+                selectedMaskId={selectedMaskId}
+                playheadMs={playheadMs}
+                totalDurationMs={totalDurationMs}
+                onAddMask={(mode) =>
+                  addMaskRegion({
+                    mode,
+                    startMs: Math.max(0, Math.round(playheadMs)),
+                    endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 3000),
+                  })
+                }
+                onSelectMask={(id) => selectRegion({ selectedMaskId: id })}
+                onDeleteMask={deleteMaskRegion}
+              />
             )}
 
             {inspectorSection === "captions" && (
@@ -745,63 +712,39 @@ export function StudioWorkspacePreview() {
             </button>
           </div>
 
-          <div
-            className="relative flex min-h-0 flex-1 items-center justify-center p-4"
-            style={{ containerType: "size" }}
-          >
-            <div
-              onClick={(e) => {
-                if (!selectedZoom) return;
-                const rect = e.currentTarget.getBoundingClientRect();
-                const cx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                const cy = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+          <StageCompositorView
+            playheadMs={playheadMs}
+            playing={demoPlaying}
+            appearance={project.timeline.appearance}
+            screenAsset={screenAsset}
+            webcamAsset={webcamAsset}
+            sampledZoom={sampledZoom}
+            sampledCursor={sampledCursor}
+            masks={masks}
+            selectedMaskId={selectedMaskId}
+            selectedZoomActive={Boolean(selectedZoom)}
+            onSelectMask={(id) => {
+              selectRegion({ selectedMaskId: id });
+              setInspectorSection("masks");
+            }}
+            onUpdateMaskQuad={(id, quad, coalesce) =>
+              commitTimelineEdit(
+                (draft) => {
+                  const target = draft.maskRegions.find((m) => m.id === id);
+                  if (target) {
+                    target.quad = [quad[0], quad[1], quad[2], quad[3]];
+                  }
+                },
+                { coalesce }
+              )
+            }
+            onStageClickFocus={(cx, cy) => {
+              if (selectedZoom) {
                 updateZoomRegion(selectedZoom.id, { focus: { cx, cy } });
-              }}
-              className="relative flex cursor-crosshair items-center justify-center overflow-hidden rounded-2xl p-6 shadow-2xl transition-all"
-              style={{
-                width: `min(100cqw, calc(100cqh * ${ratioNumber}))`,
-                height: `min(100cqh, calc(100cqw / ${ratioNumber}))`,
-                aspectRatio: ratioNumber,
-                background: project.timeline.appearance.backgroundValue,
-                boxShadow: "0 24px 60px -16px rgba(0, 0, 0, 0.55)",
-              }}
-            >
-              <div
-                className="relative flex h-full w-full items-center justify-center rounded-xl border border-white/20 bg-zinc-950/65 p-5 text-center text-white backdrop-blur-md transition-transform duration-75"
-                style={{
-                  transformOrigin: `${sampledZoom.center.x * 100}% ${sampledZoom.center.y * 100}%`,
-                  transform: `scale(${sampledZoom.amount.toFixed(4)})`,
-                }}
-              >
-                <div className="flex max-w-md flex-col items-center">
-                  <Sparkles size={20} className="text-indigo-300" />
-                  <div className="mt-2 text-sm font-semibold">
-                    {clips.length > 0
-                      ? `${clips.length} Clip${clips.length > 1 ? "s" : ""} Loaded (${formatMmSs(totalDurationMs)})`
-                      : `Studio Preview (${aspectRatio})`}
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-white/75">
-                    Zoom {sampledZoom.amount.toFixed(2)}x @ ({sampledZoom.center.x.toFixed(2)},{" "}
-                    {sampledZoom.center.y.toFixed(2)}) • {zooms.length} zoom(s), {masks.length} mask(s).
-                    Full WebGPU WGSL + PixiJS v8 compositor attaches in Step 5.
-                  </p>
-                </div>
-
-                {sampledCursor && (
-                  <div
-                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-lg ring-2 ring-indigo-500"
-                    style={{
-                      left: `${sampledCursor.x * 100}%`,
-                      top: `${sampledCursor.y * 100}%`,
-                      width: `${Math.round(14 * sampledCursor.scale)}px`,
-                      height: `${Math.round(14 * sampledCursor.scale)}px`,
-                      opacity: sampledCursor.opacity,
-                    }}
-                  />
-                )}
-              </div>
-            </div>
-          </div>
+              }
+            }}
+            onBackendReady={setBackendKind}
+          />
 
           {/* 3-Column Transport Bar */}
           <div
