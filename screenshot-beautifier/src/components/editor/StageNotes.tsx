@@ -26,7 +26,7 @@
  *   - `CodeLineLayer`: Click-to-highlight stage overlay for Code Studio.
  */
 import { Image as ImageIcon, MonitorSmartphone, Sparkles, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { sourceAdvice } from "../../engine/analysis/tone";
 import { codeLayout } from "../../engine/code/render";
 import { type SceneLayout, canvasToContent, contentToCanvas, effectiveCrop } from "../../engine/layout/layout";
@@ -73,8 +73,13 @@ function hasSignificantAlpha(id: string, img: CanvasImageSource, w: number, h: n
  * Floating contextual pill banner recommending smart framing, upscaling, or transparency
  * adjustments for the currently active screenshot asset.
  */
-export function StageNotes() {
-  const scene = useStudioStore((s) => s.scene);
+export const StageNotes = memo(function StageNotes() {
+  const content = useStudioStore((s) => s.scene.content);
+  const frameId = useStudioStore((s) => s.scene.card.frame.id);
+  const canvasSize = useStudioStore((s) => s.scene.canvas.size);
+  const canvasUpscale = useStudioStore((s) => s.scene.canvas.upscale);
+  const bgFillKind = useStudioStore((s) => s.scene.background.fill.kind);
+  const insetWidth = useStudioStore((s) => s.scene.card.inset.width);
   const mode = useStudioStore((s) => s.mode);
   const assetsVersion = useStudioStore((s) => s.assetsVersion);
   const updateScene = useStudioStore((s) => s.updateScene);
@@ -83,7 +88,7 @@ export function StageNotes() {
 
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
 
-  const image = scene.content.kind === "image" && scene.content.assetId ? scene.content : null;
+  const image = content.kind === "image" && content.assetId ? content : null;
   const asset = useMemo(() => {
     void assetsVersion;
     return image?.assetId ? getEngineAssetResolver().get(image.assetId) : undefined;
@@ -96,13 +101,13 @@ export function StageNotes() {
 
   const tall = useMemo(() => {
     if (!image || !size) return null;
-    const auto = effectiveCrop({ ...image, tall: "auto" }, size, scene.card.frame.id);
-    const now = effectiveCrop(image, size, scene.card.frame.id);
+    const auto = effectiveCrop({ ...image, tall: "auto" }, size, frameId);
+    const now = effectiveCrop(image, size, frameId);
     if (!auto.capped && image.tall !== "top") return null;
     return { capped: now.capped };
-  }, [image, size, scene.card.frame.id]);
+  }, [image, size, frameId]);
 
-  const advice = size ? sourceAdvice(size) : null;
+  const advice = useMemo(() => (size ? sourceAdvice(size) : null), [size]);
 
   const alpha = useMemo(() => {
     if (!asset || !image) return false;
@@ -129,9 +134,9 @@ export function StageNotes() {
       <div
         key="tall"
         data-testid="note-tall"
-        className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium shadow-sm backdrop-blur-md"
+        className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium shadow-sm"
         style={{
-          background: "color-mix(in srgb, var(--sc-surface) 92%, transparent)",
+          background: "color-mix(in srgb, var(--sc-surface) 96%, transparent)",
           borderColor: "var(--sc-line-strong)",
           color: "var(--sc-ink-2)",
         }}
@@ -166,16 +171,16 @@ export function StageNotes() {
     );
   }
 
-  if (advice?.small && scene.canvas.size.kind !== "fixed" && !dismissed[`small:${key}`]) {
-    const on = scene.canvas.upscale !== "off";
+  if (advice?.small && canvasSize.kind !== "fixed" && !dismissed[`small:${key}`]) {
+    const on = canvasUpscale !== "off";
     const pixel = image.sampling === "pixel";
     notes.push(
       <div
         key="small"
         data-testid="note-small"
-        className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium shadow-sm backdrop-blur-md"
+        className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium shadow-sm"
         style={{
-          background: "color-mix(in srgb, var(--sc-surface) 92%, transparent)",
+          background: "color-mix(in srgb, var(--sc-surface) 96%, transparent)",
           borderColor: "var(--sc-line-strong)",
           color: "var(--sc-ink-2)",
         }}
@@ -216,18 +221,15 @@ export function StageNotes() {
     );
   }
 
-  const hasBackdrop =
-    scene.card.frame.id !== "none" ||
-    scene.background.fill.kind !== "none" ||
-    scene.card.inset.width > 0;
+  const hasBackdrop = frameId !== "none" || bgFillKind !== "none" || insetWidth > 0;
   if (alpha && hasBackdrop && !dismissed[`alpha:${key}`]) {
     notes.push(
       <div
         key="alpha"
         data-testid="note-alpha"
-        className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium shadow-sm backdrop-blur-md"
+        className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium shadow-sm"
         style={{
-          background: "color-mix(in srgb, var(--sc-surface) 92%, transparent)",
+          background: "color-mix(in srgb, var(--sc-surface) 96%, transparent)",
           borderColor: "var(--sc-line-strong)",
           color: "var(--sc-ink-2)",
         }}
@@ -277,7 +279,7 @@ export function StageNotes() {
       {notes}
     </div>
   );
-}
+});
 
 /**
  * Interactive stage overlay for Code Studio: hover any line of code and click to toggle highlighting.
@@ -289,7 +291,7 @@ export function StageNotes() {
  * @param props.layout - Current solved `SceneLayout` in logical canvas units.
  * @param props.zoom - Active viewport zoom multiplier (`effectiveZoom`).
  */
-export function CodeLineLayer({
+export const CodeLineLayer = memo(function CodeLineLayer({
   layout,
   zoom,
 }: {
@@ -372,4 +374,4 @@ export function CodeLineLayer({
       )}
     </div>
   );
-}
+});

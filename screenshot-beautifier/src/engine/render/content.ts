@@ -269,6 +269,7 @@ export function drawImageContent(
   pixelRatio: number,
   deps: { env: RenderEnvironment; cache: RenderCache; assets: AssetResolver },
   fit: "stretch" | "cover" | "contain" = "stretch",
+  interactive = false,
 ): void {
   if (scene.content.kind !== "image" || !scene.content.assetId) {
     // Clean placeholder slate when rendering without an active screenshot
@@ -314,11 +315,13 @@ export function drawImageContent(
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = interactive ? "medium" : "high";
 
   if (hasBlur || redactions.length > 0) {
-    // Offscreen processed buffer (`<= 4096px`) caches expensive blur/redaction pixel passes across frames.
-    const bw = Math.max(1, Math.min(4096, Math.round(drawRect.width * pixelRatio)));
+    // Offscreen processed buffer (`<= 4096px`, capped to `720px` during interactive blur drags)
+    // caches expensive blur/redaction pixel passes across frames.
+    const maxDim = interactive && hasBlur ? 720 : 4096;
+    const bw = Math.max(1, Math.min(maxDim, Math.round(drawRect.width * pixelRatio)));
     const bh = Math.max(1, Math.round(bw * (drawRect.height / Math.max(1e-6, drawRect.width))));
     const redKey = stableStringify({
       id: src.id,
@@ -371,7 +374,7 @@ export function drawImageContent(
     ctx.imageSmoothingEnabled = false;
   }
 
-  if (!pixelArt && crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1 && sw > drawPxW * 2) {
+  if (!interactive && !pixelArt && crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1 && sw > drawPxW * 2) {
     const stepped = stepDown(deps.env, img.image, img.width, img.height, drawPxW);
     ctx.drawImage(
       stepped.image,
@@ -411,6 +414,8 @@ export interface ContentDrawContext {
   assets: AssetResolver;
   /** Optional aspect fitting mode inside hardware mockup screens. */
   fit?: "stretch" | "cover" | "contain";
+  /** Optional interactive draft hint for skipping expensive intermediate downscaling passes. */
+  interactive?: boolean;
 }
 
 /**
@@ -469,6 +474,7 @@ registerContentRenderer<ImageContent>("image", {
       dc.pixelRatio,
       { env: dc.env, cache: dc.cache, assets: dc.assets },
       dc.fit ?? "stretch",
+      Boolean(dc.interactive),
     );
   },
 });

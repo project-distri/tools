@@ -15,7 +15,9 @@
 import { describe, expect, it } from "vitest";
 import { MapAssetResolver } from "../engine/assets/types";
 import { tiltHomography } from "../engine/math/matrix";
+import { meshFieldSize } from "../engine/render/background";
 import { RenderCache } from "../engine/render/cache";
+import { drawImageContent } from "../engine/render/content";
 import type { CanvasLike, ImageLike, RenderEnvironment } from "../engine/render/env";
 import {
   buildWarpPyramid,
@@ -31,6 +33,8 @@ interface PerfCounters {
   createCanvas: number;
   getImageData: number;
   putImageData: number;
+  shadowPasses: number;
+  maxCreatedWidth: number;
   reset: () => void;
 }
 
@@ -48,10 +52,14 @@ function createInstrumentedEnv(fillRgba: [number, number, number, number] = [32,
     createCanvas: 0,
     getImageData: 0,
     putImageData: 0,
+    shadowPasses: 0,
+    maxCreatedWidth: 0,
     reset() {
       this.createCanvas = 0;
       this.getImageData = 0;
       this.putImageData = 0;
+      this.shadowPasses = 0;
+      this.maxCreatedWidth = 0;
     },
   };
 
@@ -74,6 +82,7 @@ function createInstrumentedEnv(fillRgba: [number, number, number, number] = [32,
       counters.createCanvas++;
       const w = Math.max(1, Math.ceil(width));
       const h = Math.max(1, Math.ceil(height));
+      if (w > counters.maxCreatedWidth) counters.maxCreatedWidth = w;
       let buf = makeFilled(w, h);
       const noop = () => undefined;
       const canvasObj: { width: number; height: number; getContext: (type: "2d") => unknown } = {
@@ -84,8 +93,14 @@ function createInstrumentedEnv(fillRgba: [number, number, number, number] = [32,
       buffers.set(canvasObj, buf);
 
       const ctx = {
+        shadowBlur: 0,
+        shadowColor: "",
+        shadowOffsetX: 0,
+        shadowOffsetY: 0,
         save: noop,
-        restore: noop,
+        restore: () => {
+          ctx.shadowBlur = 0;
+        },
         setTransform: noop,
         translate: noop,
         scale: noop,
@@ -99,7 +114,9 @@ function createInstrumentedEnv(fillRgba: [number, number, number, number] = [32,
         arc: noop,
         rect: noop,
         clip: noop,
-        fill: noop,
+        fill: () => {
+          if (ctx.shadowBlur > 0) counters.shadowPasses++;
+        },
         stroke: noop,
         fillRect: noop,
         clearRect: noop,
@@ -278,5 +295,69 @@ describe("Step 9 Performance — Mip-Pyramid Cache, Interactive Draft Path & Dra
 
     expect(useStudioStore.temporal.getState().pastStates.length).toBe(pastBefore);
     expect(useStudioStore.temporal.getState().futureStates.length).toBe(futureBefore);
+  });
+
+  it("bounds mesh grid resolution, multi-layer shadows, and interactive content blur work during drags", () => {
+    // 1. Mesh field grid uses coarse <=160px longest edge interactively and full <=640px at rest.
+    const restMesh = meshFieldSize(2400, 1600, false);
+    const dragMesh = meshFieldSize(2400, 1600, true);
+    expect(Math.max(restMesh.fw, restMesh.fh)).toBe(640);
+    expect(Math.max(dragMesh.fw, dragMesh.fh)).toBeLessThanOrEqual(160);
+    expect(dragMesh.fw * dragMesh.fh).toBeLessThan(restMesh.fw * restMesh.fh * 0.15);
+
+    // 2. Multi-layer shadow preset limits interactive shadowBlur passes to 1 while resting draws all layers.
+    const { env, counters } = createInstrumentedEnv([30, 30, 36, 255]);
+    const cache = new RenderCache(32 * 1024 * 1024);
+    const mockImg = { width: 1600, height: 1000 } as unknown as ImageLike;
+    const assets = new MapAssetResolver([
+      { id: "shot", width: 1600, height: 1000, images: [{ image: mockImg, width: 1600, height: 1000 }] },
+    ]);
+
+    const scene = createScene({
+      content: { kind: "image", assetId: "shot" },
+      card: {
+        ...createScene().card,
+        shadow: { preset: "deep", strength: 1, color: "#000000" },
+        filters: { ...createScene().card.filters, blur: 6 },
+      },
+    });
+    const outCanvas = env.createCanvas(800, 500);
+    const outCtx = outCanvas.getContext("2d")!;
+
+    counters.reset();
+    renderScene(outCtx, scene, assets, { env, cache, scale: 1, interactive: true });
+    const interactiveShadows = counters.shadowPasses;
+
+    counters.reset();
+    renderScene(outCtx, scene, assets, { env, cache, scale: 1, interactive: false });
+    const restingShadows = counters.shadowPasses;
+
+    expect(interactiveShadows).toBe(1);
+    expect(restingShadows).toBeGreaterThan(interactiveShadows);
+
+    // 3. Soft blur intermediate surface caps at <=720px interactively and keeps full resolution at rest.
+    counters.reset();
+    drawImageContent(
+      outCtx as never,
+      scene,
+      { x: 0, y: 0, width: 1600, height: 1000 },
+      1,
+      { env, cache: new RenderCache(), assets },
+      "stretch",
+      true,
+    );
+    expect(counters.maxCreatedWidth).toBeLessThanOrEqual(720);
+
+    counters.reset();
+    drawImageContent(
+      outCtx as never,
+      scene,
+      { x: 0, y: 0, width: 1600, height: 1000 },
+      1,
+      { env, cache: new RenderCache(), assets },
+      "stretch",
+      false,
+    );
+    expect(counters.maxCreatedWidth).toBe(1600);
   });
 });

@@ -313,7 +313,7 @@ export function TransformsGallery({ currentTilt, onApply }: TransformsGalleryPro
               </div>
 
               <span
-                className="absolute bottom-1 right-1.5 text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md backdrop-blur-sm"
+                className="absolute bottom-1 right-1.5 text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md"
                 style={{
                   background: active ? "var(--sc-accent)" : "var(--sc-surface)",
                   color: active ? "#ffffff" : "var(--sc-ink-2)",

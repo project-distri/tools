@@ -86,6 +86,8 @@ export function StageShell() {
   const [boxSize, setBoxSize] = useState({ width: 960, height: 700 });
   const [panning, setPanning] = useState(false);
   const panStart = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const panRafRef = useRef<number | null>(null);
+  const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
   const [storeBoardView, setStoreBoardView] = useState(true);
   const [playTime, setPlayTime] = useState(0);
   const playTimeRef = useRef(0);
@@ -151,18 +153,28 @@ export function StageShell() {
     }
   }, [scene.background.overlay?.id, preloadOverlayAsset]);
 
-  // Track stage container size so Fit zoom updates immediately on window or rail resize
+  // Track stage container size so Fit zoom updates immediately on window or rail resize (rAF-coalesced)
   useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    let rafId: number | null = null;
+    let nextRect: { width: number; height: number } | null = null;
     const ro = new ResizeObserver((entries) => {
       const r = entries[0]?.contentRect;
-      if (r && r.width > 0 && r.height > 0) {
-        setBoxSize({ width: r.width, height: r.height });
+      if (!r || r.width <= 0 || r.height <= 0) return;
+      nextRect = { width: r.width, height: r.height };
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (nextRect) setBoxSize(nextRect);
+        });
       }
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, []);
 
   const assets = useMemo(() => getEngineAssetResolver(), [assetsVersion]);
@@ -314,7 +326,7 @@ export function StageShell() {
         const pose = evaluateScene(displayScene, t, { assets: curAssets });
         renderScene(ctx, pose, curAssets, {
           scale: activeScale,
-          interactive: interacting,
+          interactive: true,
           cache: cacheRef.current ?? undefined,
           emptySlots: "placeholder",
         });
@@ -357,12 +369,26 @@ export function StageShell() {
     interacting,
   ]);
 
-  // Free retained offscreen cached bitmaps when StageShell unmounts
+  // Free retained offscreen cached bitmaps and any queued pan frame when StageShell unmounts
   useEffect(() => {
     return () => {
+      if (panRafRef.current !== null) cancelAnimationFrame(panRafRef.current);
       cacheRef.current?.clear();
     };
   }, []);
+
+  /** Flush any queued pan coordinates and settle pan state cleanly. */
+  const finishPan = () => {
+    if (panRafRef.current !== null) {
+      cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+    const pending = pendingPanRef.current;
+    pendingPanRef.current = null;
+    if (pending) setPan(pending.x, pending.y);
+    panStart.current = null;
+    setPanning(false);
+  };
 
   return (
     <main
@@ -387,15 +413,22 @@ export function StageShell() {
       }}
       onPointerMove={(e) => {
         if (!panStart.current) return;
-        setPan(
-          panStart.current.px + (e.clientX - panStart.current.x),
-          panStart.current.py + (e.clientY - panStart.current.y),
-        );
+        pendingPanRef.current = {
+          x: panStart.current.px + (e.clientX - panStart.current.x),
+          y: panStart.current.py + (e.clientY - panStart.current.y),
+        };
+        if (panRafRef.current === null) {
+          panRafRef.current = requestAnimationFrame(() => {
+            panRafRef.current = null;
+            const next = pendingPanRef.current;
+            pendingPanRef.current = null;
+            if (next) setPan(next.x, next.y);
+          });
+        }
       }}
-      onPointerUp={() => {
-        panStart.current = null;
-        setPanning(false);
-      }}
+      onPointerUp={finishPan}
+      onPointerCancel={finishPan}
+      onLostPointerCapture={finishPan}
     >
       {dragActive && (
         <div className="drop-veil" role="status">
@@ -407,9 +440,9 @@ export function StageShell() {
 
       {mode === "appstore" && (
         <div
-          className="pointer-events-auto absolute top-3 right-4 z-25 inline-flex items-center gap-1 rounded-xl border p-1 shadow-md backdrop-blur-md"
+          className="pointer-events-auto absolute top-3 right-4 z-25 inline-flex items-center gap-1 rounded-xl border p-1 shadow-md"
           style={{
-            background: "color-mix(in srgb, var(--sc-surface) 92%, transparent)",
+            background: "color-mix(in srgb, var(--sc-surface) 96%, transparent)",
             borderColor: "var(--sc-line-strong)",
           }}
           data-testid="appstore-view-toggle"
@@ -465,8 +498,9 @@ export function StageShell() {
             style={{
               position: "relative",
               transform: `translate(${panX}px, ${panY}px)`,
+              willChange: panning ? "transform" : undefined,
               borderRadius: `${(scene.canvas.borderRadius ?? 0) * effectiveZoom}px`,
-              boxShadow: "0 20px 60px -18px rgba(42, 20, 8, 0.25)",
+              boxShadow: interacting ? "none" : "0 8px 24px -8px rgba(42, 20, 8, 0.16)",
               lineHeight: 0,
             }}
           >

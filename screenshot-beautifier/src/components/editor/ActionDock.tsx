@@ -14,7 +14,7 @@
  * Primary Exports:
  * - `ActionDock`
  */
-import { Fragment } from "react";
+import { Fragment, memo } from "react";
 import {
   ArrowUpRight,
   CircleDot,
@@ -45,7 +45,7 @@ const DOCK_TOOLS: readonly { id: ToolId; label: string; keyHint: string; icon: R
  * Renders a visual separator after the `Select` tool and contextual Duplicate/Delete
  * buttons when `selection` is non-null.
  */
-export function ActionDock() {
+export const ActionDock = memo(function ActionDock() {
   const activeTool = useStudioStore((s) => s.activeTool);
   const setActiveTool = useStudioStore((s) => s.setActiveTool);
   const selection = useStudioStore((s) => s.selection);
@@ -109,4 +109,4 @@ export function ActionDock() {
       )}
     </div>
   );
-}
+});

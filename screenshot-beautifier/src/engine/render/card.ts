@@ -43,6 +43,8 @@ export interface CardDeps {
   assets: AssetResolver;
   /** Current physical-pixels-per-card-unit ratio (`sqrt(|det(D)|)` or `sMax` during 3D warp). */
   pixelRatio: number;
+  /** Lightweight interactive draft flag allowing fast image sampling during active drags. */
+  interactive?: boolean;
 }
 
 const UI_FONT_STACK = '"SF Pro Display", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif';
@@ -91,21 +93,21 @@ function drawHardwareCard(ctx: Ctx2D, scene: Scene, layout: SceneLayout, deps: C
   sg.fillStyle = "#09090b";
   sg.fillRect(mRect.x, mRect.y, mRect.width, mRect.height);
   const fit = scene.card.frame.screenFit ?? "cover";
-  drawImageContent(sg, scene, sRect, Math.max(deps.pixelRatio, sx), deps, fit);
+  drawImageContent(sg, scene, sRect, Math.max(deps.pixelRatio, sx), deps, fit, Boolean(deps.interactive));
 
   if (maskImg) {
     sg.save();
     sg.setTransform(1, 0, 0, 1, 0, 0);
     sg.globalCompositeOperation = "destination-in";
     sg.imageSmoothingEnabled = true;
-    sg.imageSmoothingQuality = "high";
+    sg.imageSmoothingQuality = deps.interactive ? "medium" : "high";
     sg.drawImage(maskImg.image, 0, 0, screenBufW, screenBufH);
     sg.restore();
   }
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = deps.interactive ? "medium" : "high";
   ctx.drawImage(screenCanvas, mRect.x, mRect.y, mRect.width, mRect.height);
   if (bodyImg) {
     ctx.drawImage(bodyImg.image, 0, 0, hw.size.width, hw.size.height);
@@ -201,9 +203,10 @@ export function drawCard(ctx: Ctx2D, scene: Scene, layout: SceneLayout, deps: Ca
         env: deps.env,
         cache: deps.cache,
         assets: deps.assets,
+        interactive: deps.interactive,
       });
     } else {
-      drawImageContent(ctx, scene, card.content, deps.pixelRatio, deps);
+      drawImageContent(ctx, scene, card.content, deps.pixelRatio, deps, "stretch", Boolean(deps.interactive));
     }
 
     const c = scene.content;

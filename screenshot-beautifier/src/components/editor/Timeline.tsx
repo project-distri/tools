@@ -65,9 +65,9 @@ export function StageTimeline({
 
   return (
     <div
-      className="pointer-events-auto flex items-center gap-2.5 rounded-2xl border px-3 py-1.5 shadow-lg backdrop-blur-md"
+      className="pointer-events-auto flex items-center gap-2.5 rounded-2xl border px-3 py-1.5 shadow-lg"
       style={{
-        background: "color-mix(in srgb, var(--sc-surface) 92%, transparent)",
+        background: "color-mix(in srgb, var(--sc-surface) 96%, transparent)",
         borderColor: "var(--sc-line-strong)",
       }}
       data-testid="stage-timeline"

@@ -27,7 +27,7 @@
  *   - `LeftRailContent`: Inner tab bar, scrollable inspector body, `CropModal`, and footer card.
  *   - `LeftRail`: `<aside>` structural shell wrapping `LeftRailContent`.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Crop,
   ExternalLink,
@@ -154,10 +154,23 @@ export function LeftRailContent() {
       : undefined;
   const activePalette = activeAsset?.palette ?? null;
   const shotAspect = activeAsset ? activeAsset.width / Math.max(1, activeAsset.height) : 1.6;
-  const autoLooks = generateBeautifyLooks(activePalette, shotAspect);
-  const autoPaletteSwatches = activePalette ? suggestMixed(activePalette) : suggestMixed(NEUTRAL_PALETTE);
+  const autoLooks = useMemo(
+    () => generateBeautifyLooks(activePalette, shotAspect),
+    [activePalette, shotAspect],
+  );
+  const autoPaletteSwatches = useMemo(
+    () => suggestMixed(activePalette ?? NEUTRAL_PALETTE),
+    [activePalette],
+  );
   const quickStyles = STYLE_PRESETS.slice(0, 6);
-  const filteredBgs = ALL_BACKGROUNDS.filter((b) => b.category === bgCat);
+  const filteredBgs = useMemo(
+    () => ALL_BACKGROUNDS.filter((b) => b.category === bgCat),
+    [bgCat],
+  );
+  const activeBgFillJson = useMemo(
+    () => JSON.stringify(scene.background.fill),
+    [scene.background.fill],
+  );
   const pattern = scene.background.pattern ?? DEFAULT_PATTERN;
 
   return (
@@ -1039,7 +1052,7 @@ export function LeftRailContent() {
               <SectionTray title="Matched to Your Shot">
                 <div className="grid grid-cols-6 gap-1.5">
                   {autoPaletteSwatches.map((sw, idx) => {
-                    const active = JSON.stringify(scene.background.fill) === JSON.stringify(sw.fill);
+                    const active = activeBgFillJson === JSON.stringify(sw.fill);
                     const css =
                       sw.fill.kind === "linear"
                         ? `linear-gradient(${sw.fill.angle}deg, ${sw.fill.stops.map((s) => s.color).join(", ")})`
@@ -1089,7 +1102,7 @@ export function LeftRailContent() {
 
                 <div className="grid grid-cols-4 gap-2 max-h-60 overflow-y-auto p-0.5">
                   {filteredBgs.map((bg) => {
-                    const active = JSON.stringify(scene.background.fill) === JSON.stringify(bg.fill);
+                    const active = activeBgFillJson === JSON.stringify(bg.fill);
                     return (
                       <button
                         key={bg.id}

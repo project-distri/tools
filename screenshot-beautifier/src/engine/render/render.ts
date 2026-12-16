@@ -480,6 +480,7 @@ function drawCardPass(
   }
 
   const layers = resolveShadowLayers(scene.card.shadow);
+  const activeLayers = interactive ? layers.slice(0, 1) : layers;
 
   // Photo hardware mockups have irregular PNG alpha contours (corners, islands, bands, laptop bases),
   // so cast soft shadows directly from the rendered alpha mask instead of a rectangular box path.
@@ -490,7 +491,7 @@ function drawCardPass(
       const { flat, sw, sh, margin } = flatCard(scene, layout, pxRatio, deps);
       const drawX = D[2] - margin;
       const drawY = D[5] - margin;
-      if (layers.length) {
+      if (activeLayers.length) {
         drawAlphaShadows(ctx, {
           env: deps.env,
           source: flat,
@@ -498,7 +499,7 @@ function drawCardPass(
           drawY,
           drawW: sw,
           drawH: sh,
-          layers,
+          layers: activeLayers,
           color: scene.card.shadow.color,
           unit,
           canvasWidth: W,
@@ -514,7 +515,6 @@ function drawCardPass(
 
     const { warped } = drawTiltedCard(scene, layout, D, W, H, deps, interactive);
     if (warped) {
-      const activeLayers = interactive ? layers.slice(0, 1) : layers;
       if (activeLayers.length) {
         drawAlphaShadows(ctx, {
           env: deps.env,
@@ -538,9 +538,9 @@ function drawCardPass(
     return;
   }
 
-  if (layers.length) {
+  if (activeLayers.length) {
     drawShadows(ctx, {
-      layers,
+      layers: activeLayers,
       color: scene.card.shadow.color,
       unit,
       canvasWidth: W,
@@ -556,6 +556,7 @@ function drawCardPass(
     drawCard(ctx, scene, layout, {
       ...deps,
       pixelRatio: Math.sqrt(Math.abs(D[0] * D[4] - D[1] * D[3])),
+      interactive,
     });
     ctx.restore();
   } else {

@@ -210,9 +210,9 @@ export function AppStoreBoard() {
 
                 {!sl.assetId && (
                   <span
-                    className="absolute inset-x-3 bottom-4 inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 px-2 text-[11px] font-semibold backdrop-blur-md"
+                    className="absolute inset-x-3 bottom-4 inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 px-2 text-[11px] font-semibold"
                     style={{
-                      background: "rgba(255,255,255,0.82)",
+                      background: "rgba(255,255,255,0.92)",
                       color: "#1a1411",
                     }}
                   >

@@ -112,6 +112,8 @@ export function AnnotationLayer({
   const updateAnnotation = useStudioStore((s) => s.updateAnnotation);
 
   const drag = useRef<Drag | null>(null);
+  const moveRafRef = useRef<number | null>(null);
+  const pendingMoveRef = useRef<{ p: Point; shift: boolean; alt: boolean } | null>(null);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
 
   const W = geo.layout.canvas.width * geo.zoom;
@@ -135,6 +137,35 @@ export function AnnotationLayer({
       );
     }
   };
+  const applyDragMoveRef = useRef(applyDragMove);
+  applyDragMoveRef.current = applyDragMove;
+
+  /** Coalesces annotation drag updates to one store update per animation frame. */
+  const scheduleMove = (p: Point, shift: boolean, alt: boolean) => {
+    pendingMoveRef.current = { p, shift, alt };
+    if (moveRafRef.current === null) {
+      moveRafRef.current = requestAnimationFrame(() => {
+        moveRafRef.current = null;
+        const d = drag.current;
+        const next = pendingMoveRef.current;
+        pendingMoveRef.current = null;
+        if (d && next) applyDragMoveRef.current(d, next.p, next.shift, next.alt);
+      });
+    }
+  };
+
+  /** Clean up queued drag frame and reset transient draft state on unmount. */
+  useEffect(() => {
+    return () => {
+      if (moveRafRef.current !== null) {
+        cancelAnimationFrame(moveRafRef.current);
+        moveRafRef.current = null;
+      }
+      if (drag.current?.moved) {
+        useStudioStore.getState().setInteracting(false);
+      }
+    };
+  }, []);
 
   /** Start moving or resizing an existing annotation when `activeTool === "select"`. */
   const beginHandleDrag = (e: RPE<Element>, a: Annotation, handle: Handle) => {
@@ -160,15 +191,26 @@ export function AnnotationLayer({
     const p = localPoint(e);
     // Require >=2px pointer travel before mutating state so simple clicks remain clean selections.
     if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) < 2) return;
-    d.moved = true;
-    applyDragMove(d, p, e.shiftKey, e.altKey);
+    if (!d.moved) {
+      d.moved = true;
+      useStudioStore.getState().setInteracting(true);
+    }
+    scheduleMove(p, e.shiftKey, e.altKey);
   };
 
   const onUp = (e: RPE<Element>) => {
     const d = drag.current;
     if (!d || d.pointerId !== e.pointerId) return;
+    if (moveRafRef.current !== null) {
+      cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    const pending = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (pending) applyDragMoveRef.current(d, pending.p, pending.shift, pending.alt);
     drag.current = null;
     setSnapGuides([]);
+    useStudioStore.getState().setInteracting(false);
     if (d.creating) {
       finishCreate(d, localPoint(e));
     }
@@ -263,6 +305,7 @@ export function AnnotationLayer({
     const created = useStudioStore.getState().scene.annotations.find((a) => a.id === id);
     if (!created) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    useStudioStore.getState().setInteracting(true);
     drag.current = {
       id,
       handle: activeTool === "arrow" ? "p2" : "se",
@@ -278,7 +321,7 @@ export function AnnotationLayer({
   const onCreateMove = (e: RPE<HTMLDivElement>) => {
     const d = drag.current;
     if (!d || !d.creating || d.pointerId !== e.pointerId) return;
-    applyDragMove(d, localPoint(e), e.shiftKey, e.altKey);
+    scheduleMove(localPoint(e), e.shiftKey, e.altKey);
   };
 
   const hs = 14;
@@ -293,6 +336,7 @@ export function AnnotationLayer({
           onPointerMove={onCreateMove}
           onPointerUp={onUp}
           onPointerCancel={onUp}
+          onLostPointerCapture={onUp}
           aria-hidden="true"
         />
       )}
@@ -305,6 +349,7 @@ export function AnnotationLayer({
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
+        onLostPointerCapture={onUp}
         aria-hidden="true"
       >
         {/* Snap alignment guides shown actively during move drags */}

@@ -318,13 +318,27 @@ let activeCoalesceKey: string | null = null;
 let activeCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Debounce draft persistence to IndexedDB by 350ms to avoid blocking continuous drags. */
+/** Debounce draft persistence to IndexedDB and wait until drags settle and the main thread is idle. */
 function schedulePersistDraft(scene: Scene, mode: StudioMode): void {
   if (typeof indexedDB === "undefined") return;
   if (persistTimer) clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => {
-    void set(DRAFT_STORAGE_KEY, { scene, mode, updatedAt: Date.now() }).catch(() => undefined);
-  }, 350);
+  const flush = () => {
+    if (useStudioStore.getState().interacting) {
+      persistTimer = setTimeout(flush, 250);
+      return;
+    }
+    const write = () => {
+      void set(DRAFT_STORAGE_KEY, { scene, mode, updatedAt: Date.now() }).catch(() => undefined);
+    };
+    const ric =
+      typeof window !== "undefined"
+        ? (window as unknown as { requestIdleCallback?: (cb: () => void, o?: object) => number })
+            .requestIdleCallback
+        : undefined;
+    if (ric) ric(write, { timeout: 1500 });
+    else write();
+  };
+  persistTimer = setTimeout(flush, 450);
 }
 
 /** Resolve initial theme preference from `?theme=` URL query override or `localStorage`. */

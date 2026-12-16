@@ -17,7 +17,7 @@
  *   - `ModeSwitch`: Animated pill-indicator tab switcher across all 9 studio modes.
  *   - `Header`: Top toolbar component with canvas ratio selector and export menu.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import {
   ArrowLeft,
@@ -78,7 +78,7 @@ const MODES: readonly { id: StudioMode; label: string; icon: typeof ImageIcon }[
  * Measures the active `button.on` bounds via `useLayoutEffect` and `ResizeObserver`
  * so the sliding pill tracks responsive label collapsing without layout flicker.
  */
-export function ModeSwitch() {
+export const ModeSwitch = memo(function ModeSwitch() {
   const mode = useStudioStore((s) => s.mode);
   const setMode = useStudioStore((s) => s.setMode);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -127,14 +127,22 @@ export function ModeSwitch() {
       })}
     </div>
   );
-}
+});
 
 /**
  * Top studio header bar hosting mode controls, canvas size menu, history, and export actions.
  */
-export function Header() {
+export const Header = memo(function Header() {
   const embed = isEmbedMode();
-  const scene = useStudioStore((s) => s.scene);
+  const canvasSize = useStudioStore((s) => s.scene.canvas.size);
+  const contentKind = useStudioStore((s) => s.scene.content.kind);
+  const hasContent = useStudioStore(
+    (s) =>
+      s.mode === "appstore" ||
+      s.scene.content.kind !== "image" ||
+      Boolean(s.scene.content.assetId) ||
+      (Boolean(activeLayout(s.scene)) && shownScreens(s.scene).some((sc) => Boolean(sc.assetId))),
+  );
   const theme = useStudioStore((s) => s.theme);
   const setTheme = useStudioStore((s) => s.setTheme);
   const setSceneField = useStudioStore((s) => s.setSceneField);
@@ -156,13 +164,6 @@ export function Header() {
 
   const sizeRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
-
-  // Enable export/copy when the active workspace holds renderable content or group screens
-  const hasContent =
-    mode === "appstore" ||
-    scene.content.kind !== "image" ||
-    Boolean(scene.content.assetId) ||
-    (Boolean(activeLayout(scene)) && shownScreens(scene).some((s) => Boolean(s.assetId)));
 
   // Close open header popovers on outside click
   useEffect(() => {
@@ -190,10 +191,9 @@ export function Header() {
     setBusyExport(true);
     try {
       const assets = getEngineAssetResolver();
+      const { scene, appStore } = useStudioStore.getState();
       const targetScene =
-        mode === "appstore"
-          ? slideScene(useStudioStore.getState().appStore, scene, useStudioStore.getState().appStore.activeIndex, assets)
-          : scene;
+        mode === "appstore" ? slideScene(appStore, scene, appStore.activeIndex, assets) : scene;
       const { width, height } = await copySceneToClipboard(targetScene, assets, 2);
       setCopied(true);
       pushToast(`Copied ${width} × ${height} PNG to clipboard`, "success");
@@ -212,10 +212,9 @@ export function Header() {
     setExportOpen(false);
     try {
       const assets = getEngineAssetResolver();
+      const { scene, appStore } = useStudioStore.getState();
       const targetScene =
-        mode === "appstore"
-          ? slideScene(useStudioStore.getState().appStore, scene, useStudioStore.getState().appStore.activeIndex, assets)
-          : scene;
+        mode === "appstore" ? slideScene(appStore, scene, appStore.activeIndex, assets) : scene;
       const { blob, width, height } = await exportSceneBlob(targetScene, assets, {
         format,
         scale: exportScale,
@@ -232,11 +231,12 @@ export function Header() {
 
   /** Downloads a standalone vector SVG when inspecting a `code` card scene. */
   const handleDownloadSvg = () => {
-    if (scene.content.kind !== "code") return;
+    const currentScene = useStudioStore.getState().scene;
+    if (currentScene.content.kind !== "code") return;
     setExportOpen(false);
-    const svg = exportCodeSvg(scene);
+    const svg = exportCodeSvg(currentScene);
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
-    const base = (scene.content.title || "code-snippet").replace(/\.[^.]+$/, "");
+    const base = (currentScene.content.title || "code-snippet").replace(/\.[^.]+$/, "");
     triggerBlobDownload(blob, `${base}.svg`);
     pushToast(`Exported crisp vector SVG (${base}.svg)`, "success");
   };
@@ -292,12 +292,12 @@ export function Header() {
           onClick={() => setSizeOpen((v) => !v)}
           title="Canvas aspect ratio & dimensions"
         >
-          <span>{formatSizeLabel(scene.canvas.size)}</span>
+          <span>{formatSizeLabel(canvasSize)}</span>
           <span className="mono hidden xl:inline">
-            {scene.canvas.size.kind === "fixed"
-              ? `${scene.canvas.size.width}×${scene.canvas.size.height}`
-              : scene.canvas.size.kind === "aspect"
-                ? `${scene.canvas.size.ratioW}:${scene.canvas.size.ratioH}`
+            {canvasSize.kind === "fixed"
+              ? `${canvasSize.width}×${canvasSize.height}`
+              : canvasSize.kind === "aspect"
+                ? `${canvasSize.ratioW}:${canvasSize.ratioH}`
                 : "Auto"}
           </span>
         </button>
@@ -306,8 +306,8 @@ export function Header() {
           <div className="sc-popover absolute right-0 mt-2 w-60 p-1.5" role="menu">
             {SIZE_PRESETS.map((preset) => {
               const selected =
-                (preset.size.kind === "auto" && scene.canvas.size.kind === "auto") ||
-                ("presetId" in scene.canvas.size && scene.canvas.size.presetId === preset.id);
+                (preset.size.kind === "auto" && canvasSize.kind === "auto") ||
+                ("presetId" in canvasSize && canvasSize.presetId === preset.id);
               return (
                 <button
                   key={preset.id}
@@ -484,7 +484,7 @@ export function Header() {
                   </span>
                 </button>
               ))}
-              {scene.content.kind === "code" && (
+              {contentKind === "code" && (
                 <button
                   type="button"
                   onClick={handleDownloadSvg}
@@ -501,4 +501,4 @@ export function Header() {
       </div>
     </header>
   );
-}
+});

@@ -248,9 +248,10 @@ function drawFill(
  * @param h - Full backdrop height in pixels.
  * @returns Mesh field dimensions `{ fw, fh }`, snapped to multiples of 32 (`>= 32`).
  */
-export function meshFieldSize(w: number, h: number): { fw: number; fh: number } {
+export function meshFieldSize(w: number, h: number, interactive = false): { fw: number; fh: number } {
   const long = Math.max(w, h);
-  const target = Math.min(640, Math.max(64, Math.ceil(long / 3)));
+  const maxSide = interactive ? 160 : 640;
+  const target = Math.min(maxSide, Math.max(64, Math.ceil(long / 3)));
   const s = target / Math.max(1, long);
   const snap = (v: number) => Math.max(32, Math.round((v * s) / 32) * 32);
   return { fw: snap(w), fh: snap(h) };
@@ -326,7 +327,7 @@ function drawMesh(
   h: number,
   deps: BackgroundDeps,
 ): void {
-  const { fw, fh } = meshFieldSize(w, h);
+  const { fw, fh } = meshFieldSize(w, h, Boolean(deps.interactive));
   const key = `mesh:${fw}x${fh}:${stableStringify({ base, points })}`;
   const field = deps.cache.get(key, () => {
     const canvas = deps.env.createCanvas(fw, fh);
@@ -337,7 +338,7 @@ function drawMesh(
   });
   ctx.save();
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = deps.interactive ? "medium" : "high";
   ctx.drawImage(field, 0, 0, w, h);
   ctx.restore();
 }
@@ -373,10 +374,10 @@ function drawImageFill(
   ctx.save();
   ctx.globalAlpha = fill.opacity ?? 1;
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = deps.interactive ? "medium" : "high";
 
   if (sigma > 0.5) {
-    const down = Math.max(1, Math.min(8, sigma / 3));
+    const down = Math.max(deps.interactive ? 4 : 1, Math.min(8, sigma / 3));
     const bw = Math.max(1, Math.round(dest.width / down));
     const bh = Math.max(1, Math.round(dest.height / down));
     const pad = Math.ceil((sigma / down) * 3);
