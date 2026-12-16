@@ -458,7 +458,8 @@ export function AudioAndCaptionsPanel({
                     <button
                       type="button"
                       onClick={() => onDeleteAudioRegion(reg.id)}
-                      className="text-zinc-400 hover:text-rose-400"
+                      style={{ color: "var(--rs-ink-3)" }}
+                      className="hover:text-rose-400"
                       title="Delete audio region"
                     >
                       <Trash2 size={12} />

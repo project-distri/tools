@@ -79,14 +79,14 @@ export function ByokCopilotModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
       role="dialog"
       aria-modal="true"
       aria-label="AI Timeline Copilot"
     >
       <div
-        className="w-full max-w-lg rounded-2xl border p-4 shadow-2xl space-y-3"
-        style={{ background: "var(--rs-bg-panel)", borderColor: "var(--rs-border)" }}
+        className="rs-surface w-full max-w-lg rounded-2xl p-4 space-y-3"
+        style={{ boxShadow: "var(--rs-shadow-float)" }}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -137,8 +137,8 @@ export function ByokCopilotModal({
               placeholder={`Paste ${provider} API key (session only)`}
               className="rounded-lg px-2.5 py-1.5 text-xs"
               style={{
-                background: "var(--rs-surface)",
-                color: "var(--rs-ink-1)",
+                background: "var(--rs-well)",
+                color: "var(--rs-ink)",
                 border: "1px solid var(--rs-border)",
               }}
             />
@@ -149,8 +149,8 @@ export function ByokCopilotModal({
               placeholder="Optional model override"
               className="rounded-lg px-2.5 py-1.5 text-xs"
               style={{
-                background: "var(--rs-surface)",
-                color: "var(--rs-ink-1)",
+                background: "var(--rs-well)",
+                color: "var(--rs-ink)",
                 border: "1px solid var(--rs-border)",
               }}
             />
@@ -164,8 +164,8 @@ export function ByokCopilotModal({
           placeholder='Try: "zoom 2x at 4s, set speed 1.25x, aspect 9:16, remove filler words"'
           className="w-full resize-none rounded-xl px-3 py-2 text-xs"
           style={{
-            background: "var(--rs-surface)",
-            color: "var(--rs-ink-1)",
+            background: "var(--rs-well)",
+            color: "var(--rs-ink)",
             border: "1px solid var(--rs-border)",
           }}
         />

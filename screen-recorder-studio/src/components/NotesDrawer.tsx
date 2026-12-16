@@ -66,7 +66,7 @@ export function NotesDrawer({
   return (
     <aside
       aria-label="Timestamped project notes"
-      className="rs-panel rs-squircle flex w-72 shrink-0 flex-col overflow-hidden rounded-2xl"
+      className="rs-panel rs-squircle my-2.5 mr-3 flex w-72 shrink-0 flex-col overflow-hidden rounded-[22px]"
     >
       <header
         className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2"

@@ -1,6 +1,9 @@
-/* DistriDash Screen Studio Tactile Component System
- * Matches Screenshot Beautifier's tactile elevation hierarchy with Linear / Screen Studio precision.
- */
+/* ==========================================================================
+ * DistriDash Screen Studio Tactile Component System
+ * Built on Screenshot Beautifier's Left Control Rail + Dotted Workbench Studio
+ * architecture: flush rail trays over `--rs-paper`, tactile wells & stone sliders,
+ * crisp 1px rules, CSS-3D perspective cards, and zero-flicker GPU canvas stage.
+ * ========================================================================== */
 
 html,
 body,
@@ -8,7 +11,7 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  background: var(--rs-bg);
+  background: var(--rs-paper);
   color: var(--rs-ink);
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   scrollbar-width: none;
@@ -22,24 +25,55 @@ body,
   height: 0;
 }
 
+:focus-visible {
+  outline: none;
+}
+
 @supports (corner-shape: squircle) {
   .rs-squircle {
     corner-shape: squircle;
   }
 }
 
-.rs-stage-radial {
-  background:
-    radial-gradient(ellipse 68% 54% at 52% 28%, color-mix(in srgb, var(--rs-accent) 7%, transparent), transparent 72%),
-    radial-gradient(ellipse 75% 65% at 50% 45%, var(--rs-surface-1) 0%, var(--rs-stage) 75%);
+/* ---------- Dotted Studio Stage & Paper Canvas ----------------------------- */
+.rs-studio-stage {
+  position: relative;
+  background-color: var(--rs-stage);
+  background-image: radial-gradient(var(--rs-dots) 1.2px, transparent 1.3px);
+  background-size: 18px 18px;
+  border-radius: 22px;
+  border: 1px solid var(--rs-border);
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  touch-action: none;
+}
+
+.rs-studio-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 44%,
+    rgba(255, 255, 255, 0.45) 0%,
+    transparent 72%
+  );
+}
+
+:root[data-theme="dark"] .rs-studio-stage::before {
+  background: radial-gradient(
+    ellipse at 50% 44%,
+    rgba(255, 255, 255, 0.035) 0%,
+    transparent 70%
+  );
 }
 
 .rs-stage-dots {
+  position: relative;
   background-color: var(--rs-stage);
-  background-image:
-    radial-gradient(ellipse at 50% 38%, color-mix(in srgb, var(--rs-surface) 38%, transparent) 0%, transparent 72%),
-    radial-gradient(var(--rs-dots) 1.25px, transparent 1.35px);
-  background-size: 100% 100%, 18px 18px;
+  background-image: radial-gradient(var(--rs-dots) 1.2px, transparent 1.3px);
+  background-size: 18px 18px;
 }
 
 .rs-surface {
@@ -49,8 +83,8 @@ body,
 }
 
 .rs-panel {
-  background: var(--rs-surface-1);
-  border: 0;
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-border);
   box-shadow: var(--rs-shadow-tray);
 }
 
@@ -58,40 +92,51 @@ body,
   background: var(--rs-surface);
   border-radius: 16px;
   box-shadow: var(--rs-shadow-tray);
-  padding: 12px 13px;
-  contain: layout style;
+  border: 1px solid color-mix(in srgb, var(--rs-border) 68%, transparent);
+  padding: 12px 14px;
 }
 
 .rs-well {
   background: var(--rs-well);
   box-shadow: var(--rs-shadow-well);
-  border: 0;
+  border: 1px solid color-mix(in srgb, var(--rs-border) 60%, transparent);
 }
 
-/* ---------- Header & Segmented Switchers ------------------------------- */
+/* ---------- Top Studio Header Bar (Matches Screenshot Beautifier 60px) --- */
 .rs-header-bar {
   position: sticky;
   top: 0;
   z-index: 30;
   display: flex;
-  height: 54px;
+  height: 60px;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 0 16px;
-  background: color-mix(in srgb, var(--rs-bg) 82%, var(--rs-surface));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid color-mix(in srgb, var(--rs-border) 75%, transparent);
+  background: color-mix(in srgb, var(--rs-paper) 92%, var(--rs-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--rs-border) 70%, transparent);
+}
+
+.rs-brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  box-shadow: var(--rs-shadow-candy);
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  flex: none;
 }
 
 .rs-tab-strip {
   position: relative;
   display: inline-flex;
   align-items: center;
+  gap: 2px;
   padding: 3px;
-  border-radius: 13px;
+  border-radius: 14px;
   background: var(--rs-well);
   box-shadow: var(--rs-shadow-well);
   isolation: isolate;
@@ -102,15 +147,21 @@ body,
   top: 3px;
   bottom: 3px;
   left: 0;
-  border-radius: 10px;
+  border-radius: 11px;
   background: var(--rs-surface);
-  box-shadow: var(--rs-shadow-raised);
+  box-shadow:
+    0 1px 2px rgba(9, 9, 11, 0.12),
+    inset 0 -1.5px 0 rgba(9, 9, 11, 0.06);
   transition:
-    transform 200ms var(--rs-ease-out),
-    width 200ms var(--rs-ease-out);
-  will-change: transform, width;
+    transform 190ms var(--rs-ease-out),
+    width 190ms var(--rs-ease-out);
   pointer-events: none;
   z-index: 0;
+}
+
+.rs-tab-pill.no-anim,
+.rs-seg .rs-seg-pill.no-anim {
+  transition: none;
 }
 
 .rs-tab-btn {
@@ -120,31 +171,120 @@ body,
   align-items: center;
   gap: 6px;
   height: 30px;
-  padding: 0 12px;
-  border-radius: 10px;
+  padding: 0 11px;
+  border-radius: 11px;
   border: 0;
   background: transparent;
-  color: var(--rs-ink-3);
+  color: var(--rs-ink-2);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: color 140ms ease;
+  white-space: nowrap;
+  transition: color 140ms ease, background 140ms ease;
 }
 
-.rs-tab-btn:hover {
+.rs-tab-btn:hover:not([aria-selected="true"]) {
   color: var(--rs-ink);
+  background: color-mix(in srgb, var(--rs-well-hover) 55%, transparent);
 }
 
 .rs-tab-btn[aria-selected="true"] {
   color: var(--rs-ink);
 }
 
-/* Inspector Measured Sliding Pill */
+.rs-tab-btn[aria-selected="true"] svg {
+  color: var(--rs-accent-text);
+}
+
+/* ---------- Flush Left Control Rail (Matches Screenshot Beautifier) ------ */
+.rs-left-rail {
+  display: flex;
+  flex-direction: column;
+  width: 336px;
+  flex-shrink: 0;
+  min-height: 0;
+  background: var(--rs-paper);
+  border-right: 1px solid color-mix(in srgb, var(--rs-border) 78%, transparent);
+}
+
+@media (max-width: 1279px) {
+  .rs-left-rail {
+    width: 308px;
+  }
+}
+
+.rs-left-rail-tabs {
+  padding: 12px 14px 8px;
+  flex: none;
+}
+
+.rs-left-rail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rs-left-rail-footer {
+  flex: none;
+  padding: 10px 14px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--rs-border) 78%, transparent);
+  background: color-mix(in srgb, var(--rs-paper) 92%, var(--rs-surface));
+}
+
+.rs-rail-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--rs-well);
+  box-shadow: var(--rs-shadow-well);
+}
+
+.rs-rail-nav button {
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 9px;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--rs-ink-2);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.rs-rail-nav button:hover:not(.on) {
+  color: var(--rs-ink);
+  background: color-mix(in srgb, var(--rs-well-hover) 55%, transparent);
+}
+
+.rs-rail-nav button.on {
+  background: var(--rs-surface);
+  color: var(--rs-ink);
+  box-shadow: var(--rs-shadow-raised);
+}
+
+.rs-rail-nav button.on svg {
+  color: var(--rs-accent-text);
+}
+
+/* ---------- Inspector Sliding Pill Segmented Control -------------------- */
 .rs-seg {
   display: flex;
   padding: 3px;
   gap: 2px;
-  border-radius: 11px;
+  border-radius: 10px;
   background: var(--rs-well);
   box-shadow: var(--rs-shadow-well);
   position: relative;
@@ -160,9 +300,8 @@ body,
   background: var(--rs-surface);
   box-shadow: var(--rs-shadow-raised);
   transition:
-    transform 200ms var(--rs-ease-out),
-    width 200ms var(--rs-ease-out);
-  will-change: transform, width;
+    transform 180ms var(--rs-ease-out),
+    width 180ms var(--rs-ease-out);
   pointer-events: none;
   z-index: 0;
 }
@@ -171,11 +310,11 @@ body,
   flex: 1;
   min-width: 0;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 8px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--rs-ink-3);
+  color: var(--rs-ink-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -195,13 +334,14 @@ body,
   color: var(--rs-ink);
 }
 
-/* ---------- Tactile CandySlider Fields -------------------------------- */
+/* ---------- Tactile CandySlider Fields (Exact Match) -------------------- */
 .rs-field {
   display: grid;
-  grid-template-columns: minmax(76px, auto) minmax(0, 1fr) 48px;
+  grid-template-columns: 74px minmax(0, 1fr) 46px;
   align-items: center;
   gap: 8px;
   min-height: 30px;
+  user-select: none;
 }
 
 .rs-field-label {
@@ -218,8 +358,9 @@ body,
   border-radius: 7px;
   display: grid;
   place-items: center;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--rs-ink);
   background: transparent;
@@ -235,6 +376,7 @@ body,
   position: relative;
   height: 24px;
   touch-action: none;
+  user-select: none;
   cursor: pointer;
   border-radius: 12px;
 }
@@ -265,63 +407,67 @@ body,
 
 .rs-slider .knob {
   position: absolute;
-  top: 3px;
-  width: 18px;
-  height: 18px;
-  margin-left: -9px;
+  top: 2px;
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
   border-radius: 50%;
   background: var(--rs-grad-knob);
   box-shadow: var(--rs-shadow-knob);
-  transition: transform 140ms var(--rs-ease-pop);
+  transition: scale 120ms var(--rs-ease-pop);
 }
 
 .rs-slider:hover .knob,
 .rs-slider.active .knob {
-  transform: scale(1.12);
+  scale: 1.08;
+}
+
+.rs-slider.active .knob {
+  transition: none;
 }
 
 .rs-slider .knob::after {
   content: "";
   position: absolute;
   left: 50%;
-  top: 5px;
+  top: 6px;
   width: 2px;
   height: 8px;
   margin-left: -1px;
   border-radius: 1px;
-  background: var(--rs-accent);
-  opacity: 0.72;
+  background: #a5b4fc;
 }
 
 /* ---------- Animated Switch Pill -------------------------------------- */
 .rs-switch {
   position: relative;
-  width: 38px;
-  height: 22px;
+  width: 36px;
+  height: 20px;
   border-radius: 999px;
   background: var(--rs-well);
   box-shadow: var(--rs-shadow-well);
-  border: 0;
+  border: 1px solid var(--rs-border);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 180ms var(--rs-ease-out);
+  transition: background 160ms var(--rs-ease-out), border-color 160ms ease;
 }
 
 .rs-switch[aria-checked="true"] {
   background: var(--rs-accent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 8px rgba(79, 70, 229, 0.42);
+  border-color: var(--rs-accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .rs-switch .knob {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
+  top: 1px;
+  left: 1px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--rs-grad-knob);
   box-shadow: var(--rs-shadow-knob);
-  transition: transform 180ms var(--rs-ease-pop);
+  transition: transform 160ms var(--rs-ease-pop);
 }
 
 .rs-switch[aria-checked="true"] .knob {
@@ -335,16 +481,16 @@ body,
   background: var(--rs-well);
   color: var(--rs-ink);
   border: 1px solid var(--rs-border);
-  border-radius: 8px;
-  padding: 4px 22px 4px 8px;
+  border-radius: 9px;
+  padding: 5px 24px 5px 9px;
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   background-image: linear-gradient(45deg, transparent 50%, var(--rs-ink-3) 50%),
     linear-gradient(135deg, var(--rs-ink-3) 50%, transparent 50%);
   background-position:
-    calc(100% - 12px) 50%,
-    calc(100% - 7px) 50%;
+    calc(100% - 13px) 50%,
+    calc(100% - 8px) 50%;
   background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat;
 }
@@ -354,26 +500,28 @@ body,
   color: var(--rs-ink);
 }
 
-/* ---------- Buttons ---------------------------------------------------- */
+/* ---------- Tactile Buttons & Chips ------------------------------------- */
 .rs-btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
+  height: 36px;
   background-color: var(--rs-accent);
   background-image: var(--rs-grad-candy);
   color: #ffffff;
   border: 0;
   border-radius: 10px;
-  padding: 7px 14px;
-  font-size: 12.5px;
+  padding: 0 14px 2px;
+  font-size: 13px;
   font-weight: 600;
   box-shadow: var(--rs-shadow-candy);
   cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
   transition:
-    transform 120ms var(--rs-ease-pop),
-    box-shadow 140ms var(--rs-ease-out),
-    filter 140ms ease;
+    transform 100ms var(--rs-ease-pop),
+    box-shadow 140ms var(--rs-ease-out);
 }
 
 .rs-btn-primary:hover:not(:disabled) {
@@ -381,8 +529,9 @@ body,
 }
 
 .rs-btn-primary:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: translateY(1.5px);
   box-shadow: var(--rs-shadow-candy-pressed);
+  padding-bottom: 0;
 }
 
 .rs-btn-ghost {
@@ -390,17 +539,20 @@ body,
   align-items: center;
   justify-content: center;
   gap: 6px;
+  height: 34px;
   background: var(--rs-surface);
   color: var(--rs-ink);
-  border: 0;
+  border: 1px solid color-mix(in srgb, var(--rs-border) 80%, transparent);
   border-radius: 10px;
-  padding: 6px 11px;
+  padding: 0 11px;
   font-size: 12px;
   font-weight: 600;
   box-shadow: var(--rs-shadow-raised);
   cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
   transition:
-    transform 120ms var(--rs-ease-pop),
+    transform 100ms var(--rs-ease-pop),
     box-shadow 140ms ease,
     background-color 140ms ease;
 }
@@ -414,6 +566,28 @@ body,
   box-shadow: var(--rs-shadow-pressed);
 }
 
+.rs-chip {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-border);
+  box-shadow: var(--rs-shadow-raised);
+  color: var(--rs-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: box-shadow 140ms ease, background 140ms ease;
+}
+
+.rs-chip:hover {
+  box-shadow: var(--rs-shadow-raised-hover);
+}
+
 .rs-icon-btn {
   width: 30px;
   height: 30px;
@@ -422,27 +596,20 @@ body,
   border-radius: 9px;
   border: 0;
   background: transparent;
-  color: var(--rs-ink-3);
+  color: var(--rs-ink-2);
   cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    transform 120ms var(--rs-ease-pop);
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .rs-icon-btn:hover:not(:disabled) {
-  background: var(--rs-surface-2);
+  background: var(--rs-well);
   color: var(--rs-ink);
 }
 
-.rs-icon-btn:active:not(:disabled) {
-  transform: scale(0.94);
-}
-
 .rs-icon-btn[aria-pressed="true"] {
-  background: var(--rs-accent-soft);
-  color: var(--rs-accent-text);
-  box-shadow: inset 0 0 0 1px var(--rs-accent-border);
+  background: var(--rs-ink);
+  color: var(--rs-on-ink);
+  box-shadow: var(--rs-shadow-raised);
 }
 
 /* ---------- Capture Monitor & Floating Quick Dock ---------------------- */
@@ -470,9 +637,7 @@ body,
   gap: 8px;
   padding: 5px 12px;
   border-radius: 9999px;
-  background: rgba(9, 11, 16, 0.68);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(9, 11, 16, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.15);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
   color: #ffffff;
@@ -480,51 +645,14 @@ body,
   font-weight: 500;
 }
 
-.rs-rec-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 14px;
-  border-bottom: 1px solid var(--rs-border-soft);
-}
-
-.rs-rec-row:last-child {
-  border-bottom: 0;
-}
-
-.rs-rec-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 48px;
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 9px;
-  border: 0;
-  background: var(--rs-well);
-  box-shadow: var(--rs-shadow-raised);
-  color: var(--rs-ink-3);
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 140ms ease;
-}
-
-.rs-rec-toggle[aria-pressed="true"] {
-  background: var(--rs-accent-soft);
-  box-shadow: inset 0 0 0 1px var(--rs-accent-border);
-  color: var(--rs-accent-text);
-}
-
 .rs-big-rec-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  height: 48px;
-  padding: 0 26px;
-  border-radius: 15px;
+  height: 46px;
+  padding: 0 24px;
+  border-radius: 14px;
   border: 0;
   background: var(--rs-grad-candy);
   color: #ffffff;
@@ -534,7 +662,7 @@ body,
     var(--rs-shadow-candy),
     0 0 0 4px color-mix(in srgb, var(--rs-accent) 18%, transparent);
   cursor: pointer;
-  transition: transform 140ms var(--rs-ease-pop), filter 140ms ease, box-shadow 140ms ease;
+  transition: transform 140ms var(--rs-ease-pop), box-shadow 140ms ease;
 }
 
 .rs-big-rec-btn:hover:not(:disabled) {
@@ -555,69 +683,28 @@ body,
   gap: 6px;
   padding: 6px 10px;
   border-radius: 16px;
-  background: color-mix(in srgb, var(--rs-surface) 92%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-border-strong);
   box-shadow: var(--rs-shadow-float);
 }
 
 .rs-launch-divider {
   width: 1px;
-  height: 20px;
+  height: 18px;
   margin: 0 2px;
   background: var(--rs-border-strong);
   flex-shrink: 0;
 }
 
-/* ---------- Studio Facet Tool Rail & Floating Transport Dock ----------- */
-.rs-facet-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 7px 6px;
-  border-radius: 16px;
-  background: var(--rs-surface);
-  box-shadow: var(--rs-shadow-tray);
-}
-
-.rs-facet-rail button {
-  position: relative;
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border-radius: 11px;
-  border: 0;
-  background: transparent;
-  color: var(--rs-ink-3);
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    transform 120ms var(--rs-ease-pop);
-}
-
-.rs-facet-rail button:hover {
-  background: var(--rs-well);
-  color: var(--rs-ink);
-}
-
-.rs-facet-rail button[aria-pressed="true"] {
-  background: var(--rs-accent-soft);
-  color: var(--rs-accent-text);
-  box-shadow: inset 0 0 0 1px var(--rs-accent-border);
-}
-
+/* ---------- Studio Floating Transport Dock (Matches `.sc-dock`) --------- */
 .rs-stage-dock {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 9999px;
-  background: color-mix(in srgb, var(--rs-surface) 88%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--rs-surface) 97%, transparent);
+  border: 1px solid var(--rs-border-strong);
   box-shadow: var(--rs-shadow-float);
 }
 

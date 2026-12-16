@@ -276,7 +276,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
 
               {/* Center Stage Hero & 1-Click Scenario Chips */}
               <div className="flex max-w-md flex-col items-center px-6 text-center text-white/95">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/15 bg-white/10 shadow-lg backdrop-blur-md">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/15 bg-white/10 shadow-lg">
                   <ActiveIcon size={24} className="text-indigo-300" />
                 </div>
                 <div className="mt-3.5 text-base font-bold tracking-tight">

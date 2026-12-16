@@ -189,14 +189,14 @@ export function ExportModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Export Studio Video"
     >
       <div
-        className="w-full max-w-xl rounded-2xl border p-5 shadow-2xl space-y-4"
-        style={{ background: "var(--rs-bg-panel)", borderColor: "var(--rs-border)" }}
+        className="rs-surface w-full max-w-xl rounded-2xl p-5 space-y-4"
+        style={{ boxShadow: "var(--rs-shadow-float)" }}
       >
         <div className="flex items-center justify-between">
           <div>
@@ -404,7 +404,7 @@ export function ExportModal({
               <span className="font-medium">{statusMessage || "Processing..."}</span>
               <span className="tabular-nums">{Math.round(progress * 100)}%</span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: "var(--rs-well)" }}>
               <div
                 className="h-full transition-all duration-150"
                 style={{

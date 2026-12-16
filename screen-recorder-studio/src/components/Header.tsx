@@ -55,19 +55,30 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
   const [titleDraft, setTitleDraft] = useState(projectTitle);
 
   const tabStripRef = useRef<HTMLDivElement>(null);
-  const [pill, setPill] = useState<{ left: number; width: number }>({ left: 3, width: 0 });
+  const lastTabRef = useRef<WorkspaceTab>(workspaceTab);
+  const [pill, setPill] = useState<{ left: number; width: number; anim: boolean }>({
+    left: 3,
+    width: 0,
+    anim: false,
+  });
 
   useLayoutEffect(() => {
     const root = tabStripRef.current;
     if (!root) return;
-    const measure = () => {
+    const tabChanged = lastTabRef.current !== workspaceTab;
+    lastTabRef.current = workspaceTab;
+    const measure = (animate: boolean) => {
       const activeBtn = root.querySelector<HTMLButtonElement>('button[aria-selected="true"]');
       if (activeBtn) {
-        setPill({ left: activeBtn.offsetLeft, width: activeBtn.offsetWidth });
+        setPill({
+          left: activeBtn.offsetLeft,
+          width: activeBtn.offsetWidth,
+          anim: animate,
+        });
       }
     };
-    measure();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    measure(tabChanged);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure(false)) : null;
     ro?.observe(root);
     return () => ro?.disconnect();
   }, [workspaceTab]);
@@ -104,14 +115,8 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
           </a>
         )}
 
-        <div className="flex shrink-0 items-center gap-2">
-          <div
-            className="rs-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-lg shadow-xs"
-            style={{
-              background: "linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #7c3aed 100%)",
-            }}
-            aria-hidden="true"
-          >
+        <div className="flex shrink-0 items-center gap-2.5">
+          <div className="rs-brand-mark rs-squircle" aria-hidden="true">
             <svg viewBox="0 0 32 32" className="h-4.5 w-4.5">
               <rect
                 x="4.5"
@@ -127,16 +132,16 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
               <path d="M18.5 12.2L24 16L18.5 19.8Z" fill="#ffffff" />
             </svg>
           </div>
-          <span className="text-[13.5px] font-bold tracking-tight">Screen Studio</span>
+          <span className="text-[15px] font-extrabold tracking-tight">Screen Studio</span>
           <a
             href="https://distridash.com/?utm_source=tools&utm_medium=free_tool&utm_campaign=screen_recorder_studio"
             target="_blank"
             rel="noopener noreferrer"
             data-embed-hide
-            className="hidden sm:inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition hover:opacity-85"
+            className="hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition hover:opacity-85"
             style={{
-              borderColor: "var(--rs-border-strong)",
               background: "var(--rs-well)",
+              border: "1px solid var(--rs-border)",
               color: "var(--rs-ink-2)",
             }}
           >
@@ -201,7 +206,7 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
       >
         {pill.width > 0 && (
           <span
-            className="rs-tab-pill"
+            className={`rs-tab-pill${pill.anim ? "" : " no-anim"}`}
             aria-hidden="true"
             style={{ width: pill.width, transform: `translateX(${pill.left}px)` }}
           />

@@ -369,14 +369,18 @@ export function StageCompositorView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Trigger coalesced / scrub-throttled renders on any parameter change
+  // Sync continuous vs idle render loop state only when playback transitions
   useEffect(() => {
     const loop = loopRef.current;
     if (!loop) return;
     loop.setState(playing, typeof document !== "undefined" ? document.hidden : false);
-    if (!playing) {
-      loop.requestRender({ immediateScrub: true });
-    }
+  }, [playing]);
+
+  // Trigger coalesced / scrub-throttled renders on any paused parameter change
+  useEffect(() => {
+    const loop = loopRef.current;
+    if (!loop || playing) return;
+    loop.requestRender({ immediateScrub: true });
   }, [playheadMs, playing, appearance, sampledZoom, sampledCursor, masks, captionCues]);
 
   const cardQuad = useMemo(() => {

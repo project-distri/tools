@@ -1,47 +1,50 @@
-/* DistriDash Screen Studio Design Tokens
- * Harmonized with DistriDash Screenshot Beautifier's tactile depth system:
- * Crisp Zinc + Indigo (Light) & Obsidian Zinc + Luminous Indigo (Dark),
- * layered trays, recessed wells, candy gradients, and tactile motion curves.
- */
+/* ==========================================================================
+ * DistriDash Screen Studio Design Tokens
+ * Exact Crisp Zinc + Indigo (Light) and Obsidian Zinc (Dark) surface & shadow
+ * system harmonized with DistriDash Screenshot Beautifier.
+ * ========================================================================== */
 
 :root:root {
   color-scheme: light;
 
-  /* Canvas & Surfaces */
-  --rs-bg: #eef1f6;
-  --rs-stage: #e7ebf2;
+  /* Surfaces & Neutrals (Light: Crisp Zinc & Indigo) */
+  --rs-paper: #fafafa;
+  --rs-bg: #fafafa;
+  --rs-stage: #f1f2f5;
   --rs-surface: #ffffff;
-  --rs-surface-1: #f8fafc;
-  --rs-surface-2: #eff2f8;
-  --rs-surface-3: #e3e7f0;
-  --rs-well: #edeff5;
-  --rs-well-hover: #e2e6f0;
+  --rs-surface-1: #fafafa;
+  --rs-surface-2: #f4f4f5;
+  --rs-surface-3: #e4e4e7;
+  --rs-well: #f4f4f5;
+  --rs-well-hover: #e4e4e7;
 
   /* Hairlines & Rules */
-  --rs-border: #dde2ec;
-  --rs-border-soft: #e7ebf3;
-  --rs-border-strong: #c6cddc;
-  --rs-dots: rgba(71, 85, 105, 0.16);
+  --rs-border: #e4e4e7;
+  --rs-border-soft: #ededf0;
+  --rs-border-strong: #d4d4d8;
+  --rs-dots: rgba(113, 113, 122, 0.16);
 
-  /* Foreground Hierarchy */
+  /* Typography Ink */
   --rs-ink: #09090b;
-  --rs-ink-2: #3f3f46;
+  --rs-ink-2: #52525b;
   --rs-ink-3: #71717a;
+  --rs-ink-4: #a1a1aa;
+  --rs-on-ink: #ffffff;
 
   /* DistriDash Indigo Accent & Candy Gradients */
   --rs-accent: #4f46e5;
   --rs-accent-hover: #4338ca;
-  --rs-accent-soft: rgba(79, 70, 229, 0.1);
-  --rs-accent-border: rgba(79, 70, 229, 0.28);
+  --rs-accent-soft: #eef2ff;
+  --rs-accent-border: rgba(79, 70, 229, 0.3);
   --rs-accent-text: #4338ca;
   --rs-grad-candy: linear-gradient(180deg, #6366f1 0%, #4f46e5 55%, #4338ca 100%);
   --rs-grad-candy-hover: linear-gradient(180deg, #818cf8 0%, #6366f1 55%, #4f46e5 100%);
-  --rs-grad-fill: linear-gradient(90deg, #818cf8 0%, #4f46e5 100%);
   --rs-grad-knob: linear-gradient(180deg, #ffffff 0%, #f4f4f5 100%);
+  --rs-grad-fill: linear-gradient(90deg, #818cf8 0%, #4f46e5 100%);
 
   /* Timeline Semantic Candy Tokens */
   --rs-playhead: #4f46e5;
-  --rs-playhead-glow: rgba(79, 70, 229, 0.52);
+  --rs-playhead-glow: rgba(79, 70, 229, 0.45);
   --rs-clip: #6366f1;
   --rs-zoom: #0ea5e9;
   --rs-mask: #f59e0b;
@@ -49,125 +52,128 @@
   --rs-caption-track: #10b981;
   --rs-candy-glow: 14%;
 
-  --rs-danger: #ef4444;
-  --rs-danger-soft: rgba(239, 68, 68, 0.12);
-  --rs-success: #10b981;
-  --rs-success-soft: rgba(16, 185, 129, 0.12);
-  --rs-warn: #f59e0b;
-  --rs-warn-soft: rgba(245, 158, 11, 0.14);
+  --rs-danger: #dc2626;
+  --rs-danger-soft: #fee2e2;
+  --rs-success: #047857;
+  --rs-success-soft: #d1fae5;
+  --rs-warn: #b45309;
+  --rs-warn-soft: #fef3c7;
 
-  /* Tactile Elevations & Motion */
-  --rs-shadow-well: inset 0 1px 2px rgba(9, 9, 11, 0.08), inset 0 0 0 1px rgba(9, 9, 11, 0.04);
+  /* Tactile Elevations & Motion (Light) */
   --rs-shadow-tray:
-    0 0 0 1px rgba(9, 9, 11, 0.05),
-    0 2px 6px rgba(9, 9, 11, 0.04),
-    0 12px 28px -12px rgba(9, 9, 11, 0.09);
+    0 1px 2px rgba(9, 9, 11, 0.04),
+    0 6px 20px -10px rgba(9, 9, 11, 0.08);
   --rs-shadow-raised:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 1px 2px rgba(9, 9, 11, 0.07),
-    0 0 0 1px rgba(9, 9, 11, 0.06);
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(9, 9, 11, 0.06);
   --rs-shadow-raised-hover:
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 3px 8px rgba(9, 9, 11, 0.1),
-    0 0 0 1px rgba(9, 9, 11, 0.09);
-  --rs-shadow-pressed: inset 0 1.5px 3px rgba(9, 9, 11, 0.12), 0 0 0 1px rgba(9, 9, 11, 0.06);
-  --rs-shadow-float: 0 16px 38px -12px rgba(9, 9, 11, 0.22), 0 0 0 1px rgba(9, 9, 11, 0.07);
+    0 3px 10px -3px rgba(9, 9, 11, 0.12);
+  --rs-shadow-pressed: inset 0 1px 2px rgba(9, 9, 11, 0.1);
+  --rs-shadow-well: inset 0 1px 2px rgba(9, 9, 11, 0.05);
+  --rs-shadow-float:
+    0 4px 12px rgba(9, 9, 11, 0.08),
+    0 18px 40px -12px rgba(9, 9, 11, 0.18);
   --rs-shadow-candy:
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
-    inset 0 -2px 0 rgba(49, 46, 129, 0.35),
-    0 4px 14px -3px rgba(79, 70, 229, 0.48);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 12px -4px rgba(79, 70, 229, 0.45);
   --rs-shadow-candy-pressed:
-    inset 0 2px 4px rgba(49, 46, 129, 0.45),
-    0 1px 2px rgba(79, 70, 229, 0.25);
+    inset 0 2px 4px rgba(30, 27, 75, 0.25),
+    0 2px 6px -3px rgba(79, 70, 229, 0.4);
   --rs-shadow-knob:
-    0 1px 3px rgba(9, 9, 11, 0.28),
-    0 0 0 1px rgba(9, 9, 11, 0.08);
-  --rs-focus-ring: 0 0 0 2px var(--rs-surface), 0 0 0 4px rgba(99, 102, 241, 0.65);
+    0 0 0 1px rgba(9, 9, 11, 0.08),
+    0 2px 5px rgba(9, 9, 11, 0.18);
+  --rs-shadow-card-sm:
+    0 2px 6px rgba(9, 9, 11, 0.1),
+    0 1px 2px rgba(9, 9, 11, 0.06);
+  --rs-focus-ring: 0 0 0 2px var(--rs-paper), 0 0 0 4px var(--rs-accent);
 
-  --rs-ease-out: cubic-bezier(0.2, 0.85, 0.3, 1);
+  --rs-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --rs-ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 :root[data-theme="dark"]:root {
   color-scheme: dark;
 
-  /* Canvas & Surfaces */
+  /* Surfaces & Neutrals (Dark: Obsidian Zinc matching Screenshot Beautifier) */
+  --rs-paper: #09090b;
   --rs-bg: #09090b;
-  --rs-stage: #0d0e13;
-  --rs-surface: #15171e;
-  --rs-surface-1: #181a22;
-  --rs-surface-2: #20232e;
-  --rs-surface-3: #2a2d3a;
-  --rs-well: #101218;
-  --rs-well-hover: #1d202b;
+  --rs-stage: #0f0f13;
+  --rs-surface: #131316;
+  --rs-surface-1: #131316;
+  --rs-surface-2: #1c1c21;
+  --rs-surface-3: #27272a;
+  --rs-well: #1c1c21;
+  --rs-well-hover: #27272a;
 
   /* Hairlines & Rules */
-  --rs-border: #252836;
-  --rs-border-soft: #1d202b;
-  --rs-border-strong: #373c4f;
-  --rs-dots: rgba(255, 255, 255, 0.06);
+  --rs-border: #27272a;
+  --rs-border-soft: rgba(39, 39, 42, 0.72);
+  --rs-border-strong: #3f3f46;
+  --rs-dots: rgba(255, 255, 255, 0.08);
 
-  /* Foreground Hierarchy */
+  /* Typography Ink */
   --rs-ink: #fafafa;
-  --rs-ink-2: #b9becd;
-  --rs-ink-3: #767c92;
+  --rs-ink-2: #a1a1aa;
+  --rs-ink-3: #71717a;
+  --rs-ink-4: #52525b;
+  --rs-on-ink: #09090b;
 
-  /* DistriDash Indigo Accent */
+  /* DistriDash Indigo Accent & Candy Gradients */
   --rs-accent: #6366f1;
   --rs-accent-hover: #818cf8;
-  --rs-accent-soft: rgba(99, 102, 241, 0.17);
-  --rs-accent-border: rgba(129, 140, 248, 0.36);
+  --rs-accent-soft: rgba(99, 102, 241, 0.16);
+  --rs-accent-border: rgba(129, 140, 248, 0.42);
   --rs-accent-text: #a5b4fc;
-  --rs-grad-candy: linear-gradient(180deg, #818cf8 0%, #6366f1 55%, #4f46e5 100%);
-  --rs-grad-candy-hover: linear-gradient(180deg, #a5b4fc 0%, #818cf8 55%, #6366f1 100%);
-  --rs-grad-fill: linear-gradient(90deg, #6366f1 0%, #a5b4fc 100%);
-  --rs-grad-knob: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+  --rs-grad-candy: linear-gradient(180deg, #6366f1 0%, #4f46e5 55%, #4338ca 100%);
+  --rs-grad-candy-hover: linear-gradient(180deg, #818cf8 0%, #6366f1 55%, #4f46e5 100%);
+  --rs-grad-knob: linear-gradient(180deg, #fafafa 0%, #e4e4e7 100%);
+  --rs-grad-fill: linear-gradient(90deg, #818cf8 0%, #6366f1 100%);
 
   /* Timeline Semantic Candy Tokens */
   --rs-playhead: #818cf8;
-  --rs-playhead-glow: rgba(129, 140, 248, 0.65);
+  --rs-playhead-glow: rgba(129, 140, 248, 0.6);
   --rs-clip: #6366f1;
   --rs-zoom: #38bdf8;
   --rs-mask: #fbbf24;
   --rs-audio-track: #f472b6;
   --rs-caption-track: #34d399;
-  --rs-candy-glow: 26%;
+  --rs-candy-glow: 24%;
 
-  --rs-danger: #ef4444;
-  --rs-danger-soft: rgba(239, 68, 68, 0.16);
+  --rs-danger: #f87171;
+  --rs-danger-soft: rgba(248, 113, 113, 0.14);
   --rs-success: #10b981;
-  --rs-success-soft: rgba(16, 185, 129, 0.16);
+  --rs-success-soft: rgba(16, 185, 129, 0.14);
   --rs-warn: #f59e0b;
-  --rs-warn-soft: rgba(245, 158, 11, 0.16);
+  --rs-warn-soft: rgba(245, 158, 11, 0.14);
 
-  /* Tactile Elevations */
-  --rs-shadow-well: inset 0 1px 2px rgba(0, 0, 0, 0.52), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  /* Tactile Elevations & Motion (Dark) */
   --rs-shadow-tray:
-    inset 0 1px 0 rgba(255, 255, 255, 0.055),
-    0 0 0 1px rgba(255, 255, 255, 0.065),
-    0 14px 32px -14px rgba(0, 0, 0, 0.68);
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 10px 28px -12px rgba(0, 0, 0, 0.55);
   --rs-shadow-raised:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 1px 2px rgba(0, 0, 0, 0.42),
-    0 0 0 1px rgba(255, 255, 255, 0.07);
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.35);
   --rs-shadow-raised-hover:
-    inset 0 1px 0 rgba(255, 255, 255, 0.11),
-    0 4px 12px rgba(0, 0, 0, 0.52),
-    0 0 0 1px rgba(255, 255, 255, 0.12);
-  --rs-shadow-pressed: inset 0 2px 4px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
-  --rs-shadow-float:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 22px 48px -12px rgba(0, 0, 0, 0.78),
-    0 0 0 1px rgba(255, 255, 255, 0.08);
+    0 4px 10px -2px rgba(0, 0, 0, 0.45);
+  --rs-shadow-pressed: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+  --rs-shadow-well: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  --rs-shadow-float:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    0 18px 44px -12px rgba(0, 0, 0, 0.65);
   --rs-shadow-candy:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    inset 0 -2px 0 rgba(30, 27, 75, 0.55),
-    0 6px 20px -4px rgba(99, 102, 241, 0.56);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 14px -4px rgba(99, 102, 241, 0.52);
   --rs-shadow-candy-pressed:
-    inset 0 2px 4px rgba(30, 27, 75, 0.6),
-    0 1px 2px rgba(99, 102, 241, 0.3);
+    inset 0 2px 4px rgba(30, 27, 75, 0.45),
+    0 2px 6px -3px rgba(99, 102, 241, 0.35);
   --rs-shadow-knob:
-    0 1px 4px rgba(0, 0, 0, 0.55),
-    0 0 0 1px rgba(255, 255, 255, 0.16);
-  --rs-focus-ring: 0 0 0 2px var(--rs-bg), 0 0 0 4px rgba(129, 140, 248, 0.72);
+    0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 2px 6px rgba(0, 0, 0, 0.5);
+  --rs-shadow-card-sm:
+    0 2px 8px rgba(0, 0, 0, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.3);
+  --rs-focus-ring: 0 0 0 2px var(--rs-paper), 0 0 0 4px var(--rs-accent);
 }

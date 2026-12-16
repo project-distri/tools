@@ -23,7 +23,6 @@ import {
   Settings,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
   Trash2,
   Volume2,
   Wand2,
@@ -68,7 +67,6 @@ import {
   InspectorCard,
   SegmentedPill,
   TactileSlider,
-  TactileSwitch,
 } from "./ui/StudioControls";
 
 const RAIL_SECTIONS: readonly {
@@ -112,8 +110,6 @@ export function StudioWorkspacePreview() {
 
   const inspectorSection = useShellStore((s) => s.inspectorSection);
   const setInspectorSection = useShellStore((s) => s.setInspectorSection);
-  const advancedSections = useShellStore((s) => s.advancedSections);
-  const toggleAdvancedSection = useShellStore((s) => s.toggleAdvancedSection);
   const timelineExpanded = useShellStore((s) => s.timelineExpanded);
   const toggleTimelineExpanded = useShellStore((s) => s.toggleTimelineExpanded);
   const timelineZoomLevel = useShellStore((s) => s.timelineZoomLevel);
@@ -272,8 +268,11 @@ export function StudioWorkspacePreview() {
     ]
   );
 
-  const sampledZoom = zoomTimeline.sample(playheadMs);
-  const sampledCursor = cursorTimeline.sample(playheadMs);
+  const sampledZoom = useMemo(() => zoomTimeline.sample(playheadMs), [zoomTimeline, playheadMs]);
+  const sampledCursor = useMemo(
+    () => cursorTimeline.sample(playheadMs),
+    [cursorTimeline, playheadMs]
+  );
   const selectedZoom = zooms.find((z) => z.id === selectedZoomId) ?? null;
 
   const zoomCurvePath = useMemo(() => {
@@ -337,8 +336,6 @@ export function StudioWorkspacePreview() {
     );
   };
 
-  const advanced = Boolean(advancedSections[inspectorSection]);
-  const activeMeta = RAIL_SECTIONS.find((s) => s.id === inspectorSection) ?? RAIL_SECTIONS[0]!;
   const screenAsset =
     project.assets.find((a) => a.kind === "screen" || a.kind === "mixed") ?? null;
   const webcamAsset = project.assets.find((a) => a.kind === "webcam") ?? null;
@@ -376,7 +373,10 @@ export function StudioWorkspacePreview() {
   };
 
   return (
-    <div className="rs-stage-radial flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      className="flex min-h-0 flex-1 overflow-hidden"
+      style={{ background: "var(--rs-paper)" }}
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -388,76 +388,34 @@ export function StudioWorkspacePreview() {
         }}
       />
 
-      <div className="flex min-h-0 flex-1 gap-2.5 px-2.5 pt-3 sm:px-4">
-        {/* Left Vertical Tool Rail */}
-        <nav aria-label="Editor tools" className="rs-facet-rail self-start">
-          {RAIL_SECTIONS.map((item) => {
-            const Icon = item.icon;
-            const on = inspectorSection === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={on}
-                onClick={() => setInspectorSection(item.id)}
-                title={item.label}
-                aria-label={item.label}
-              >
-                <Icon size={17} />
-              </button>
-            );
-          })}
-          <span className="my-1 h-px w-6" style={{ background: "var(--rs-border)" }} />
-          <button
-            type="button"
-            title="AI Timeline Copilot (Zero-Key or BYOK)"
-            aria-label="AI Timeline Copilot"
-            onClick={() => setByokOpen(true)}
-          >
-            <Bot size={16} />
-          </button>
-          <button
-            type="button"
-            title="Scene Looks & Presets"
-            aria-label="Scene Looks"
-            onClick={() => setInspectorSection("scene")}
-          >
-            <SlidersHorizontal size={16} />
-          </button>
-          <button
-            type="button"
-            title="PWA & Engine Capabilities"
-            aria-label="PWA & Engine Capabilities"
-            onClick={() => setPwaModalOpen(true)}
-          >
-            <Settings size={16} />
-          </button>
-        </nav>
+      {/* Flush Left Control Rail matching Screenshot Beautifier */}
+      <aside className="rs-left-rail hidden md:flex" aria-label="Studio Controls">
+        <div className="rs-left-rail-tabs">
+          <nav className="rs-rail-nav" role="tablist" aria-label="Studio inspector tabs">
+            {RAIL_SECTIONS.map((item) => {
+              const Icon = item.icon;
+              const on = inspectorSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  className={on ? "on" : undefined}
+                  onClick={() => setInspectorSection(item.id)}
+                >
+                  <Icon size={12.5} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
 
-        {/* Docked Rounded Inspector Drawer */}
-        <aside className="rs-panel rs-squircle hidden w-[304px] shrink-0 flex-col overflow-hidden rounded-2xl md:flex xl:w-[322px]">
-          <header
-            className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b px-4 py-2"
-            style={{ borderColor: "var(--rs-border-soft)" }}
-          >
-            <h2 className="text-[13px] font-bold tracking-tight">{activeMeta.label}</h2>
-            <div className="flex items-center gap-2">
-              <span className="text-[10.5px] font-medium" style={{ color: "var(--rs-ink-3)" }}>
-                Pro
-              </span>
-              <TactileSwitch
-                label=""
-                checked={advanced}
-                onChange={() => toggleAdvancedSection(inspectorSection)}
-              />
-            </div>
-          </header>
-
-          <div className="flex-1 space-y-2.5 overflow-y-auto p-3 text-xs">
+        <div className="rs-left-rail-scroll text-xs">
             {inspectorSection === "scene" && (
               <SceneCanvasInspector
                 appearance={project.timeline.appearance}
-                advanced={advanced}
                 backendKind={backendKind}
                 onSetAspectRatio={setProjectAspectRatio}
                 onPatchAppearance={patchAppearance}
@@ -695,7 +653,6 @@ export function StudioWorkspacePreview() {
             {inspectorSection === "webcam" && (
               <CameraEffectsControls
                 appearance={project.timeline.appearance}
-                advanced={advanced}
                 effectStatus={webcamEffectStatus}
                 onPatchAppearance={patchAppearance}
               />
@@ -765,61 +722,68 @@ export function StudioWorkspacePreview() {
               />
             )}
 
-            <button
-              type="button"
-              className="rs-btn-primary mt-1 w-full"
-              onClick={() => setExportOpen(true)}
-            >
-              <Download size={14} />
-              <span>Export MP4 / WebM / GIF</span>
-            </button>
-          </div>
-
-          <DistriDashBridge variant="rail" />
-        </aside>
-
-        {/* Center Workbench Viewport */}
-        <div className="rs-stage-dots rs-panel rs-squircle flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
-          <div
-            className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-4 text-xs backdrop-blur-md"
-            style={{
-              borderColor: "var(--rs-border-soft)",
-              background: "color-mix(in srgb, var(--rs-surface) 72%, transparent)",
-            }}
+          <button
+            type="button"
+            className="rs-btn-primary mt-1 w-full"
+            onClick={() => setExportOpen(true)}
           >
-            <div className="flex items-center gap-2">
-              <span className="font-bold tracking-tight">Stage Canvas</span>
+            <Download size={14} />
+            <span>Export MP4 / WebM / GIF</span>
+          </button>
+        </div>
+
+        <div className="rs-left-rail-footer">
+          <DistriDashBridge variant="rail" />
+        </div>
+      </aside>
+
+      {/* Right Workbench: Dotted Stage + Floating Dock + Docked NLE Timeline */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="rs-studio-stage mx-3 mt-2.5 flex min-h-0 flex-1 flex-col">
+          {/* Subtle Floating HUD Overlay Pills (Aspect + Focus Hint + Utility Chips) */}
+          <div className="pointer-events-none relative z-10 flex items-center justify-between gap-2 px-3.5 pt-3">
+            <div className="pointer-events-auto flex items-center gap-1.5">
               <span
-                className="rs-well rounded-md px-2 py-0.5 text-[10.5px] font-semibold tabular-nums"
-                style={{ color: "var(--rs-ink-2)" }}
+                className="rs-chip cursor-default tabular-nums"
+                title={`Active compositor backend: ${backendKind.toUpperCase()}`}
               >
                 {aspectRatio}
               </span>
               {selectedZoom && (
                 <span
-                  className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                  className="rounded-full px-2.5 py-1 text-[11px] font-semibold"
                   style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
                 >
-                  Click canvas to set focus
+                  Click stage to set zoom focus
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5">
+
+            <div className="pointer-events-auto flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setByokOpen(true)}
-                className="rs-btn-ghost py-1 text-[11px]"
+                className="rs-chip"
               >
-                <Bot size={12.5} />
+                <Bot size={12.5} style={{ color: "var(--rs-accent-text)" }} />
                 <span className="hidden sm:inline">AI Copilot</span>
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="rs-btn-ghost py-1 text-[11px]"
+                className="rs-chip"
               >
                 <FolderOpen size={12.5} />
                 <span>Import Video</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPwaModalOpen(true)}
+                className="rs-chip"
+                title="PWA & Engine Capabilities"
+                aria-label="PWA & Engine Capabilities"
+              >
+                <Settings size={12.5} />
               </button>
             </div>
           </div>
@@ -861,8 +825,8 @@ export function StudioWorkspacePreview() {
             onWebcamEffectStatusChange={setWebcamEffectStatus}
           />
 
-          {/* Floating Frosted Transport & Stage Dock */}
-          <div className="flex shrink-0 items-center justify-center px-3 pb-3 pt-1">
+          {/* Floating Stage Action & Transport Dock */}
+          <div className="relative z-10 flex shrink-0 items-center justify-center px-3 pb-3 pt-1">
             <div className="rs-stage-dock">
               <button
                 type="button"
@@ -966,68 +930,68 @@ export function StudioWorkspacePreview() {
           </div>
         </div>
 
-        {/* Optional Right Notes Drawer */}
-        <NotesDrawer
-          open={notesOpen}
-          notes={project.timeline.notes}
+        {/* Multi-Track NLE Timeline + Audio Waveforms */}
+        <TimelinePanel
+          totalDurationMs={totalDurationMs}
           playheadMs={playheadMs}
-          onClose={() => setNotesOpen(false)}
-          onJumpToTimestamp={(ms) => setPlayheadMs(ms)}
-          onSaveNote={addOrUpdateNote}
-          onDeleteNote={deleteNote}
-          onNotify={(m) => pushToast(m, "success")}
+          onSeekPlayhead={setPlayheadMs}
+          timelineExpanded={timelineExpanded}
+          onToggleExpanded={toggleTimelineExpanded}
+          timelineZoomLevel={timelineZoomLevel}
+          onChangeTimelineZoom={setTimelineZoomLevel}
+          clips={clips}
+          zooms={zooms}
+          masks={masks}
+          audioRegions={project.timeline.audioRegions}
+          captionCues={project.timeline.captionCues}
+          assets={project.assets}
+          selectedClipId={selectedClipId}
+          selectedZoomId={selectedZoomId}
+          selectedMaskId={selectedMaskId}
+          notesCount={project.timeline.notes.length}
+          notesOpen={notesOpen}
+          onToggleNotes={() => setNotesOpen((o) => !o)}
+          onSelectClip={(id) => selectRegion({ selectedClipId: id })}
+          onSelectZoom={(id) => {
+            selectRegion({ selectedZoomId: id });
+            setInspectorSection("zoom");
+          }}
+          onSelectMask={(id) => {
+            selectRegion({ selectedMaskId: id });
+            setInspectorSection("masks");
+          }}
+          onUpdateZoomSpan={(id, startMs, endMs, coalesce) =>
+            updateZoomRegion(id, { startMs, endMs }, { coalesce })
+          }
+          onUpdateMaskSpan={(id, startMs, endMs, coalesce) =>
+            commitTimelineEdit(
+              (draft) => {
+                const m = draft.maskRegions.find((item) => item.id === id);
+                if (m) {
+                  m.startMs = startMs;
+                  m.endMs = endMs;
+                }
+              },
+              { coalesce }
+            )
+          }
+          onCycleClipSpeed={(id) => {
+            const clip = clips.find((c) => c.id === id);
+            if (clip) setClipSpeed(id, nextClipSpeed(clip.speed));
+          }}
         />
       </div>
 
-      {/* Multi-Track NLE Timeline + Audio Waveforms */}
-      <TimelinePanel
-        totalDurationMs={totalDurationMs}
+      {/* Optional Right Notes Drawer */}
+      <NotesDrawer
+        open={notesOpen}
+        notes={project.timeline.notes}
         playheadMs={playheadMs}
-        onSeekPlayhead={setPlayheadMs}
-        timelineExpanded={timelineExpanded}
-        onToggleExpanded={toggleTimelineExpanded}
-        timelineZoomLevel={timelineZoomLevel}
-        onChangeTimelineZoom={setTimelineZoomLevel}
-        clips={clips}
-        zooms={zooms}
-        masks={masks}
-        audioRegions={project.timeline.audioRegions}
-        captionCues={project.timeline.captionCues}
-        assets={project.assets}
-        selectedClipId={selectedClipId}
-        selectedZoomId={selectedZoomId}
-        selectedMaskId={selectedMaskId}
-        notesCount={project.timeline.notes.length}
-        notesOpen={notesOpen}
-        onToggleNotes={() => setNotesOpen((o) => !o)}
-        onSelectClip={(id) => selectRegion({ selectedClipId: id })}
-        onSelectZoom={(id) => {
-          selectRegion({ selectedZoomId: id });
-          setInspectorSection("zoom");
-        }}
-        onSelectMask={(id) => {
-          selectRegion({ selectedMaskId: id });
-          setInspectorSection("masks");
-        }}
-        onUpdateZoomSpan={(id, startMs, endMs, coalesce) =>
-          updateZoomRegion(id, { startMs, endMs }, { coalesce })
-        }
-        onUpdateMaskSpan={(id, startMs, endMs, coalesce) =>
-          commitTimelineEdit(
-            (draft) => {
-              const m = draft.maskRegions.find((item) => item.id === id);
-              if (m) {
-                m.startMs = startMs;
-                m.endMs = endMs;
-              }
-            },
-            { coalesce }
-          )
-        }
-        onCycleClipSpeed={(id) => {
-          const clip = clips.find((c) => c.id === id);
-          if (clip) setClipSpeed(id, nextClipSpeed(clip.speed));
-        }}
+        onClose={() => setNotesOpen(false)}
+        onJumpToTimestamp={(ms) => setPlayheadMs(ms)}
+        onSaveNote={addOrUpdateNote}
+        onDeleteNote={deleteNote}
+        onNotify={(m) => pushToast(m, "success")}
       />
 
       <ExportModal

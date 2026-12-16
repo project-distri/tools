@@ -167,7 +167,7 @@ export function TimelinePanel({
 
   return (
     <div
-      className="relative shrink-0 px-2.5 pb-2.5 pt-2 transition-[height] duration-200 sm:px-4"
+      className="relative shrink-0 px-3 pb-3 pt-2.5"
       style={{ height: timelineExpanded ? "40%" : "220px" }}
     >
       <button
@@ -180,7 +180,7 @@ export function TimelinePanel({
         {timelineExpanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
       </button>
 
-      <div className="rs-panel rs-squircle flex h-full flex-col justify-between overflow-hidden rounded-2xl px-3.5 py-2.5">
+      <div className="rs-panel rs-squircle flex h-full flex-col justify-between overflow-hidden rounded-[18px] px-3.5 py-2.5">
         {/* Scrollable & Scrubbable Multi-Track Viewport */}
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
           <div className="flex items-stretch gap-2">
@@ -353,7 +353,7 @@ export function TimelinePanel({
                   type="button"
                   onClick={() => onChangeTimelineZoom(Math.max(10, timelineZoomLevel - 15))}
                   aria-label="Zoom out timeline"
-                  className="flex h-4 w-4 items-center justify-center rounded transition hover:bg-white/10"
+                  className="rs-icon-btn h-5 w-5"
                   style={{ color: "var(--rs-ink-2)" }}
                 >
                   <ZoomOut size={11} />
@@ -389,12 +389,13 @@ export function TimelinePanel({
                     }
                   }}
                 >
+                  <div className="track" />
                   <div
-                    className="rs-slider-fill"
+                    className="fill"
                     style={{ width: `${Math.max(0, Math.min(100, ((timelineZoomLevel - 10) / 90) * 100))}%` }}
                   />
                   <div
-                    className="rs-slider-knob"
+                    className="knob"
                     style={{ left: `${Math.max(0, Math.min(100, ((timelineZoomLevel - 10) / 90) * 100))}%` }}
                   />
                 </div>
@@ -402,7 +403,7 @@ export function TimelinePanel({
                   type="button"
                   onClick={() => onChangeTimelineZoom(Math.min(100, timelineZoomLevel + 15))}
                   aria-label="Zoom in timeline"
-                  className="flex h-4 w-4 items-center justify-center rounded transition hover:bg-white/10"
+                  className="rs-icon-btn h-5 w-5"
                   style={{ color: "var(--rs-ink-2)" }}
                 >
                   <ZoomIn size={11} />

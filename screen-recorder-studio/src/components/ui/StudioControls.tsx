@@ -1,12 +1,11 @@
 /**
  * @module components/ui/StudioControls
  *
- * Tactile Inspector Primitives inspired by Screenshot Beautifier (`CandySlider`,
- * `Segmented`, `SectionTray`, `Switch`) adapted for DistriDash Screen Studio:
- * - `TactileSlider`: gradient fill, pointer capture scrubbing, arrow-key precision & click-to-type readout.
- * - `SegmentedPill`: ResizeObserver-measured sliding indicator matching `.rs-seg`.
- * - `TactileSwitch`: Spring-animated switch toggle pill replacing raw checkboxes.
- * - `InspectorCard`: Elevated card tray with clean title header & badge slot.
+ * Tactile Studio Inspector Primitives matching DistriDash Screenshot Beautifier:
+ * - `SegmentedPill`: ResizeObserver-measured sliding indicator that only animates on genuine tab changes.
+ * - `TactileSlider`: `CandySlider`-style rAF-coalesced pointer capture scrubbing, arrow-key precision & click-to-type input.
+ * - `TactileSwitch`: Spring-animated switch toggle pill.
+ * - `InspectorCard`: Elevated card tray over `--rs-paper` with clean title header & badge slot.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -30,19 +29,24 @@ export function SegmentedPill<T extends string>({
   className?: string;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+  const lastValueRef = useRef<T>(value);
+  const [pill, setPill] = useState<{ left: number; width: number; anim: boolean } | null>(null);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return undefined;
-    const measure = () => {
+    const valueChanged = lastValueRef.current !== value;
+    lastValueRef.current = value;
+
+    const measure = (animate: boolean) => {
       const btn = root.querySelector<HTMLButtonElement>("button.on");
       if (btn) {
-        setPill({ left: btn.offsetLeft, width: btn.offsetWidth });
+        setPill({ left: btn.offsetLeft, width: btn.offsetWidth, anim: animate });
       }
     };
-    measure();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+
+    measure(valueChanged);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure(false)) : null;
     ro?.observe(root);
     return () => ro?.disconnect();
   }, [value, options.length]);
@@ -51,7 +55,7 @@ export function SegmentedPill<T extends string>({
     <div ref={rootRef} className={`rs-seg ${className}`} role="tablist" aria-label={ariaLabel}>
       {pill && pill.width > 0 && (
         <span
-          className="rs-seg-pill"
+          className={`rs-seg-pill${pill.anim ? "" : " no-anim"}`}
           aria-hidden="true"
           style={{ width: pill.width, transform: `translateX(${pill.left}px)` }}
         />
@@ -94,7 +98,10 @@ export function TactileSlider({
   onChange: (nextValue: number, dragging: boolean) => void;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
-  const [dragging, setDragging] = useState(false);
+  const draggingRef = useRef(false);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingXRef = useRef<number | null>(null);
+  const [activeVisual, setActiveVisual] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
 
@@ -110,24 +117,40 @@ export function TactileSlider({
     return Number(Math.max(min, Math.min(max, snapped)).toFixed(dec));
   };
 
-  const updateFromClientX = (clientX: number, isDragging: boolean) => {
+  const commitClientX = (clientX: number, isDragging: boolean) => {
     const el = trackRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const t = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
     onChange(snapValue(min + t * safeSpan), isDragging);
   };
+  const commitClientXRef = useRef(commitClientX);
+  commitClientXRef.current = commitClientX;
+
+  const endDrag = (flushClientX?: number) => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    setActiveVisual(false);
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    const finalX = flushClientX ?? pendingXRef.current;
+    pendingXRef.current = null;
+    if (finalX !== null && finalX !== undefined) {
+      commitClientXRef.current(finalX, false);
+    }
+  };
 
   useEffect(() => {
-    if (!dragging) return undefined;
-    const stop = () => setDragging(false);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
     return () => {
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      draggingRef.current = false;
     };
-  }, [dragging]);
+  }, []);
 
   const readoutText = formatValue
     ? formatValue(value)
@@ -148,22 +171,33 @@ export function TactileSlider({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
-        className={`rs-slider ${dragging ? "active" : ""}`}
+        className={`rs-slider ${activeVisual ? "active" : ""}`}
         onPointerDown={(e) => {
           e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          setDragging(true);
-          updateFromClientX(e.clientX, true);
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          draggingRef.current = true;
+          setActiveVisual(true);
+          commitClientX(e.clientX, true);
         }}
         onPointerMove={(e) => {
-          if (!dragging) return;
-          updateFromClientX(e.clientX, true);
+          if (!draggingRef.current) return;
+          if (e.pointerType === "mouse" && e.buttons === 0) {
+            endDrag();
+            return;
+          }
+          pendingXRef.current = e.clientX;
+          if (rafIdRef.current === null) {
+            rafIdRef.current = requestAnimationFrame(() => {
+              rafIdRef.current = null;
+              const x = pendingXRef.current;
+              pendingXRef.current = null;
+              if (x !== null) commitClientXRef.current(x, true);
+            });
+          }
         }}
-        onPointerUp={(e) => {
-          if (!dragging) return;
-          setDragging(false);
-          updateFromClientX(e.clientX, false);
-        }}
+        onPointerUp={(e) => endDrag(e.clientX)}
+        onPointerCancel={() => endDrag()}
+        onLostPointerCapture={() => endDrag()}
         onKeyDown={(e) => {
           const mult = e.shiftKey ? 5 : 1;
           if (e.key === "ArrowRight" || e.key === "ArrowUp") {
@@ -231,21 +265,23 @@ export function TactileSwitch({
   subtitle?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2">
-      <div className="min-w-0">
-        <div className="text-[11.5px] font-medium" style={{ color: "var(--rs-ink-2)" }}>
-          {label}
-        </div>
-        {subtitle && (
-          <div className="text-[10px]" style={{ color: "var(--rs-ink-3)" }}>
-            {subtitle}
+    <div className={label ? "flex items-center justify-between gap-2" : "inline-flex items-center"}>
+      {label && (
+        <div className="min-w-0">
+          <div className="text-[11.5px] font-medium" style={{ color: "var(--rs-ink-2)" }}>
+            {label}
           </div>
-        )}
-      </div>
+          {subtitle && (
+            <div className="text-[10px]" style={{ color: "var(--rs-ink-3)" }}>
+              {subtitle}
+            </div>
+          )}
+        </div>
+      )}
       <button
         type="button"
         role="switch"
-        aria-label={label}
+        aria-label={label || "Toggle"}
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className="rs-switch"
@@ -272,7 +308,7 @@ export function InspectorCard({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           {icon}
-          <h3 className="text-[12px] font-bold tracking-tight" style={{ color: "var(--rs-ink)" }}>
+          <h3 className="text-[12.5px] font-bold tracking-tight" style={{ color: "var(--rs-ink)" }}>
             {title}
           </h3>
         </div>

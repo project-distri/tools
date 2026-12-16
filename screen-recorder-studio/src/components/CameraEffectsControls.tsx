@@ -12,7 +12,6 @@ import { InspectorCard, SegmentedPill, TactileSlider } from "./ui/StudioControls
 
 interface CameraEffectsControlsProps {
   appearance: CanvasAppearance;
-  advanced: boolean;
   effectStatus: WebcamEffectStatus;
   onPatchAppearance: (patch: Partial<CanvasAppearance>, opts?: { coalesce?: boolean }) => void;
 }
@@ -26,7 +25,6 @@ const BACKDROP_SWATCHES = [
 
 export function CameraEffectsControls({
   appearance,
-  advanced,
   effectStatus,
   onPatchAppearance,
 }: CameraEffectsControlsProps) {
@@ -141,7 +139,7 @@ export function CameraEffectsControls({
           </div>
         )}
 
-        {(mode !== "off" || advanced) && (
+        {mode !== "off" && (
           <TactileSlider
             label="Edge Softness"
             min={0}
