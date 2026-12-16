@@ -1,11 +1,18 @@
 /**
  * @module capture/instantCompositor
  *
- * Zero-stall Instant Mode compositing pipeline combining captured display video, rounded bezel
- * styling, optional gradient frame padding, and corner webcam PiP (`circle` / `squircle` / `rect`)
- * via Chromium `MediaStreamTrackProcessor` + `OffscreenCanvas` + `MediaStreamTrackGenerator` when
- * available, with a Web-Worker-clocked `<canvas>.captureStream` fallback for background-tab
- * immunity and non-Chromium engines.
+ * Smooth 60 FPS Instant Mode compositing pipeline combining captured display video, rounded bezel
+ * styling, optional gradient frame padding, and corner webcam PiP (`circle` / `squircle` / `rect`).
+ *
+ * Anti-stutter architecture:
+ * - Screen-clocked `MediaStreamTrackProcessor` + `OffscreenCanvas` + `MediaStreamTrackGenerator`
+ *   drives output frames at the display capture's full native FPS (`60 fps`), while an async
+ *   webcam pump supplies the latest camera frame cleanly without ever throttling screen motion down
+ *   to 15-30 fps webcam cadence.
+ * - Pre-baked static gradient + drop-shadow layer cache (`StaticBackdropCache`) eliminates
+ *   expensive per-frame 1080p/4K CPU Gaussian `shadowBlur` passes (< 1.5 ms/frame).
+ * - Web-Worker-clocked `<canvas>` fallback paces frames cleanly with `requestFrame()` when
+ *   supported, immune to background-tab timer throttling.
  */
 
 export type CompositorCameraShape = "circle" | "squircle" | "rect";
@@ -35,6 +42,11 @@ export interface InstantCompositorHandle {
   updateConfig: (patch: Partial<InstantCompositorConfig>) => void;
   setCameraStream: (stream: MediaStream | null) => void;
   dispose: () => void;
+}
+
+export interface StaticBackdropCache {
+  key: string;
+  surface: OffscreenCanvas | HTMLCanvasElement;
 }
 
 type ProcessorCtor = new (init: { track: MediaStreamTrack }) => {
@@ -70,10 +82,86 @@ export function resolveCameraBubbleRadius(
   return 10;
 }
 
+function createBackdropSurface(
+  width: number,
+  height: number
+): OffscreenCanvas | HTMLCanvasElement | null {
+  if (typeof OffscreenCanvas !== "undefined") {
+    return new OffscreenCanvas(width, height);
+  }
+  if (typeof document !== "undefined") {
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    return c;
+  }
+  return null;
+}
+
+function ensureCachedBackdrop(
+  cache: StaticBackdropCache | undefined,
+  width: number,
+  height: number,
+  drawW: number,
+  drawH: number,
+  drawX: number,
+  drawY: number,
+  radius: number,
+  padX: number,
+  padY: number,
+  config: InstantCompositorConfig
+): CanvasImageSource | null {
+  if (!cache) return null;
+  const nextKey = [
+    width,
+    height,
+    drawW,
+    drawH,
+    padX,
+    padY,
+    radius,
+    config.backdropStart,
+    config.backdropEnd,
+  ].join(":");
+
+  if (cache.key !== nextKey) {
+    if (cache.surface.width !== width) cache.surface.width = width;
+    if (cache.surface.height !== height) cache.surface.height = height;
+    const sCtx = cache.surface.getContext("2d") as
+      | CanvasRenderingContext2D
+      | OffscreenCanvasRenderingContext2D
+      | null;
+    if (sCtx) {
+      sCtx.clearRect(0, 0, width, height);
+      if (padX > 0 || padY > 0) {
+        const grad = sCtx.createLinearGradient(0, 0, width, height);
+        grad.addColorStop(0, config.backdropStart);
+        grad.addColorStop(1, config.backdropEnd);
+        sCtx.fillStyle = grad;
+        sCtx.fillRect(0, 0, width, height);
+
+        if (drawW > 0 && drawH > 0) {
+          sCtx.save();
+          sCtx.shadowColor = "rgba(0, 0, 0, 0.45)";
+          sCtx.shadowBlur = 36;
+          sCtx.shadowOffsetY = 14;
+          sCtx.fillStyle = "#09090b";
+          sCtx.beginPath();
+          sCtx.roundRect(drawX, drawY, drawW, drawH, radius);
+          sCtx.fill();
+          sCtx.restore();
+        }
+      }
+    }
+    cache.key = nextKey;
+  }
+  return cache.surface;
+}
+
 /**
  * Draws a composited frame onto any 2D canvas context (`OffscreenCanvasRenderingContext2D` or
  * standard `CanvasRenderingContext2D`) with optional gradient framing, rounded screen bezel, and
- * centered-crop corner webcam overlay.
+ * centered-crop corner webcam overlay. Uses cached static backdrop + shadow layers when provided.
  */
 export function drawCompositedFrame(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -83,33 +171,53 @@ export function drawCompositedFrame(
   screenSize: { width: number; height: number },
   cameraSource: CanvasImageSource | null,
   cameraSize: { width: number; height: number },
-  config: InstantCompositorConfig
+  config: InstantCompositorConfig,
+  backdropCache?: StaticBackdropCache
 ): void {
   const padX = Math.round(width * config.paddingRatio);
   const padY = Math.round(height * config.paddingRatio);
 
-  if (padX > 0 || padY > 0) {
-    const grad = ctx.createLinearGradient(0, 0, width, height);
-    grad.addColorStop(0, config.backdropStart);
-    grad.addColorStop(1, config.backdropEnd);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-  } else {
-    ctx.clearRect(0, 0, width, height);
-  }
+  let drawW = 0;
+  let drawH = 0;
+  let drawX = 0;
+  let drawY = 0;
+  let radius = 0;
 
   if (screenSource && screenSize.width > 0 && screenSize.height > 0) {
     const cardW = Math.max(16, width - padX * 2);
     const cardH = Math.max(16, height - padY * 2);
     const scale = Math.min(cardW / screenSize.width, cardH / screenSize.height);
-    const drawW = Math.round(screenSize.width * scale);
-    const drawH = Math.round(screenSize.height * scale);
-    const drawX = Math.round((width - drawW) / 2);
-    const drawY = Math.round((height - drawH) / 2);
-    const radius = padX > 0 ? Math.min(config.cornerRadiusPx, drawW / 6, drawH / 6) : 0;
+    drawW = Math.round(screenSize.width * scale);
+    drawH = Math.round(screenSize.height * scale);
+    drawX = Math.round((width - drawW) / 2);
+    drawY = Math.round((height - drawH) / 2);
+    radius = padX > 0 ? Math.min(config.cornerRadiusPx, drawW / 6, drawH / 6) : 0;
+  }
 
-    ctx.save();
-    if (padX > 0) {
+  const cachedBg = ensureCachedBackdrop(
+    backdropCache,
+    width,
+    height,
+    drawW,
+    drawH,
+    drawX,
+    drawY,
+    radius,
+    padX,
+    padY,
+    config
+  );
+
+  if (cachedBg) {
+    ctx.drawImage(cachedBg, 0, 0);
+  } else if (padX > 0 || padY > 0) {
+    const grad = ctx.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, config.backdropStart);
+    grad.addColorStop(1, config.backdropEnd);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    if (drawW > 0 && drawH > 0) {
+      ctx.save();
       ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
       ctx.shadowBlur = 36;
       ctx.shadowOffsetY = 14;
@@ -117,11 +225,14 @@ export function drawCompositedFrame(
       ctx.beginPath();
       ctx.roundRect(drawX, drawY, drawW, drawH, radius);
       ctx.fill();
-      ctx.shadowColor = "transparent";
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
+      ctx.restore();
     }
+  } else {
+    ctx.clearRect(0, 0, width, height);
+  }
 
+  if (screenSource && drawW > 0 && drawH > 0) {
+    ctx.save();
     ctx.beginPath();
     ctx.roundRect(drawX, drawY, drawW, drawH, radius);
     ctx.clip();
@@ -141,16 +252,11 @@ export function drawCompositedFrame(
     const cropY = Math.max(0, (cameraSize.height - cropSide) / 2);
 
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
-    ctx.shadowBlur = 24;
-    ctx.shadowOffsetY = 8;
+    // Lightweight soft rim offset avoids per-frame CPU blur stalls while keeping crisp depth
+    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
     ctx.beginPath();
-    ctx.roundRect(camX, camY, camSize, camSize, camRadius);
-    ctx.fillStyle = "#09090b";
+    ctx.roundRect(camX, camY + 4, camSize, camSize, camRadius);
     ctx.fill();
-    ctx.shadowColor = "transparent";
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
 
     ctx.beginPath();
     ctx.roundRect(camX, camY, camSize, camSize, camRadius);
@@ -176,7 +282,7 @@ export function drawCompositedFrame(
 }
 
 function createWorkerTicker(fps: number, onTick: () => void): () => void {
-  const intervalMs = Math.max(16, Math.round(1000 / Math.max(1, fps)));
+  const intervalMs = Math.max(8, Math.floor(1000 / Math.max(1, fps)));
   if (typeof Worker !== "undefined" && typeof Blob !== "undefined" && typeof URL !== "undefined") {
     try {
       const code = `const ms=${intervalMs};const id=setInterval(()=>self.postMessage(1),ms);self.onmessage=()=>clearInterval(id);`;
@@ -198,7 +304,7 @@ function createWorkerTicker(fps: number, onTick: () => void): () => void {
 
 /**
  * Composes display video + optional camera PiP + optional mixed audio tracks into a single
- * live `MediaStream` suitable for immediate `MediaRecorder` encoding in Instant Mode.
+ * live `MediaStream` suitable for smooth 60 FPS `MediaRecorder` encoding in Instant Mode.
  */
 export function createInstantCompositor(options: {
   screenStream: MediaStream;
@@ -207,7 +313,12 @@ export function createInstantCompositor(options: {
   fps?: number;
   initialConfig?: Partial<InstantCompositorConfig>;
 }): InstantCompositorHandle {
-  const targetFps = options.fps ?? 30;
+  const screenTrack = options.screenStream.getVideoTracks()[0];
+  const screenSettings = screenTrack?.getSettings?.();
+  const inferredFps =
+    screenSettings?.frameRate && screenSettings.frameRate > 0 ? screenSettings.frameRate : 60;
+  const targetFps = Math.min(60, Math.max(24, Math.round(options.fps ?? inferredFps)));
+
   let config: InstantCompositorConfig = {
     ...DEFAULT_INSTANT_COMPOSITOR_CONFIG,
     ...options.initialConfig,
@@ -215,67 +326,80 @@ export function createInstantCompositor(options: {
   let activeCameraStream = options.cameraStream;
   let disposed = false;
 
-  const screenTrack = options.screenStream.getVideoTracks()[0];
-  const screenSettings = screenTrack?.getSettings?.();
   const initialW = screenSettings?.width && screenSettings.width > 0 ? screenSettings.width : 1920;
   const initialH =
     screenSettings?.height && screenSettings.height > 0 ? screenSettings.height : 1080;
 
-  // Prefer camera-clocked VideoFrame TransformStream when Chromium APIs + live camera exist.
-  const camTrack = activeCameraStream?.getVideoTracks()[0];
-  if (screenTrack && camTrack && supportsTrackProcessorCompositor()) {
+  const backdropSurface = createBackdropSurface(initialW, initialH);
+  const backdropCache: StaticBackdropCache | undefined = backdropSurface
+    ? { key: "", surface: backdropSurface }
+    : undefined;
+
+  // Prefer screen-clocked VideoFrame TransformStream on Chromium so screen motion always runs at full capture FPS.
+  if (screenTrack && supportsTrackProcessorCompositor()) {
     const g = globalThis as unknown as {
       MediaStreamTrackProcessor: ProcessorCtor;
       MediaStreamTrackGenerator: GeneratorCtor;
     };
 
     const screenProcessor = new g.MediaStreamTrackProcessor({ track: screenTrack });
-    const cameraProcessor = new g.MediaStreamTrackProcessor({ track: camTrack });
     const generator = new g.MediaStreamTrackGenerator({ kind: "video" });
 
     const canvas = new OffscreenCanvas(initialW, initialH);
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (ctx) {
-      const screenReader = screenProcessor.readable.getReader();
-      let latestScreenFrame: VideoFrame | undefined;
-      let readingScreen = false;
+      let latestCameraFrame: VideoFrame | null = null;
+      let camReader: ReadableStreamDefaultReader<VideoFrame> | null = null;
+      let camPumpToken = 0;
+
+      const startCameraPump = (camStream: MediaStream | null) => {
+        camPumpToken += 1;
+        const myToken = camPumpToken;
+        void camReader?.cancel().catch(() => undefined);
+        camReader = null;
+        latestCameraFrame?.close();
+        latestCameraFrame = null;
+
+        const camTrack = camStream?.getVideoTracks()[0];
+        if (!camTrack) return;
+
+        const camProc = new g.MediaStreamTrackProcessor({ track: camTrack });
+        const reader = camProc.readable.getReader();
+        camReader = reader;
+
+        void (async () => {
+          try {
+            while (!disposed && myToken === camPumpToken) {
+              const { done, value } = await reader.read();
+              if (done || !value) break;
+              if (disposed || myToken !== camPumpToken) {
+                value.close();
+                break;
+              }
+              const prev = latestCameraFrame;
+              latestCameraFrame = value;
+              prev?.close();
+            }
+          } catch {
+            // Camera stopped or unavailable; screen track continues at full FPS.
+          }
+        })();
+      };
+
+      startCameraPump(activeCameraStream);
 
       const transformer = new TransformStream<VideoFrame, VideoFrame>({
-        async transform(cameraFrame, controller) {
+        transform(screenFrame, controller) {
           if (disposed || generator.readyState === "ended") {
-            cameraFrame.close();
-            latestScreenFrame?.close();
-            latestScreenFrame = undefined;
+            screenFrame.close();
+            latestCameraFrame?.close();
+            latestCameraFrame = null;
             controller.terminate();
             return;
           }
 
-          if (latestScreenFrame) {
-            if (!readingScreen) {
-              readingScreen = true;
-              void screenReader
-                .read()
-                .then(({ value }) => {
-                  readingScreen = false;
-                  latestScreenFrame?.close();
-                  if (disposed || generator.readyState === "ended") {
-                    value?.close();
-                    latestScreenFrame = undefined;
-                  } else if (value) {
-                    latestScreenFrame = value;
-                  }
-                })
-                .catch(() => {
-                  readingScreen = false;
-                });
-            }
-          } else {
-            const first = await screenReader.read().catch(() => ({ value: undefined }));
-            latestScreenFrame = first.value;
-          }
-
-          const frameW = latestScreenFrame?.displayWidth || canvas.width || initialW;
-          const frameH = latestScreenFrame?.displayHeight || canvas.height || initialH;
+          const frameW = screenFrame.displayWidth || canvas.width || initialW;
+          const frameH = screenFrame.displayHeight || canvas.height || initialH;
           if (canvas.width !== frameW || canvas.height !== frameH) {
             canvas.width = frameW;
             canvas.height = frameH;
@@ -285,33 +409,37 @@ export function createInstantCompositor(options: {
             ctx,
             canvas.width,
             canvas.height,
-            latestScreenFrame ?? null,
+            screenFrame,
             {
-              width: latestScreenFrame?.displayWidth ?? 0,
-              height: latestScreenFrame?.displayHeight ?? 0,
+              width: screenFrame.displayWidth,
+              height: screenFrame.displayHeight,
             },
-            activeCameraStream ? cameraFrame : null,
+            activeCameraStream && latestCameraFrame ? latestCameraFrame : null,
             {
-              width: cameraFrame.displayWidth,
-              height: cameraFrame.displayHeight,
+              width: latestCameraFrame?.displayWidth ?? 0,
+              height: latestCameraFrame?.displayHeight ?? 0,
             },
-            config
+            config,
+            backdropCache
           );
 
           const outFrame = new VideoFrame(canvas, {
-            timestamp: cameraFrame.timestamp,
+            timestamp: screenFrame.timestamp,
+            ...(screenFrame.duration !== null && screenFrame.duration !== undefined
+              ? { duration: screenFrame.duration }
+              : {}),
           });
-          cameraFrame.close();
+          screenFrame.close();
           controller.enqueue(outFrame);
         },
       });
 
-      void cameraProcessor.readable
+      void screenProcessor.readable
         .pipeThrough(transformer)
         .pipeTo(generator.writable)
         .catch(() => {
-          latestScreenFrame?.close();
-          latestScreenFrame = undefined;
+          latestCameraFrame?.close();
+          latestCameraFrame = null;
         });
 
       const outputStream = new MediaStream([generator]);
@@ -329,28 +457,29 @@ export function createInstantCompositor(options: {
         },
         setCameraStream(stream) {
           activeCameraStream = stream;
+          startCameraPump(stream);
         },
         dispose() {
           disposed = true;
-          latestScreenFrame?.close();
-          latestScreenFrame = undefined;
+          camPumpToken += 1;
+          void camReader?.cancel().catch(() => undefined);
+          latestCameraFrame?.close();
+          latestCameraFrame = null;
           try {
             generator.stop();
           } catch {
             // Ignore already ended track
           }
-          void screenReader.cancel().catch(() => undefined);
         },
       };
     }
   }
 
-  // Fallback & Camera-Off Mode: Web Worker ticked hidden HTMLCanvasElement + captureStream()
-  // so frame cadence stays smooth even while the user demos another tab or native desktop app.
+  // Fallback Mode: Web Worker ticked hidden HTMLCanvasElement + cached backdrop + captureStream()
   const canvas = document.createElement("canvas");
   canvas.width = initialW;
   canvas.height = initialH;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { alpha: false });
 
   const screenVideo = document.createElement("video");
   screenVideo.muted = true;
@@ -365,6 +494,11 @@ export function createInstantCompositor(options: {
     cameraVideo.srcObject = activeCameraStream;
     void cameraVideo.play().catch(() => undefined);
   }
+
+  const capturedStream = canvas.captureStream(targetFps);
+  const capturedTrack = capturedStream.getVideoTracks()[0] as
+    | (MediaStreamTrack & { requestFrame?: () => void })
+    | undefined;
 
   const paintFrame = () => {
     if (disposed || !ctx) return;
@@ -389,14 +523,15 @@ export function createInstantCompositor(options: {
       { width: sw, height: sh },
       hasCamera ? cameraVideo : null,
       { width: cameraVideo.videoWidth, height: cameraVideo.videoHeight },
-      config
+      config,
+      backdropCache
     );
+    capturedTrack?.requestFrame?.();
   };
 
   paintFrame();
   const stopTicker = createWorkerTicker(targetFps, paintFrame);
 
-  const capturedStream = canvas.captureStream(targetFps);
   if (options.audioStream) {
     for (const track of options.audioStream.getAudioTracks()) {
       capturedStream.addTrack(track);

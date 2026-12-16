@@ -854,6 +854,7 @@ export function StudioWorkspacePreview() {
             sampledZoom={sampledZoom}
             sampledCursor={sampledCursor}
             masks={masks}
+            clips={clips}
             captionCues={project.timeline.captionCues}
             selectedMaskId={selectedMaskId}
             selectedZoomActive={Boolean(selectedZoom)}

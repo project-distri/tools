@@ -317,8 +317,8 @@ function parseLinearGradientColors(css: string): [string, string] {
 
 function seekVideoElement(video: HTMLVideoElement, timeSec: number): Promise<void> {
   return new Promise((resolve) => {
-    const safeSec = Math.max(0, Math.min(Math.max(0, (video.duration || 60) - 0.01), timeSec));
-    if (Math.abs(video.currentTime - safeSec) < 0.008 && video.readyState >= 2) {
+    const safeSec = Math.max(0, Math.min(Math.max(0, (video.duration || 60) - 0.005), timeSec));
+    if (Math.abs(video.currentTime - safeSec) < 0.002 && video.readyState >= 2) {
       resolve();
       return;
     }
@@ -326,12 +326,24 @@ function seekVideoElement(video: HTMLVideoElement, timeSec: number): Promise<voi
     const finish = () => {
       if (done) return;
       done = true;
-      video.removeEventListener("seeked", finish);
+      video.removeEventListener("seeked", onSeeked);
       clearTimeout(timer);
       resolve();
     };
-    const timer = setTimeout(finish, 400);
-    video.addEventListener("seeked", finish);
+    const onSeeked = () => {
+      const rVfc = (
+        video as HTMLVideoElement & {
+          requestVideoFrameCallback?: (cb: () => void) => number;
+        }
+      ).requestVideoFrameCallback;
+      if (typeof rVfc === "function") {
+        rVfc.call(video, finish);
+      } else {
+        finish();
+      }
+    };
+    const timer = setTimeout(finish, 450);
+    video.addEventListener("seeked", onSeeked);
     video.currentTime = safeSec;
   });
 }

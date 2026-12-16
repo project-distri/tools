@@ -86,6 +86,8 @@ interface ActiveSession {
   primaryExt: "webm" | "mp4";
   primaryMimeType: string;
   cameraMimeType: string | null;
+  screenFps: number;
+  camFps: number;
   accumulatedActiveMs: number;
   lastResumedAt: number | null;
   paused: boolean;
@@ -353,7 +355,7 @@ export function useRecorderController() {
         durationMs,
         width: meta.width,
         height: meta.height,
-        fps: 30,
+        fps: session.screenFps,
         createdAt: Date.now(),
       };
       store.addMediaAsset(screenAsset, { appendClip: true });
@@ -371,7 +373,7 @@ export function useRecorderController() {
           durationMs: Math.max(durationMs, camMeta.durationMs),
           width: camMeta.width,
           height: camMeta.height,
-          fps: 30,
+          fps: session.camFps,
           createdAt: Date.now(),
         };
         store.addMediaAsset(camAsset, { appendClip: false });
@@ -604,12 +606,24 @@ export function useRecorderController() {
       }
 
       // 7. Build Primary Stream (Studio Multi-Track raw screen+audio OR Instant Compositor stream)
+      const dispSettings = displayStream.getVideoTracks()[0]?.getSettings?.();
+      const captureFps =
+        dispSettings?.frameRate && dispSettings.frameRate > 0
+          ? Math.min(60, Math.round(dispSettings.frameRate))
+          : 60;
+      const camTrackSettings = camStream?.getVideoTracks()[0]?.getSettings?.();
+      const camCaptureFps =
+        camTrackSettings?.frameRate && camTrackSettings.frameRate > 0
+          ? Math.min(60, Math.round(camTrackSettings.frameRate))
+          : 30;
+
       let primaryStream: MediaStream;
       if (topology === "instant") {
         compositor = createInstantCompositor({
           screenStream: displayStream,
           cameraStream: camStream,
           audioStream: mixer?.mixedStream ?? null,
+          fps: captureFps,
           initialConfig: { cameraShape },
         });
         primaryStream = compositor.outputStream;
@@ -688,6 +702,8 @@ export function useRecorderController() {
         primaryExt: pipelineChoice.fileExtension,
         primaryMimeType: pipelineChoice.mimeType,
         cameraMimeType,
+        screenFps: captureFps,
+        camFps: camCaptureFps,
         accumulatedActiveMs: 0,
         lastResumedAt: Date.now(),
         paused: false,

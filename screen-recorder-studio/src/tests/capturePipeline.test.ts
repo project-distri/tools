@@ -267,4 +267,22 @@ describe("Step 3: Capture Ladder, Bluetooth-Safe Audio & Chunk Durability", () =
     expect(formatStopwatch(65_000)).toBe("01:05");
     expect(formatStopwatch(3_723_000)).toBe("1:02:03");
   });
+
+  it("prioritizes low-latency real-time H.264/VP8 over software VP9 and preserves high bitrate scaling", () => {
+    const selected = selectRecordingPipelineFromSupport(
+      true,
+      (mime) =>
+        mime === "video/webm;codecs=vp9,opus" ||
+        mime === "video/webm;codecs=h264,opus" ||
+        mime === "video/webm"
+    );
+    expect(selected?.videoCodec).toBe("h264");
+
+    const opts60 = getMediaRecorderOptions("video/webm;codecs=h264,opus", {
+      getVideoTracks: () => [
+        { getSettings: () => ({ width: 1920, height: 1080, frameRate: 60 }) },
+      ],
+    } as unknown as MediaStream);
+    expect(opts60.videoBitsPerSecond).toBeGreaterThanOrEqual(18_000_000);
+  });
 });

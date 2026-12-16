@@ -8,8 +8,8 @@
 
 export type DisplayTargetPreference = "screen" | "window" | "tab";
 
-export const RECORDING_TIMESLICE_MS = 1000;
-export const RECORDING_TIMESLICE_GUARD_MS = 3000;
+export const RECORDING_TIMESLICE_MS = 2000;
+export const RECORDING_TIMESLICE_GUARD_MS = 4000;
 export const KEYFRAME_INTERVAL_MS = 2000;
 
 export const DISPLAY_MEDIA_IDEAL = {
@@ -24,19 +24,20 @@ export const DISPLAY_MEDIA_VIDEO_CONSTRAINTS: MediaTrackConstraints = {
   frameRate: { ideal: DISPLAY_MEDIA_IDEAL.frameRate },
 };
 
+// Prioritize real-time 60fps-capable codecs (hardware H.264 / low-CPU VP8) ahead of heavy CPU VP9/AV1
 export const WEBM_MIME_TYPES_WITH_AUDIO = [
-  "video/webm;codecs=vp9,opus",
-  "video/webm;codecs=vp8,opus",
-  "video/webm;codecs=av1,opus",
   "video/webm;codecs=h264,opus",
+  "video/webm;codecs=vp8,opus",
+  "video/webm;codecs=vp9,opus",
+  "video/webm;codecs=av1,opus",
   "video/webm",
 ] as const;
 
 export const WEBM_MIME_TYPES_VIDEO_ONLY = [
-  "video/webm;codecs=vp9",
-  "video/webm;codecs=vp8",
-  "video/webm;codecs=av1",
   "video/webm;codecs=h264",
+  "video/webm;codecs=vp8",
+  "video/webm;codecs=vp9",
+  "video/webm;codecs=av1",
   "video/webm",
 ] as const;
 
@@ -370,8 +371,8 @@ export function getMediaRecorderOptions(
   const settings = track?.getSettings?.();
   const pixels = (settings?.width ?? 1920) * (settings?.height ?? 1080);
   const fps = settings?.frameRate ?? 30;
-  const baseMbps = pixels >= 3840 * 2160 ? 22 : pixels >= 2560 * 1440 ? 16 : 12;
-  const videoBitsPerSecond = Math.round((fps >= 50 ? baseMbps * 1.25 : baseMbps) * 1_000_000);
+  const baseMbps = pixels >= 3840 * 2160 ? 28 : pixels >= 2560 * 1440 ? 20 : 14;
+  const videoBitsPerSecond = Math.round((fps >= 50 ? baseMbps * 1.4 : baseMbps) * 1_000_000);
 
   return {
     mimeType,

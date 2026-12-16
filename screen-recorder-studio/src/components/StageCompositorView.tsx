@@ -9,6 +9,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { renderBurnedCaptionOverlay } from "../ai/captionRenderer";
+import { resolveClipSourceTimeSec } from "../audio/useAudioPreviewSync";
 import {
   WebcamCutoutProcessor,
   type WebcamEffectStatus,
@@ -27,6 +28,7 @@ import type { SmoothedCursorFrame } from "../physics/cursorPipeline";
 import type {
   CanvasAppearance,
   CaptionCue,
+  ClipRegion,
   MaskRegion,
   Point2D,
   StudioMediaAsset,
@@ -43,6 +45,7 @@ interface StageCompositorViewProps {
   sampledZoom: InterpolatedZoom;
   sampledCursor: SmoothedCursorFrame | null;
   masks: readonly MaskRegion[];
+  clips?: ClipRegion[];
   captionCues?: CaptionCue[];
   selectedMaskId: string | null;
   selectedZoomActive: boolean;
@@ -66,6 +69,7 @@ export function StageCompositorView({
   sampledZoom,
   sampledCursor,
   masks,
+  clips = [],
   captionCues = [],
   selectedMaskId,
   selectedZoomActive,
@@ -85,6 +89,7 @@ export function StageCompositorView({
   const camVideoRef = useRef<HTMLVideoElement | null>(null);
   const [screenReady, setScreenReady] = useState(false);
   const [camReady, setCamReady] = useState(false);
+  const lastBackendSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const latestPropsRef = useRef({
     playheadMs,
@@ -175,23 +180,56 @@ export function StageCompositorView({
     };
   }, [webcamAsset]);
 
-  // Synchronize video currentTime cleanly when scrubbed/jumped
+  // Synchronize hardware <video> elements smoothly with Studio Play/Pause, speed, & seeks
   useEffect(() => {
-    const vid = screenVideoRef.current;
-    if (vid && screenReady) {
-      const targetSec = playheadMs / 1000;
-      if (Math.abs(vid.currentTime - targetSec) > (playing ? 0.25 : 0.03)) {
-        vid.currentTime = targetSec;
+    const syncVideoElement = (vid: HTMLVideoElement | null, ready: boolean) => {
+      if (!vid || !ready) return;
+      const mapping = resolveClipSourceTimeSec(playheadMs, clips);
+      const activeSpeed = mapping.clip?.speed ?? 1;
+      const targetSec =
+        clips.length > 0 && mapping.inClip ? mapping.sourceTimeSec : playheadMs / 1000;
+      const safeDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration - 0.01 : targetSec;
+      const clampedSec = Math.max(0, Math.min(Math.max(0, safeDur), targetSec));
+
+      if (Math.abs(vid.playbackRate - activeSpeed) > 0.01) {
+        vid.playbackRate = Math.max(0.25, Math.min(4, activeSpeed));
+      }
+
+      if (playing) {
+        if (!vid.seeking && Math.abs(vid.currentTime - clampedSec) > 0.35) {
+          vid.currentTime = clampedSec;
+        }
+        if (vid.paused && !vid.seeking) {
+          void vid.play().catch(() => undefined);
+        }
+      } else {
+        if (!vid.paused) {
+          vid.pause();
+        }
+        if (!vid.seeking && Math.abs(vid.currentTime - clampedSec) > 0.03) {
+          vid.currentTime = clampedSec;
+        }
+      }
+    };
+
+    syncVideoElement(screenVideoRef.current, screenReady);
+    syncVideoElement(camVideoRef.current, camReady);
+  }, [playheadMs, playing, screenReady, camReady, clips]);
+
+  // Also ensure clean play/pause transition immediately when `playing` flips
+  useEffect(() => {
+    for (const [vid, ready] of [
+      [screenVideoRef.current, screenReady],
+      [camVideoRef.current, camReady],
+    ] as const) {
+      if (!vid || !ready) continue;
+      if (playing && vid.paused) {
+        void vid.play().catch(() => undefined);
+      } else if (!playing && !vid.paused) {
+        vid.pause();
       }
     }
-    const cam = camVideoRef.current;
-    if (cam && camReady) {
-      const targetSec = playheadMs / 1000;
-      if (Math.abs(cam.currentTime - targetSec) > (playing ? 0.25 : 0.03)) {
-        cam.currentTime = targetSec;
-      }
-    }
-  }, [playheadMs, playing, screenReady, camReady]);
+  }, [playing, screenReady, camReady]);
 
   // Initialize GPU Compositor (WebGPU WGSL -> WebGL2/Canvas2D fallback) & idle-aware RenderLoop
   useEffect(() => {
@@ -212,7 +250,6 @@ export function StageCompositorView({
         tickerStarted = true;
         const step = () => {
           if (!tickerStarted || disposed) return;
-          loopRef.current?.requestRender();
           drawNow(false);
           rafTickerId = requestAnimationFrame(step);
         };
@@ -235,7 +272,10 @@ export function StageCompositorView({
       const scale = Math.min(1, 1280 / outDims.width);
       const w = Math.max(320, Math.round(outDims.width * scale));
       const h = Math.max(180, Math.round(outDims.height * scale));
-      backend.resize(w, h);
+      if (lastBackendSizeRef.current.w !== w || lastBackendSizeRef.current.h !== h) {
+        backend.resize(w, h);
+        lastBackendSizeRef.current = { w, h };
+      }
 
       const sv = screenVideoRef.current;
       const cv = camVideoRef.current;
