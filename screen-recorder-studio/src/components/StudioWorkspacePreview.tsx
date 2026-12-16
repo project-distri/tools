@@ -26,12 +26,30 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Volume2,
   Wand2,
   ZoomIn,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { auditionInputSoundPack, type InputSoundPackId } from "../audio/inputSounds";
+import { generateAutoZoomRegions } from "../physics/autoZoom";
+import {
+  presetTargetCenter,
+  ZoomTransformTimeline,
+  type QuickZoomPresetPosition,
+} from "../physics/cameraMath";
+import { CursorTimeline } from "../physics/cursorPipeline";
+import { analyzeMediaBlobHovers } from "../physics/hoverAnalysis";
+import {
+  CAMERA_SPRING_PRESETS,
+  type CameraSpringPresetId,
+} from "../physics/springMassDamper";
 import { useShellStore, type EditorInspectorSection } from "../state/useShellStore";
-import { importExternalVideoFileToOpfsAsset, saveProjectToStorage } from "../storage/projectPersistence";
+import {
+  importExternalVideoFileToOpfsAsset,
+  resolveProjectMediaBlob,
+  saveProjectToStorage,
+} from "../storage/projectPersistence";
 import { useProjectStore } from "../store/useProjectStore";
 import { DistriDashBridge } from "./DistriDashBridge";
 
@@ -55,12 +73,16 @@ export function StudioWorkspacePreview() {
   const project = useProjectStore((s) => s.project);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
   const selectedMaskId = useProjectStore((s) => s.selectedMaskId);
+  const selectRegion = useProjectStore((s) => s.selectRegion);
   const setProjectAspectRatio = useProjectStore((s) => s.setAspectRatio);
   const addMediaAsset = useProjectStore((s) => s.addMediaAsset);
   const addZoomRegion = useProjectStore((s) => s.addZoomRegion);
+  const updateZoomRegion = useProjectStore((s) => s.updateZoomRegion);
   const deleteZoomRegion = useProjectStore((s) => s.deleteZoomRegion);
   const addMaskRegion = useProjectStore((s) => s.addMaskRegion);
   const splitClipAt = useProjectStore((s) => s.splitClipAt);
+  const commitTimelineEdit = useProjectStore((s) => s.commitTimelineEdit);
+  const patchAppearance = useProjectStore((s) => s.patchAppearance);
   const markSaved = useProjectStore((s) => s.markSaved);
 
   const inspectorSection = useShellStore((s) => s.inspectorSection);
@@ -75,6 +97,10 @@ export function StudioWorkspacePreview() {
   const pushToast = useShellStore((s) => s.pushToast);
 
   const [demoPlaying, setDemoPlaying] = useState(false);
+  const [playheadMs, setPlayheadMs] = useState(0);
+  const [springPreset, setSpringPreset] = useState<CameraSpringPresetId>("smooth");
+  const [soundPack, setSoundPack] = useState<InputSoundPackId>("mechanical");
+  const [hoverProgress, setHoverProgress] = useState<number | null>(null);
 
   const aspectRatio = project.timeline.appearance.aspectRatio;
   const clips = project.timeline.clipRegions;
@@ -82,6 +108,119 @@ export function StudioWorkspacePreview() {
   const masks = project.timeline.maskRegions;
   const totalDurationMs =
     clips.length > 0 ? clips.reduce((max, c) => Math.max(max, c.endMs), 0) : 18_000;
+
+  useEffect(() => {
+    setPlayheadMs((prev) => Math.min(prev, totalDurationMs));
+  }, [totalDurationMs]);
+
+  useEffect(() => {
+    if (!demoPlaying) return undefined;
+    let last = performance.now();
+    let raf = 0;
+    const tick = (now: number) => {
+      const dt = Math.min(80, Math.max(4, now - last));
+      last = now;
+      setPlayheadMs((prev) => {
+        const next = prev + dt;
+        return next >= totalDurationMs ? 0 : next;
+      });
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [demoPlaying, totalDurationMs]);
+
+  const zoomTimeline = useMemo(() => {
+    const spring =
+      springPreset === "instant"
+        ? { tension: 2800, mass: 0.4, friction: 95 }
+        : CAMERA_SPRING_PRESETS[springPreset];
+    return new ZoomTransformTimeline({
+      zoomRegions: zooms,
+      cursorSamples: project.cursorSamples,
+      totalDurationMs,
+      spring,
+    });
+  }, [zooms, project.cursorSamples, totalDurationMs, springPreset]);
+
+  const cursorTimeline = useMemo(
+    () =>
+      new CursorTimeline(project.cursorSamples, totalDurationMs, {
+        mode: project.timeline.appearance.cursorMode,
+        cursorScale: project.timeline.appearance.cursorScale,
+      }),
+    [
+      project.cursorSamples,
+      totalDurationMs,
+      project.timeline.appearance.cursorMode,
+      project.timeline.appearance.cursorScale,
+    ]
+  );
+
+  const sampledZoom = zoomTimeline.sample(playheadMs);
+  const sampledCursor = cursorTimeline.sample(playheadMs);
+  const selectedZoom = zooms.find((z) => z.id === selectedZoomId) ?? null;
+
+  const zoomCurvePath = useMemo(() => {
+    const pts: string[] = [];
+    const samples = 48;
+    const maxDepth = Math.max(2.2, ...zooms.map((z) => z.depth));
+    for (let i = 0; i <= samples; i++) {
+      const x = (i / samples) * 200;
+      const t = (i / samples) * totalDurationMs;
+      const amt = zoomTimeline.sample(t).amount;
+      const norm = (amt - 1) / Math.max(0.2, maxDepth - 1);
+      const y = 36 - Math.max(0, Math.min(1, norm)) * 30;
+      pts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    return pts.join(" ");
+  }, [zoomTimeline, totalDurationMs, zooms]);
+
+  const handleRunAutoZoom = async () => {
+    let hoverHits: number[] = [];
+    const primaryAsset = project.assets.find((a) => a.kind === "screen" || a.kind === "mixed");
+    if (primaryAsset) {
+      try {
+        setHoverProgress(0.05);
+        const blob = await resolveProjectMediaBlob(primaryAsset);
+        if (blob) {
+          hoverHits = await analyzeMediaBlobHovers(blob, project.cursorSamples, (f) =>
+            setHoverProgress(f)
+          );
+        }
+      } catch {
+        hoverHits = [];
+      } finally {
+        setHoverProgress(null);
+      }
+    }
+
+    const generated = generateAutoZoomRegions({
+      cursorSamples: project.cursorSamples,
+      hoverTimestampsMs: hoverHits,
+      totalDurationMs,
+      existingZooms: zooms,
+    });
+
+    if (generated.length === 0) {
+      pushToast(
+        "No dense click or UI hover clusters detected — try placing a manual Quick-Zoom above!",
+        "info"
+      );
+      return;
+    }
+
+    commitTimelineEdit((draft) => {
+      draft.zoomRegions = [...draft.zoomRegions, ...generated].sort(
+        (a, b) => a.startMs - b.startMs
+      );
+      draft.selectedZoomId = generated[0]!.id;
+    });
+    pushToast(
+      `Generated ${generated.length} spring auto-zoom segment${generated.length > 1 ? "s" : ""} (Ctrl/Cmd+Z to undo).`,
+      "success"
+    );
+  };
 
   const advanced = Boolean(advancedSections[inspectorSection]);
   const activeMeta = RAIL_SECTIONS.find((s) => s.id === inspectorSection) ?? RAIL_SECTIONS[0]!;
@@ -239,7 +378,7 @@ export function StudioWorkspacePreview() {
 
             {inspectorSection === "zoom" && (
               <div className="space-y-2.5">
-                <div className="rs-well rounded-xl p-3 space-y-2">
+                <div className="rs-well rounded-xl p-3 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold">Editing-Time Spring Zooms</span>
                     <button
@@ -247,25 +386,152 @@ export function StudioWorkspacePreview() {
                       className="rs-btn-ghost py-1 text-[11px]"
                       onClick={() =>
                         addZoomRegion({
-                          startMs: Math.min(totalDurationMs - 1000, zooms.length * 2600 + 800),
-                          endMs: Math.min(totalDurationMs, zooms.length * 2600 + 2800),
+                          startMs: Math.max(0, Math.min(totalDurationMs - 1000, Math.round(playheadMs))),
+                          endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 2200),
                           depth: 1.8,
                         })
                       }
                     >
-                      + Add Zoom
+                      + At Playhead
                     </button>
                   </div>
-                  <p className="text-[11px] leading-relaxed" style={{ color: "var(--rs-ink-2)" }}>
-                    Backed live by our 3,000-entry Undo/Redo stack (`Ctrl/Cmd+Z`). Closed-form
-                    spring LUT and canvas target-click attach in Step 4.
-                  </p>
+
+                  {/* Quick-Zoom Target Presets */}
+                  <div>
+                    <div className="mb-1 text-[10.5px] font-medium" style={{ color: "var(--rs-ink-3)" }}>
+                      Quick Focus Target (or click stage)
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          { id: "top-left", label: "TL" },
+                          { id: "top-right", label: "TR" },
+                          { id: "center", label: "CTR" },
+                          { id: "bottom-left", label: "BL" },
+                          { id: "bottom-right", label: "BR" },
+                        ] as { id: QuickZoomPresetPosition; label: string }[]
+                      ).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            const focus = presetTargetCenter(p.id);
+                            if (selectedZoom) {
+                              updateZoomRegion(selectedZoom.id, { focus });
+                            } else {
+                              addZoomRegion({
+                                startMs: Math.max(0, Math.min(totalDurationMs - 1000, Math.round(playheadMs))),
+                                endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 2200),
+                                depth: 2.0,
+                                focus,
+                              });
+                            }
+                          }}
+                          className="rounded-md py-1 text-[10.5px] font-semibold transition"
+                          style={{
+                            background: "var(--rs-surface)",
+                            border: "1px solid var(--rs-border)",
+                          }}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Spring Damping Presets + Curve Preview */}
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-[10.5px]">
+                      <span style={{ color: "var(--rs-ink-3)" }}>Closed-Form Spring LUT (125 Hz)</span>
+                      <span className="tabular-nums font-semibold" style={{ color: "var(--rs-accent-text)" }}>
+                        {sampledZoom.amount.toFixed(2)}x
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(["mellow", "smooth", "balanced", "snappy", "instant"] as const).map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setSpringPreset(p)}
+                          className="rounded-md py-1 text-[10px] font-medium capitalize"
+                          style={{
+                            background: springPreset === p ? "var(--rs-accent)" : "var(--rs-surface)",
+                            color: springPreset === p ? "#fff" : "var(--rs-ink-2)",
+                            border: "1px solid var(--rs-border)",
+                          }}
+                        >
+                          {p}
+                        </button>
+                      ))}
+                    </div>
+                    <svg
+                      viewBox="0 0 200 40"
+                      className="mt-2 h-10 w-full rounded-lg border border-white/10 bg-black/25"
+                      aria-label="Spring zoom envelope curve"
+                    >
+                      <path
+                        d={zoomCurvePath}
+                        fill="none"
+                        stroke="#818cf8"
+                        strokeWidth="2"
+                      />
+                      <line
+                        x1={(playheadMs / Math.max(1, totalDurationMs)) * 200}
+                        y1={0}
+                        x2={(playheadMs / Math.max(1, totalDurationMs)) * 200}
+                        y2={40}
+                        stroke="#34d399"
+                        strokeWidth="1.5"
+                      />
+                    </svg>
+                  </div>
+
+                  {/* Auto-Zoom from Clicks & Hover Worker */}
+                  <button
+                    type="button"
+                    disabled={hoverProgress !== null}
+                    onClick={() => void handleRunAutoZoom()}
+                    className="rs-btn-ghost w-full justify-center py-1.5 text-[11px]"
+                  >
+                    <Wand2 size={12.5} />
+                    <span>
+                      {hoverProgress !== null
+                        ? `Analyzing UI Hovers (${Math.round(hoverProgress * 100)}%)...`
+                        : "Auto-Zoom (Clicks & Hover Bursts)"}
+                    </span>
+                  </button>
+
+                  {selectedZoom && (
+                    <div className="space-y-1.5 rounded-lg border border-indigo-500/25 bg-black/20 p-2.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold">Selected Zoom Depth</span>
+                        <span className="tabular-nums">{selectedZoom.depth.toFixed(1)}x</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1.2}
+                        max={4.0}
+                        step={0.1}
+                        value={selectedZoom.depth}
+                        onChange={(e) =>
+                          updateZoomRegion(
+                            selectedZoom.id,
+                            { depth: Number(e.target.value) },
+                            { coalesce: true }
+                          )
+                        }
+                        className="w-full accent-indigo-500"
+                      />
+                    </div>
+                  )}
+
                   {zooms.length > 0 && (
                     <div className="space-y-1 pt-1">
                       {zooms.map((z) => (
                         <div
                           key={z.id}
-                          className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px]"
+                          onClick={() => selectRegion({ selectedZoomId: z.id })}
+                          className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px]"
                           style={{
                             background: "var(--rs-surface)",
                             border: `1px solid ${
@@ -274,11 +540,14 @@ export function StudioWorkspacePreview() {
                           }}
                         >
                           <span>
-                            {z.depth}x • {formatMmSs(z.startMs)}–{formatMmSs(z.endMs)}
+                            {z.depth.toFixed(1)}x ({z.mode}) • {formatMmSs(z.startMs)}–{formatMmSs(z.endMs)}
                           </span>
                           <button
                             type="button"
-                            onClick={() => deleteZoomRegion(z.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteZoomRegion(z.id);
+                            }}
                             title="Delete zoom"
                           >
                             <Trash2 size={12} />
@@ -292,13 +561,91 @@ export function StudioWorkspacePreview() {
             )}
 
             {inspectorSection === "cursor" && (
-              <div className="rs-well rounded-xl p-3 space-y-1.5">
-                <div className="font-semibold">Cursor Physics &amp; Key Sounds</div>
-                <p className="text-[11px] leading-relaxed" style={{ color: "var(--rs-ink-2)" }}>
-                  1024 px vector cursor upscaling, direct/trailing springs, velocity sway, click
-                  ripples, and optional mechanical key/click audio (±1.5% pitch jitter) (Steps
-                  4–5).
-                </p>
+              <div className="space-y-2.5">
+                <div className="rs-well rounded-xl p-3 space-y-2.5">
+                  <div className="font-semibold">Cursor Choreography &amp; Springs</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(["on-pointer", "trailing", "hidden"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => patchAppearance({ cursorMode: m })}
+                        className="rounded-lg py-1.5 text-[11px] font-medium capitalize"
+                        style={{
+                          background:
+                            project.timeline.appearance.cursorMode === m
+                              ? "var(--rs-accent)"
+                              : "var(--rs-surface)",
+                          color:
+                            project.timeline.appearance.cursorMode === m
+                              ? "#fff"
+                              : "var(--rs-ink-2)",
+                          border: "1px solid var(--rs-border)",
+                        }}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span>Cursor Scale</span>
+                      <span className="tabular-nums">
+                        {project.timeline.appearance.cursorScale.toFixed(2)}x
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={2.0}
+                      step={0.05}
+                      value={project.timeline.appearance.cursorScale}
+                      onChange={(e) =>
+                        patchAppearance(
+                          { cursorScale: Number(e.target.value) },
+                          { coalesce: true }
+                        )
+                      }
+                      className="w-full accent-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="rs-well rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">Input Foley Sound Pack</span>
+                    <button
+                      type="button"
+                      onClick={() => auditionInputSoundPack(soundPack)}
+                      className="rs-btn-ghost py-1 text-[10.5px]"
+                    >
+                      <Volume2 size={12} />
+                      <span>Audition</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(["mechanical", "laptop", "soft-pop", "mouse-click"] as const).map((pack) => (
+                      <button
+                        key={pack}
+                        type="button"
+                        onClick={() => setSoundPack(pack)}
+                        className="rounded-lg py-1.5 text-[11px] font-medium capitalize"
+                        style={{
+                          background: soundPack === pack ? "var(--rs-accent-soft)" : "var(--rs-surface)",
+                          color: soundPack === pack ? "var(--rs-accent-text)" : "var(--rs-ink-2)",
+                          border: `1px solid ${
+                            soundPack === pack ? "var(--rs-accent-border)" : "var(--rs-border)"
+                          }`,
+                        }}
+                      >
+                        {pack}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10.5px]" style={{ color: "var(--rs-ink-3)" }}>
+                    Deterministic ±1.5% pitch jitter, cursor-X panning &amp; -1 dBFS tanh soft limiter.
+                  </p>
+                </div>
               </div>
             )}
 
@@ -403,7 +750,14 @@ export function StudioWorkspacePreview() {
             style={{ containerType: "size" }}
           >
             <div
-              className="relative flex items-center justify-center overflow-hidden rounded-2xl p-6 shadow-2xl transition-all"
+              onClick={(e) => {
+                if (!selectedZoom) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const cx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const cy = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                updateZoomRegion(selectedZoom.id, { focus: { cx, cy } });
+              }}
+              className="relative flex cursor-crosshair items-center justify-center overflow-hidden rounded-2xl p-6 shadow-2xl transition-all"
               style={{
                 width: `min(100cqw, calc(100cqh * ${ratioNumber}))`,
                 height: `min(100cqh, calc(100cqw / ${ratioNumber}))`,
@@ -412,18 +766,39 @@ export function StudioWorkspacePreview() {
                 boxShadow: "0 24px 60px -16px rgba(0, 0, 0, 0.55)",
               }}
             >
-              <div className="flex max-w-md flex-col items-center rounded-2xl border border-white/25 bg-black/50 p-5 text-center text-white backdrop-blur-md">
-                <Sparkles size={20} className="text-indigo-300" />
-                <div className="mt-2 text-sm font-semibold">
-                  {clips.length > 0
-                    ? `${clips.length} Clip${clips.length > 1 ? "s" : ""} Loaded (${formatMmSs(totalDurationMs)})`
-                    : `Studio Preview (${aspectRatio})`}
+              <div
+                className="relative flex h-full w-full items-center justify-center rounded-xl border border-white/20 bg-zinc-950/65 p-5 text-center text-white backdrop-blur-md transition-transform duration-75"
+                style={{
+                  transformOrigin: `${sampledZoom.center.x * 100}% ${sampledZoom.center.y * 100}%`,
+                  transform: `scale(${sampledZoom.amount.toFixed(4)})`,
+                }}
+              >
+                <div className="flex max-w-md flex-col items-center">
+                  <Sparkles size={20} className="text-indigo-300" />
+                  <div className="mt-2 text-sm font-semibold">
+                    {clips.length > 0
+                      ? `${clips.length} Clip${clips.length > 1 ? "s" : ""} Loaded (${formatMmSs(totalDurationMs)})`
+                      : `Studio Preview (${aspectRatio})`}
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-white/75">
+                    Zoom {sampledZoom.amount.toFixed(2)}x @ ({sampledZoom.center.x.toFixed(2)},{" "}
+                    {sampledZoom.center.y.toFixed(2)}) • {zooms.length} zoom(s), {masks.length} mask(s).
+                    Full WebGPU WGSL + PixiJS v8 compositor attaches in Step 5.
+                  </p>
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-white/75">
-                  {clips.length > 0
-                    ? `${zooms.length} zoom segment(s), ${masks.length} mask(s). Interactive playback canvas attaches in Steps 4–5.`
-                    : "Import an MP4/WebM clip into OPFS or record a screen take in Step 3."}
-                </p>
+
+                {sampledCursor && (
+                  <div
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-lg ring-2 ring-indigo-500"
+                    style={{
+                      left: `${sampledCursor.x * 100}%`,
+                      top: `${sampledCursor.y * 100}%`,
+                      width: `${Math.round(14 * sampledCursor.scale)}px`,
+                      height: `${Math.round(14 * sampledCursor.scale)}px`,
+                      opacity: sampledCursor.opacity,
+                    }}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -472,8 +847,11 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Auto-Suggest Zooms (Step 4)"
-                onClick={() => setInspectorSection("zoom")}
+                title="Auto-Suggest Zooms"
+                onClick={() => {
+                  setInspectorSection("zoom");
+                  void handleRunAutoZoom();
+                }}
               >
                 <Wand2 size={15} />
               </button>
@@ -481,9 +859,14 @@ export function StudioWorkspacePreview() {
 
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-medium tabular-nums" style={{ color: "var(--rs-ink-2)" }}>
-                00:00
+                {formatMmSs(playheadMs)}
               </span>
-              <button type="button" className="rs-icon-btn" title="Skip Back">
+              <button
+                type="button"
+                className="rs-icon-btn"
+                title="Skip Back 2s"
+                onClick={() => setPlayheadMs((p) => Math.max(0, p - 2000))}
+              >
                 <SkipBack size={13.5} />
               </button>
               <button
@@ -495,7 +878,12 @@ export function StudioWorkspacePreview() {
               >
                 {demoPlaying ? <Pause size={13} /> : <Play size={13} />}
               </button>
-              <button type="button" className="rs-icon-btn" title="Skip Forward">
+              <button
+                type="button"
+                className="rs-icon-btn"
+                title="Skip Forward 2s"
+                onClick={() => setPlayheadMs((p) => Math.min(totalDurationMs, p + 2000))}
+              >
                 <SkipForward size={13.5} />
               </button>
               <span className="text-[11px] font-medium tabular-nums" style={{ color: "var(--rs-ink-3)" }}>
@@ -544,11 +932,18 @@ export function StudioWorkspacePreview() {
           {timelineExpanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
         </button>
 
-        <div className="rs-panel rs-squircle relative flex h-full flex-col justify-between overflow-hidden rounded-2xl px-4 py-2.5">
+        <div
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            setPlayheadMs(Math.round(frac * totalDurationMs));
+          }}
+          className="rs-panel rs-squircle relative flex h-full cursor-pointer flex-col justify-between overflow-hidden rounded-2xl px-4 py-2.5"
+        >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute top-0 bottom-0 z-10 flex flex-col items-center"
-            style={{ left: "26%" }}
+            style={{ left: `${(playheadMs / Math.max(1, totalDurationMs)) * 100}%` }}
           >
             <div className="rs-playhead-head" />
             <div className="rs-playhead-line flex-1" />
@@ -573,7 +968,13 @@ export function StudioWorkspacePreview() {
                 return (
                   <div
                     key={z.id}
-                    className="rs-candy-pill absolute"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectRegion({ selectedZoomId: z.id });
+                      setInspectorSection("zoom");
+                      setPlayheadMs(Math.round((z.startMs + z.endMs) * 0.5));
+                    }}
+                    className="rs-candy-pill absolute cursor-pointer"
                     style={{
                       left: `${leftPct}%`,
                       width: `${widthPct}%`,
