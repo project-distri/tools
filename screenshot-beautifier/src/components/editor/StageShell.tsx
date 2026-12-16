@@ -74,6 +74,7 @@ export function StageShell() {
   const setEditingTextId = useStudioStore((s) => s.setEditingTextId);
   const setMotionPlaying = useStudioStore((s) => s.setMotionPlaying);
   const updateScene = useStudioStore((s) => s.updateScene);
+  const interacting = useStudioStore((s) => s.interacting);
 
   const stageRef = useRef<HTMLElement>(null);
   const stageBoxRef = useRef<HTMLDivElement>(null);
@@ -263,10 +264,13 @@ export function StageShell() {
     const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
     const cssW = Math.max(1, layout.canvas.width * effectiveZoom);
     const cssH = Math.max(1, layout.canvas.height * effectiveZoom);
-    // Target device scale capped cleanly so 3D warp sliders stay responsive at 60fps
+    // Full resting raster scale vs. lightweight interactive draft scale during active drags.
     const renderScale = Math.min(2, Math.max(0.2, (cssW * dpr) / layout.canvas.width));
-    const pxW = Math.max(1, Math.round(layout.canvas.width * renderScale));
-    const pxH = Math.max(1, Math.round(layout.canvas.height * renderScale));
+    const draftScale = Math.min(renderScale, Math.max(0.2, (cssW * 0.85) / layout.canvas.width), 1);
+    const animScale = Math.min(1.5, renderScale);
+    const activeScale = interacting ? draftScale : shouldAnimate ? animScale : renderScale;
+    const pxW = Math.max(1, Math.round(layout.canvas.width * activeScale));
+    const pxH = Math.max(1, Math.round(layout.canvas.height * activeScale));
 
     if (canvas.width !== pxW) canvas.width = pxW;
     if (canvas.height !== pxH) canvas.height = pxH;
@@ -309,7 +313,8 @@ export function StageShell() {
         const curAssets = frameAssets();
         const pose = evaluateScene(displayScene, t, { assets: curAssets });
         renderScene(ctx, pose, curAssets, {
-          scale: renderScale,
+          scale: activeScale,
+          interactive: interacting,
           cache: cacheRef.current ?? undefined,
           emptySlots: "placeholder",
         });
@@ -328,7 +333,8 @@ export function StageShell() {
         ? evaluateScene(displayScene, playTimeRef.current, { assets: pausedAssets })
         : displayScene;
     renderScene(ctx, pausedPose, pausedAssets, {
-      scale: renderScale,
+      scale: activeScale,
+      interactive: interacting,
       cache: cacheRef.current ?? undefined,
       emptySlots: "placeholder",
     });
@@ -348,6 +354,7 @@ export function StageShell() {
     assetsVersion,
     seekTick,
     videoTick,
+    interacting,
   ]);
 
   // Free retained offscreen cached bitmaps when StageShell unmounts

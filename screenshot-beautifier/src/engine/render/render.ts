@@ -60,6 +60,7 @@ import {
 } from "../math/matrix";
 import { type Path, projectPath, roundedRectPath, tracePath } from "../math/path";
 import { mixColors, toCss } from "../math/color";
+import { stableStringify } from "../math/random";
 import { resolveShadowLayers } from "../presets/shadows";
 import type { Scene } from "../scene/types";
 import { drawBackground } from "./background";
@@ -67,7 +68,13 @@ import { RenderCache } from "./cache";
 import { drawCard } from "./card";
 import { shapePath } from "./draw";
 import { type CanvasLike, type Ctx2D, type RenderEnvironment, defaultEnvironment, get2d } from "./env";
-import { warpPerspective } from "./perspective";
+import {
+  type WarpPyramid,
+  buildWarpPyramid,
+  warpPyramidBytes,
+  warpPerspective,
+  warpPerspectiveFromPyramid,
+} from "./perspective";
 import { affinePath, drawAlphaShadows, drawShadows } from "./shadow";
 
 /**
@@ -84,6 +91,8 @@ export interface RenderOptions {
   matte?: string | null;
   /** Policy for empty slots in multi-screen group layouts (`"skip"` omits them; `"placeholder"` draws dashed drop targets). */
   emptySlots?: "skip" | "placeholder";
+  /** Hint that the user is actively dragging a 3D tilt/transform slider; enables cached fast-bilinear draft rendering. */
+  interactive?: boolean;
 }
 
 /**
@@ -247,9 +256,69 @@ function resolveAutoFrameTheme(
   return { ...scene, card: { ...scene.card, frame: { ...scene.card.frame, theme: resolved } } };
 }
 
+/** Deterministic cache key for flat supersampled card rasters / premultiplied mip pyramids. */
+function buildFlatCardCacheKey(
+  scene: Scene,
+  layout: SceneLayout,
+  s: number,
+  assets: AssetResolver,
+): string {
+  const c = scene.content;
+  const contentPart =
+    c.kind === "image"
+      ? {
+          kind: "image",
+          asset: c.assetId ? assets.get(c.assetId)?.id ?? c.assetId : null,
+          crop: c.crop,
+          tall: c.tall,
+          cap: c.cap,
+          fade: c.fade,
+          sampling: c.sampling,
+        }
+      : c.kind === "code"
+        ? {
+            kind: "code",
+            code: c.code,
+            language: c.language,
+            theme: c.theme,
+            title: c.title,
+            lineNumbers: c.lineNumbers,
+            fontSize: c.fontSize,
+            highlight: c.highlight,
+            chrome: c.chrome,
+            tokenKey: c.tokens?.key,
+          }
+        : c;
+
+  const hw = layout.card.hardware;
+  const hwReady = hw
+    ? [
+        assets.get(hw.spec.bodyAssetId)?.images.length ?? 0,
+        assets.get(hw.spec.maskAssetId)?.images.length ?? 0,
+      ]
+    : null;
+
+  return `flatpyr:${stableStringify({
+    s,
+    size: layout.card.size,
+    contentPixels: layout.contentPixels,
+    contentPart,
+    frame: scene.card.frame,
+    hwReady,
+    radius: scene.card.radius,
+    border: scene.card.border,
+    inset: scene.card.inset,
+    filters: scene.card.filters,
+    anns: scene.annotations.filter((a) => a.anchor === "content" || a.kind === "redact"),
+  })}`;
+}
+
 /**
- * Renders a supersampled flat card at `perspectiveMagnification(D)` and warps it through
- * inverse-homography perspective mapping (`warpPerspective`) into `[0, W) x [0, H)`.
+ * Renders (or retrieves from `deps.cache`) a supersampled flat card + premultiplied mip pyramid,
+ * then warps it through inverse-homography perspective mapping into `[0, W) x [0, H)`.
+ *
+ * Caching the flat card & pyramid eliminates redundant card redraws and `premultiply` allocations
+ * while dragging 3D tilt controls or playing 3D motion animations.
  */
 function drawTiltedCard(
   scene: Scene,
@@ -258,18 +327,37 @@ function drawTiltedCard(
   W: number,
   H: number,
   deps: { env: RenderEnvironment; cache: RenderCache; assets: AssetResolver },
+  interactive = false,
 ): { warped: { canvas: CanvasLike; x: number; y: number } | null } {
   const { card } = layout;
-  const sMax = perspectiveMagnification(D, card.size.width, card.size.height);
+  const rawS = perspectiveMagnification(D, card.size.width, card.size.height);
+  // Quantize scale during interactive drag so mip pyramids hit cache across continuous tilt changes.
+  const sMax = interactive
+    ? Math.max(0.5, Math.min(1.25, Math.round(rawS * 4) / 4))
+    : Math.round(rawS * 20) / 20;
   const margin = 2;
   const sw = Math.ceil(card.size.width * sMax + 2 * margin);
   const sh = Math.ceil(card.size.height * sMax + 2 * margin);
-  const flat = deps.env.createCanvas(sw, sh);
-  const g = get2d(flat, { willReadFrequently: true });
-  g.setTransform(sMax, 0, 0, sMax, margin, margin);
-  drawCard(g, scene, layout, { ...deps, pixelRatio: sMax });
+
+  const key = buildFlatCardCacheKey(scene, layout, sMax, deps.assets);
+  const pyramid = deps.cache.get<WarpPyramid>(key, () => {
+    const flat = deps.env.createCanvas(sw, sh);
+    const g = get2d(flat, { willReadFrequently: true });
+    g.setTransform(sMax, 0, 0, sMax, margin, margin);
+    drawCard(g, scene, layout, { ...deps, pixelRatio: sMax });
+    const built = buildWarpPyramid(flat, sw, sh);
+    return { value: built, bytes: warpPyramidBytes(built) };
+  });
+
   const srcToCard: Mat3 = [1 / sMax, 0, -margin / sMax, 0, 1 / sMax, -margin / sMax, 0, 0, 1];
-  const warped = warpPerspective(deps.env, flat, sw, sh, multiply(D, srcToCard), W, H);
+  const warped = warpPerspectiveFromPyramid(
+    deps.env,
+    pyramid,
+    multiply(D, srcToCard),
+    W,
+    H,
+    interactive,
+  );
   return { warped };
 }
 
@@ -287,9 +375,11 @@ function drawReflection(
   H: number,
   spec: { opacity: number; height: number; gap: number },
   deps: { env: RenderEnvironment; cache: RenderCache; assets: AssetResolver },
+  interactive = false,
 ): void {
   const { card } = layout;
-  const s = Math.min(3, perspectiveMagnification(D, card.size.width, card.size.height));
+  const rawS = Math.min(3, perspectiveMagnification(D, card.size.width, card.size.height));
+  const s = interactive ? Math.min(1.25, rawS) : rawS;
   const { flat, g, sw, sh, srcToCard, margin } = flatCard(scene, layout, s, deps);
   const yBottom = margin + card.size.height * s;
   const yTop = yBottom - Math.max(0.05, Math.min(1, spec.height)) * card.size.height * s;
@@ -315,7 +405,7 @@ function drawReflection(
     ctx.drawImage(flat, 0, 0);
     ctx.restore();
   } else {
-    const warped = warpPerspective(deps.env, flat, sw, sh, M, W, H);
+    const warped = warpPerspective(deps.env, flat, sw, sh, M, W, H, interactive);
     if (warped) ctx.drawImage(warped.canvas, warped.x, warped.y);
   }
 }
@@ -332,6 +422,7 @@ function drawCardPass(
   W: number,
   H: number,
   deps: { env: RenderEnvironment; cache: RenderCache; assets: AssetResolver },
+  interactive = false,
 ): void {
   const unit = layout.k * scale;
   const D: Mat3 = multiply([scale, 0, 0, 0, scale, 0, 0, 0, 1], layout.cardToCanvas);
@@ -340,7 +431,7 @@ function drawCardPass(
 
   const reflection = scene.card.reflection;
   if (reflection && reflection.opacity > 0) {
-    drawReflection(ctx, scene, layout, D, W, H, reflection, deps);
+    drawReflection(ctx, scene, layout, D, W, H, reflection, deps, interactive);
   }
 
   const stack = scene.card.stack;
@@ -421,9 +512,10 @@ function drawCardPass(
       return;
     }
 
-    const { warped } = drawTiltedCard(scene, layout, D, W, H, deps);
+    const { warped } = drawTiltedCard(scene, layout, D, W, H, deps, interactive);
     if (warped) {
-      if (layers.length) {
+      const activeLayers = interactive ? layers.slice(0, 1) : layers;
+      if (activeLayers.length) {
         drawAlphaShadows(ctx, {
           env: deps.env,
           source: warped.canvas,
@@ -431,7 +523,7 @@ function drawCardPass(
           drawY: warped.y,
           drawW: warped.canvas.width,
           drawH: warped.canvas.height,
-          layers,
+          layers: activeLayers,
           color: scene.card.shadow.color,
           unit,
           canvasWidth: W,
@@ -467,7 +559,7 @@ function drawCardPass(
     });
     ctx.restore();
   } else {
-    const { warped } = drawTiltedCard(scene, layout, D, W, H, deps);
+    const { warped } = drawTiltedCard(scene, layout, D, W, H, deps, interactive);
     if (warped) ctx.drawImage(warped.canvas, warped.x, warped.y);
   }
 }
@@ -620,6 +712,7 @@ function renderGroup(
   assets: AssetResolver,
   options: RenderOptions,
 ): RenderResult {
+  const interactive = Boolean(options.interactive);
   const scale = options.scale ?? 1;
   const env = options.env ?? defaultEnvironment();
   const cache = options.cache ?? defaultCache();
@@ -652,7 +745,7 @@ function renderGroup(
     sceneInput.background.grain,
     W,
     H,
-    { env, cache, assets, unit, scale, palette: activePalette },
+    { env, cache, assets, unit, scale, palette: activePalette, interactive },
     {
       blur: sceneInput.background.blur,
       texture: sceneInput.background.texture,
@@ -683,7 +776,7 @@ function renderGroup(
       }
       continue;
     }
-    drawCardPass(ctx, slotResolved, slot, scale, W, H, deps);
+    drawCardPass(ctx, slotResolved, slot, scale, W, H, deps, interactive);
   }
 
   drawForegroundAccents(ctx, sceneInput, scale, unit, W, H, assets);
@@ -719,6 +812,7 @@ export function renderScene(
   if (activeLayout(sceneInput)) {
     return renderGroup(ctx, sceneInput, assets, options);
   }
+  const interactive = Boolean(options.interactive);
   const scale = options.scale ?? 1;
   const env = options.env ?? defaultEnvironment();
   const cache = options.cache ?? defaultCache();
@@ -750,7 +844,7 @@ export function renderScene(
     scene.background.grain,
     W,
     H,
-    { env, cache, assets, unit, scale, palette: activePalette },
+    { env, cache, assets, unit, scale, palette: activePalette, interactive },
     {
       blur: scene.background.blur,
       texture: scene.background.texture,
@@ -766,7 +860,7 @@ export function renderScene(
     drawCaption(ctx, scene.caption, layout.caption, scale, W / scale, tone);
   }
 
-  drawCardPass(ctx, scene, layout, scale, W, H, deps);
+  drawCardPass(ctx, scene, layout, scale, W, H, deps, interactive);
   drawForegroundAccents(ctx, scene, scale, unit, W, H, assets);
 
   ctx.restore();

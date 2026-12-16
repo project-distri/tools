@@ -17,6 +17,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { useStudioStore } from "../../state/store";
 
 /**
  * Option descriptor rendered inside a `Segmented` tab/pill selector.
@@ -122,6 +123,9 @@ export function CandySlider({
   onChange: (next: number) => void;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef(false);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingXRef = useRef<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(String(value));
 
@@ -144,6 +148,36 @@ export function CandySlider({
     const fixed = Number(Math.max(min, Math.min(max, snapped)).toFixed(4));
     onChange(fixed);
   };
+  const updateFromClientXRef = useRef(updateFromClientX);
+  updateFromClientXRef.current = updateFromClientX;
+
+  /** Cancel any queued rAF, flush final drag coordinate, and settle interactive draft mode. */
+  const endDrag = () => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    const x = pendingXRef.current;
+    pendingXRef.current = null;
+    if (x !== null) updateFromClientXRef.current(x);
+    useStudioStore.getState().setInteracting(false);
+  };
+
+  // Ensure unmount during an active drag cleans up pending animation frames and draft flag.
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      if (draggingRef.current) {
+        draggingRef.current = false;
+        useStudioStore.getState().setInteracting(false);
+      }
+    };
+  }, []);
 
   return (
     <div className="field">
@@ -159,13 +193,30 @@ export function CandySlider({
         aria-valuenow={value}
         onPointerDown={(e) => {
           e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          draggingRef.current = true;
+          useStudioStore.getState().setInteracting(true);
           updateFromClientX(e.clientX);
         }}
         onPointerMove={(e) => {
-          if (e.buttons !== 1) return;
-          updateFromClientX(e.clientX);
+          if (!draggingRef.current) return;
+          if (e.pointerType === "mouse" && e.buttons === 0) {
+            endDrag();
+            return;
+          }
+          pendingXRef.current = e.clientX;
+          if (rafIdRef.current === null) {
+            rafIdRef.current = requestAnimationFrame(() => {
+              rafIdRef.current = null;
+              const x = pendingXRef.current;
+              pendingXRef.current = null;
+              if (x !== null) updateFromClientXRef.current(x);
+            });
+          }
         }}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
         onKeyDown={(e) => {
           if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
             e.preventDefault();

@@ -18,6 +18,69 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
+import { useStudioStore } from "../../state/store";
+
+/**
+ * Attaches rAF-coalesced `pointermove`, `pointerup`, and `pointercancel` window listeners
+ * while `dragging` is active, keeping `useStudioStore.interacting` enabled for draft rendering.
+ */
+function useCoalescedDrag(
+  dragging: boolean,
+  onMoveClient: (clientX: number, clientY: number) => void,
+  onEnd: () => void,
+): void {
+  const moveRef = useRef(onMoveClient);
+  moveRef.current = onMoveClient;
+  const endRef = useRef(onEnd);
+  endRef.current = onEnd;
+
+  useEffect(() => {
+    if (!dragging) return;
+    useStudioStore.getState().setInteracting(true);
+    let rafId: number | null = null;
+    let pendingPt: { x: number; y: number } | null = null;
+
+    const flushPending = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      const pt = pendingPt;
+      pendingPt = null;
+      if (pt) moveRef.current(pt.x, pt.y);
+    };
+
+    const handleMove = (e: PointerEvent) => {
+      e.preventDefault();
+      pendingPt = { x: e.clientX, y: e.clientY };
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          const pt = pendingPt;
+          pendingPt = null;
+          if (pt) moveRef.current(pt.x, pt.y);
+        });
+      }
+    };
+
+    const handleUp = () => {
+      flushPending();
+      useStudioStore.getState().setInteracting(false);
+      endRef.current();
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+      useStudioStore.getState().setInteracting(false);
+    };
+  }, [dragging]);
+}
 
 /**
  * Props accepted by the circular `TiltJoystick` control.
@@ -79,20 +142,7 @@ export function TiltJoystick({
     [maxAngle, onChange, radius],
   );
 
-  useEffect(() => {
-    if (!dragging) return;
-    const handleMove = (e: PointerEvent) => {
-      e.preventDefault();
-      updateFromClient(e.clientX, e.clientY);
-    };
-    const handleUp = () => setDragging(false);
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
-    return () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-    };
-  }, [dragging, updateFromClient]);
+  useCoalescedDrag(dragging, updateFromClient, () => setDragging(false));
 
   const isTilted = rotateX !== 0 || rotateY !== 0;
 
@@ -107,6 +157,7 @@ export function TiltJoystick({
         onPointerDown={(e) => {
           e.preventDefault();
           (e.currentTarget as HTMLDivElement).setPointerCapture?.(e.pointerId);
+          useStudioStore.getState().setInteracting(true);
           setDragging(true);
           updateFromClient(e.clientX, e.clientY);
         }}
@@ -301,23 +352,10 @@ export function TransformPreview({
     [dragMode, onChangeOffset, onChangeTilt],
   );
 
-  useEffect(() => {
-    if (!dragging) return;
-    const onMove = (e: PointerEvent) => {
-      e.preventDefault();
-      handleMove(e.clientX, e.clientY);
-    };
-    const onUp = () => {
-      setDragging(false);
-      setSnappedKey(null);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-  }, [dragging, handleMove]);
+  useCoalescedDrag(dragging, handleMove, () => {
+    setDragging(false);
+    setSnappedKey(null);
+  });
 
   return (
     <div className="space-y-1.5 select-none flex-1 min-w-0">
@@ -363,6 +401,7 @@ export function TransformPreview({
             rX: rotateX,
             rY: rotateY,
           };
+          useStudioStore.getState().setInteracting(true);
           setDragging(true);
         }}
         onDoubleClick={() => {

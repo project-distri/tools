@@ -172,9 +172,13 @@ export interface StudioState extends StudioHistorySlice {
   commandOpen: boolean;
   /** Keyboard Shortcuts (`?`) modal visibility. */
   shortcutsOpen: boolean;
+  /** Transient flag while user actively drags a 3D tilt or slider control (excluded from undo history). */
+  interacting: boolean;
 
   /** Switch workspace mode, adapting `scene.content`, layout, and default frames cleanly. */
   setMode: (mode: StudioMode) => void;
+  /** Toggle transient pointer-drag draft state for smooth interactive 3D rendering. */
+  setInteracting: (interacting: boolean) => void;
   /** Immutably transform `appStore` panorama state. */
   updateAppStore: (recipe: (prev: AppStoreSet) => AppStoreSet) => void;
   /** Immutably transform `batch` queue state and sync `scene` if currently in `batch` mode. */
@@ -395,6 +399,7 @@ export const useStudioStore = create<StudioState>()(
       brandKits: loadInitialBrandKits(),
       commandOpen: false,
       shortcutsOpen: false,
+      interacting: false,
 
       setMode: (mode) => {
         const prev = getState().scene;
@@ -1152,6 +1157,11 @@ export const useStudioStore = create<StudioState>()(
 
       dismissToast: (id) => {
         setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+      },
+
+      setInteracting: (interacting) => {
+        if (getState().interacting === interacting) return;
+        setState({ interacting });
       },
     }),
     {

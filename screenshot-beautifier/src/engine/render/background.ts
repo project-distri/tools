@@ -55,6 +55,8 @@ export interface BackgroundDeps {
   scale: number;
   /** Optional extracted content palette used to resolve `{ kind: "auto" }` fills. */
   palette?: EnginePalette | null;
+  /** When true (active pointer drag), bypasses full-canvas CPU dithering so Auto canvas resize stays at 60fps. */
+  interactive?: boolean;
 }
 
 /**
@@ -149,8 +151,8 @@ export function drawBackground(
   const spanW = span ? W * span.count : W;
   const spanX = span ? -span.index * W : 0;
 
-  // Cache and dither banding-prone fills up to 40 MP; larger surfaces draw directly to avoid OOM.
-  if (bands(resolvedFill) && spanW * H <= 40e6) {
+  // Cache and dither banding-prone fills up to 40 MP; during interactive drag paint directly without CPU dither readback.
+  if (!deps.interactive && bands(resolvedFill) && spanW * H <= 40e6) {
     const key = `bgfill:${spanW}x${H}:${stableStringify(resolvedFill)}`;
     const cachedCanvas = deps.cache.get(key, () => {
       const c = deps.env.createCanvas(spanW, H);
