@@ -41,11 +41,17 @@ import {
   loadRnnoiseDenoiserOnDemand,
 } from "../audio/dsp/voiceEnhance";
 import {
+  extractClickSoundTriggers,
+  mixInputTriggersIntoStereoBuffer,
+} from "../audio/inputSounds";
+import {
   computeAudioRegionEnvelopeGain,
   resolveClipSourceTimeSec,
 } from "../audio/useAudioPreviewSync";
+import { WebglFallbackCompositor } from "../compositor/webgl/WebglFallbackCompositor";
 import { CursorTimeline } from "../physics/cursorPipeline";
 import { ZoomTransformTimeline } from "../physics/cameraMath";
+import { resolveCameraSpringConfig } from "../physics/springMassDamper";
 import type { ClipRegion, StudioProject } from "../schema/project";
 import { resolveProjectMediaBlob } from "../storage/projectPersistence";
 import {
@@ -266,10 +272,29 @@ export async function renderMasteredProjectAudio48k(
     anyAudioPresent = true;
   }
 
-  if (!anyAudioPresent) return null;
+  const app = project.timeline.appearance;
+  const clickTriggers =
+    app.cursorSoundPack !== "off"
+      ? extractClickSoundTriggers(project.cursorSamples, 0.72)
+      : [];
+
+  if (!anyAudioPresent && clickTriggers.length === 0) return null;
+
+  if (clickTriggers.length > 0 && app.cursorSoundPack !== "off") {
+    const foleyInterleaved = new Float32Array(totalSamples * 2);
+    mixInputTriggersIntoStereoBuffer(
+      foleyInterleaved,
+      clickTriggers,
+      app.cursorSoundPack,
+      sampleRate
+    );
+    for (let i = 0; i < totalSamples; i++) {
+      otherL[i] = (otherL[i] ?? 0) + (foleyInterleaved[i * 2] ?? 0);
+      otherR[i] = (otherR[i] ?? 0) + (foleyInterleaved[i * 2 + 1] ?? 0);
+    }
+  }
 
   // 3. Apply Voice Cleanup (RNNoise, De-click, 5-band Float64 EQ) onto voice bus
-  const app = project.timeline.appearance;
   let cleanedVoice: Float32Array[] = [voiceL, voiceR];
   if (app.audioDeclickStrength !== "off") {
     cleanedVoice = declickPlanarAudio(cleanedVoice, app.audioDeclickStrength);
@@ -289,6 +314,7 @@ export async function renderMasteredProjectAudio48k(
   }
 
   // 5. Sum buses and run BS.1770 -16 LUFS normalize + -2 dBTP brickwall limiter
+  // (skip LUFS normalization on click-only projects so sparse transients aren't over-boosted)
   const mixL = new Float32Array(totalSamples);
   const mixR = new Float32Array(totalSamples);
   for (let i = 0; i < totalSamples; i++) {
@@ -297,7 +323,7 @@ export async function renderMasteredProjectAudio48k(
   }
 
   const mastered = normalizeAndLimitAudio([mixL, mixR], sampleRate, {
-    normalize: app.audioNormalizeLufs,
+    normalize: anyAudioPresent ? app.audioNormalizeLufs : false,
   });
 
   return {
@@ -306,13 +332,6 @@ export async function renderMasteredProjectAudio48k(
     sampleRate,
     outputLufs: mastered.outputLufs,
   };
-}
-
-function parseLinearGradientColors(css: string): [string, string] {
-  const hexes = css.match(/#[0-9a-fA-F]{6}/g);
-  if (hexes && hexes.length >= 2) return [hexes[0]!, hexes[1]!];
-  if (hexes && hexes.length === 1) return [hexes[0]!, "#0f172a"];
-  return ["#312e81", "#7c3aed"];
 }
 
 function seekVideoElement(video: HTMLVideoElement, timeSec: number): Promise<void> {
@@ -373,7 +392,8 @@ async function createExportFrameRenderer(
   const urlsToRevoke: string[] = [];
   const screenAsset =
     project.assets.find((a) => a.kind === "screen" || a.kind === "mixed") ?? null;
-  const webcamAsset = project.assets.find((a) => a.kind === "webcam") ?? null;
+  const webcamAsset =
+    [...project.assets].reverse().find((a) => a.kind === "webcam") ?? null;
 
   const loadVideo = async (asset: NonNullable<typeof screenAsset>): Promise<HTMLVideoElement | null> => {
     const blob = await resolveProjectMediaBlob(asset);
@@ -403,174 +423,111 @@ async function createExportFrameRenderer(
   ]);
 
   const app = project.timeline.appearance;
+  let bgImageEl: HTMLImageElement | null = null;
+  if (app.backgroundType === "image" && app.backgroundValue) {
+    bgImageEl = await new Promise<HTMLImageElement | null>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      const timer = setTimeout(() => resolve(null), 1500);
+      img.onload = () => {
+        clearTimeout(timer);
+        resolve(img);
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        resolve(null);
+      };
+      img.src = app.backgroundValue;
+    });
+  }
+
   const zoomTimeline = new ZoomTransformTimeline({
     zoomRegions: project.timeline.zoomRegions,
     cursorSamples: project.cursorSamples,
     totalDurationMs,
+    spring: resolveCameraSpringConfig(app.zoomSpringPreset),
   });
   const cursorTimeline = new CursorTimeline(project.cursorSamples, totalDurationMs, {
     mode: app.cursorMode,
     cursorScale: app.cursorScale,
   });
-  const [c1, c2] = parseLinearGradientColors(app.backgroundValue);
+
+  // Share WebglFallbackCompositor + overlayRenderer with live preview so exported MP4/WebM/GIF
+  // match 3D tilt homography, squircle SDF, zoom crop, cropped masks, cursor, and PiP identically.
+  const baseCanvas = document.createElement("canvas");
+  baseCanvas.width = width;
+  baseCanvas.height = height;
+  const overlayCanvas = document.createElement("canvas");
+  overlayCanvas.width = width;
+  overlayCanvas.height = height;
+  const compositor = new WebglFallbackCompositor(baseCanvas, overlayCanvas);
+  compositor.resize(width, height);
+
+  let exportFrameToken = 0;
 
   const drawAtMs = async (timeMs: number) => {
-    // Seek videos if present
     const clipMap = resolveClipSourceTimeSec(timeMs, project.timeline.clipRegions);
-    const seekSec = clipMap.inClip ? clipMap.sourceTimeSec : timeMs / 1000;
+    const seekSec =
+      project.timeline.clipRegions.length > 0 && clipMap.inClip
+        ? clipMap.sourceTimeSec
+        : timeMs / 1000;
     if (screenVideo) await seekVideoElement(screenVideo, seekSec);
     if (webcamVideo) await seekVideoElement(webcamVideo, seekSec);
-
-    // 1. Background
-    if (app.backgroundType === "transparent") {
-      ctx.clearRect(0, 0, width, height);
-    } else if (app.backgroundType === "solid") {
-      ctx.fillStyle = app.backgroundValue.startsWith("#") ? app.backgroundValue : c1;
-      ctx.fillRect(0, 0, width, height);
-    } else {
-      const grad = ctx.createLinearGradient(0, 0, width, height);
-      grad.addColorStop(0, c1);
-      grad.addColorStop(1, c2);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
-    }
-
-    // 2. Footage Frame Rect & Drop Shadow
-    const padX = Math.round(width * app.padding);
-    const padY = Math.round(height * app.padding);
-    const cardW = Math.max(32, width - padX * 2);
-    const cardH = Math.max(32, height - padY * 2);
-    const radius = Math.min(cardW * 0.25, app.cornerRadius * (height / 1080));
-
-    ctx.save();
-    if (app.shadowIntensity > 0) {
-      ctx.shadowColor = `rgba(0, 0, 0, ${(0.55 * app.shadowIntensity).toFixed(2)})`;
-      ctx.shadowBlur = Math.round(48 * app.shadowIntensity * (height / 1080));
-      ctx.shadowOffsetY = Math.round(18 * app.shadowIntensity * (height / 1080));
-      ctx.fillStyle = "#09090b";
-      ctx.beginPath();
-      ctx.roundRect(padX, padY, cardW, cardH, radius);
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // 3. Clipped Zoomed Screen Content
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(padX, padY, cardW, cardH, radius);
-    ctx.clip();
+    exportFrameToken += 1;
 
     const z = zoomTimeline.sample(timeMs);
-    const zbMinX = z.bounds.topLeft.x;
-    const zbMinY = z.bounds.topLeft.y;
-    const zbSpanX = Math.max(0.05, z.bounds.bottomRight.x - z.bounds.topLeft.x);
-    const zbSpanY = Math.max(0.05, z.bounds.bottomRight.y - z.bounds.topLeft.y);
-    if (screenVideo && screenVideo.readyState >= 2 && screenVideo.videoWidth > 0) {
-      const sw = screenVideo.videoWidth;
-      const sh = screenVideo.videoHeight;
-      ctx.drawImage(
-        screenVideo,
-        zbMinX * sw,
-        zbMinY * sh,
-        zbSpanX * sw,
-        zbSpanY * sh,
-        padX,
-        padY,
-        cardW,
-        cardH
-      );
-    } else {
-      ctx.fillStyle = "#111827";
-      ctx.fillRect(padX, padY, cardW, cardH);
-    }
-
-    // 4. Privacy Mask Regions
-    for (const mask of project.timeline.maskRegions) {
-      if (timeMs < mask.startMs || timeMs > mask.endMs) continue;
-      const xs = mask.quad.map((p) => p.x);
-      const ys = mask.quad.map((p) => p.y);
-      const rx = padX + Math.min(...xs) * cardW;
-      const ry = padY + Math.min(...ys) * cardH;
-      const rw = Math.max(4, (Math.max(...xs) - Math.min(...xs)) * cardW);
-      const rh = Math.max(4, (Math.max(...ys) - Math.min(...ys)) * cardH);
-
-      ctx.save();
-      if (mask.mode === "solid") {
-        ctx.fillStyle = mask.color;
-        ctx.fillRect(rx, ry, rw, rh);
-      } else if (mask.mode === "highlight") {
-        ctx.strokeStyle = mask.color || "#6366f1";
-        ctx.lineWidth = Math.max(3, height * 0.005);
-        ctx.strokeRect(rx, ry, rw, rh);
-      } else {
-        ctx.fillStyle =
-          mask.mode === "pixelate"
-            ? `rgba(15, 23, 42, ${Math.max(0.55, mask.intensity).toFixed(2)})`
-            : `rgba(24, 24, 27, ${Math.max(0.45, mask.intensity).toFixed(2)})`;
-        ctx.fillRect(rx, ry, rw, rh);
-      }
-      ctx.restore();
-    }
-
-    // 5. Cursor Overlay
     const cursor = cursorTimeline.sample(timeMs);
-    if (cursor && app.cursorMode !== "hidden" && cursor.opacity > 0.01) {
-      const localX = (cursor.x - zbMinX) / zbSpanX;
-      const localY = (cursor.y - zbMinY) / zbSpanY;
-      if (localX >= -0.05 && localX <= 1.05 && localY >= -0.05 && localY <= 1.05) {
-        const px = padX + localX * cardW;
-        const py = padY + localY * cardH;
-        const cSize = Math.round(22 * cursor.scale * (height / 1080));
+    const screenReady =
+      Boolean(screenVideo && screenVideo.readyState >= 2 && screenVideo.videoWidth > 0);
+    const camReady =
+      Boolean(webcamVideo && webcamVideo.readyState >= 2 && webcamVideo.videoWidth > 0);
 
-        ctx.save();
-        ctx.globalAlpha = cursor.opacity;
-        ctx.translate(px, py);
-        if (cursor.rippleAgeMs !== null && cursor.rippleAgeMs < 350) {
-          const rippleT = cursor.rippleAgeMs / 350;
-          ctx.beginPath();
-          ctx.arc(0, 0, cSize * (0.9 + rippleT * 1.4), 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(99, 102, 241, ${(0.75 * (1 - rippleT)).toFixed(2)})`;
-          ctx.lineWidth = Math.max(2, cSize * 0.14);
-          ctx.stroke();
-        }
-        ctx.rotate(cursor.rotationRad);
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(0, cSize);
-        ctx.lineTo(cSize * 0.34, cSize * 0.72);
-        ctx.lineTo(cSize * 0.78, cSize * 0.76);
-        ctx.closePath();
-        ctx.fillStyle = "#ffffff";
-        ctx.fill();
-        ctx.strokeStyle = "#09090b";
-        ctx.lineWidth = Math.max(1.5, cSize * 0.09);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
+    compositor.renderFrame({
+      timeMs,
+      outputWidth: width,
+      outputHeight: height,
+      screenSource: screenReady ? screenVideo : null,
+      screenFrameToken: screenReady ? exportFrameToken : undefined,
+      screenWidth: screenReady && screenVideo ? screenVideo.videoWidth : 1920,
+      screenHeight: screenReady && screenVideo ? screenVideo.videoHeight : 1080,
+      zoomBounds: z.bounds,
+      zoomAmount: z.amount,
+      zoomCenter: z.center,
+      zoomVelocity: z.zoomVelocity,
+      panVector: z.panVector,
+      appearance: app,
+      masks: project.timeline.maskRegions,
+      cursor,
+      webcam:
+        camReady && webcamVideo
+          ? {
+              source: webcamVideo,
+              width: webcamVideo.videoWidth || 1280,
+              height: webcamVideo.videoHeight || 720,
+              zoomActivity: z.t,
+              mirrored: true,
+            }
+          : null,
+      highResSettle: true,
+    });
 
-    ctx.restore();
-
-    // 6. Optional Webcam Picture-in-Picture Bubble
-    if (webcamVideo && webcamVideo.readyState >= 2 && webcamVideo.videoWidth > 0) {
-      const pipSize = Math.round(Math.min(width, height) * app.webcamSize);
-      const pipX = width - padX - pipSize - Math.round(height * 0.025);
-      const pipY = height - padY - pipSize - Math.round(height * 0.025);
-      const pipRadius =
-        app.webcamShape === "circle"
-          ? pipSize * 0.5
-          : app.webcamShape === "squircle"
-            ? pipSize * 0.24
-            : Math.round(pipSize * 0.08);
+    ctx.clearRect(0, 0, width, height);
+    if (bgImageEl && bgImageEl.naturalWidth > 0 && bgImageEl.naturalHeight > 0) {
+      const iw = bgImageEl.naturalWidth;
+      const ih = bgImageEl.naturalHeight;
+      const coverScale = Math.max(width / iw, height / ih) * (app.backgroundBlur > 0 ? 1.08 : 1);
+      const dw = iw * coverScale;
+      const dh = ih * coverScale;
       ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(pipX, pipY, pipSize, pipSize, pipRadius);
-      ctx.clip();
-      ctx.drawImage(webcamVideo, pipX, pipY, pipSize, pipSize);
+      if (app.backgroundBlur > 0) {
+        ctx.filter = `blur(${Math.round(app.backgroundBlur * Math.max(20, width * 0.022))}px)`;
+      }
+      ctx.drawImage(bgImageEl, (width - dw) * 0.5, (height - dh) * 0.5, dw, dh);
       ctx.restore();
     }
+    ctx.drawImage(baseCanvas, 0, 0, width, height);
+    ctx.drawImage(overlayCanvas, 0, 0, width, height);
 
-    // 7. Burned Captions
     if (app.burnCaptions && project.timeline.captionCues.length > 0) {
       renderBurnedCaptionOverlay(
         ctx,
@@ -588,6 +545,7 @@ async function createExportFrameRenderer(
     ctx,
     drawAtMs,
     dispose: () => {
+      compositor.dispose();
       for (const u of urlsToRevoke) URL.revokeObjectURL(u);
       if (screenVideo) screenVideo.src = "";
       if (webcamVideo) webcamVideo.src = "";

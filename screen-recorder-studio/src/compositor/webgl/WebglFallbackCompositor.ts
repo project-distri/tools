@@ -9,6 +9,7 @@
  *   context creation or shader compilation is unavailable
  * - Shared synchronized 2D overlay pass (`overlayCanvas`) via {@link drawStageOverlaysCanvas2D}
  */
+import { resolveCroppedCardGeometry } from "../cropMath";
 import type { FootageQuad } from "../maskHomography";
 import { computeProjectedFootageQuad, footagePoint, homographyFromQuad } from "../maskHomography";
 import { hexToRgba01, parseCssStopsForShader } from "../presets";
@@ -115,6 +116,23 @@ function compileShader(gl: WebGL2RenderingContext, type: number, src: string): W
   return s;
 }
 
+/** Cached GLSL uniform locations for zero-lookup per-frame uniform updates. */
+interface WebglUniformLocations {
+  uTex: WebGLUniformLocation | null;
+  uOutputSize: WebGLUniformLocation | null;
+  uFrameSize: WebGLUniformLocation | null;
+  uCardHalfSize: WebGLUniformLocation | null;
+  uCropBounds: WebGLUniformLocation | null;
+  uCardStyle: WebGLUniformLocation | null;
+  uBg0: WebGLUniformLocation | null;
+  uBg1: WebGLUniformLocation | null;
+  uBgTransparent: WebGLUniformLocation | null;
+  uInvH0: WebGLUniformLocation | null;
+  uInvH1: WebGLUniformLocation | null;
+  uInvH2: WebGLUniformLocation | null;
+  uHasFrame: WebGLUniformLocation | null;
+}
+
 /**
  * WebGL2 / Canvas 2D fallback implementation of {@link StudioCompositorBackend}.
  * Probes WebGL2 shader compilation at construction time and sets `kind` to `"webgl2"` or
@@ -126,6 +144,9 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
   private program: WebGLProgram | null = null;
   private vao: WebGLVertexArrayObject | null = null;
   private texture: WebGLTexture | null = null;
+  private locs: WebglUniformLocations | null = null;
+  private hasUploadedFrame = false;
+  private lastScreenToken: number | string | undefined;
   private width = 1280;
   private height = 720;
 
@@ -137,7 +158,11 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
     private readonly baseCanvas: HTMLCanvasElement,
     private readonly overlayCanvas: HTMLCanvasElement
   ) {
-    const gl = baseCanvas.getContext("webgl2", { premultipliedAlpha: true, antialias: true });
+    const gl = baseCanvas.getContext("webgl2", {
+      premultipliedAlpha: true,
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
     if (gl) {
       const vs = compileShader(gl, gl.VERTEX_SHADER, VS_GL3);
       const fs = compileShader(gl, gl.FRAGMENT_SHADER, FS_GL3);
@@ -151,6 +176,21 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
           this.program = prog;
           this.vao = gl.createVertexArray();
           this.texture = gl.createTexture();
+          this.locs = {
+            uTex: gl.getUniformLocation(prog, "uTex"),
+            uOutputSize: gl.getUniformLocation(prog, "uOutputSize"),
+            uFrameSize: gl.getUniformLocation(prog, "uFrameSize"),
+            uCardHalfSize: gl.getUniformLocation(prog, "uCardHalfSize"),
+            uCropBounds: gl.getUniformLocation(prog, "uCropBounds"),
+            uCardStyle: gl.getUniformLocation(prog, "uCardStyle"),
+            uBg0: gl.getUniformLocation(prog, "uBg0"),
+            uBg1: gl.getUniformLocation(prog, "uBg1"),
+            uBgTransparent: gl.getUniformLocation(prog, "uBgTransparent"),
+            uInvH0: gl.getUniformLocation(prog, "uInvH0"),
+            uInvH1: gl.getUniformLocation(prog, "uInvH1"),
+            uInvH2: gl.getUniformLocation(prog, "uInvH2"),
+            uHasFrame: gl.getUniformLocation(prog, "uHasFrame"),
+          };
           gl.bindTexture(gl.TEXTURE_2D, this.texture);
           // Clamp edges so linear filtering near crop boundaries never wraps opposite frame pixels.
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -185,18 +225,19 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
     const srcW = Math.max(2, Math.floor(input.screenWidth || 1920));
     const srcH = Math.max(2, Math.floor(input.screenHeight || 1080));
 
-    // Aspect-fit the footage card inside the stage padding box.
-    const pad = input.appearance.padding;
-    const availW = 1 - pad * 2;
-    const availH = 1 - pad * 2;
-    const srcAspect = srcW / srcH;
-    const dstAspect = this.width / this.height;
-    let cardW = availW;
-    let cardH = availH;
-    if (srcAspect > dstAspect) cardH = cardW * (dstAspect / srcAspect);
-    else cardW = cardH * (srcAspect / dstAspect);
-    const cardX = (1 - cardW) * 0.5;
-    const cardY = (1 - cardH) * 0.5;
+    // Aspect-fit cropped source footage inside stage padding and combine crop + zoom bounds.
+    const {
+      cardRect: { x: cardX, y: cardY, width: cardW, height: cardH },
+      uvCrop: { u0, v0, u1, v1 },
+    } = resolveCroppedCardGeometry({
+      srcWidth: srcW,
+      srcHeight: srcH,
+      dstWidth: this.width,
+      dstHeight: this.height,
+      padding: input.appearance.padding,
+      zoomBounds: input.zoomBounds,
+      cropRect: input.appearance.cropRect,
+    });
 
     const quad: FootageQuad = computeProjectedFootageQuad({
       cardRect: { x: cardX, y: cardY, width: cardW, height: cardH },
@@ -204,20 +245,13 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
       tiltYDeg: input.appearance.tilt3dDeg.y,
     });
 
-    // Derive normalized source crop [u0, v0]..[u1, v1] from camera SegmentBounds.
-    const spanX = Math.max(1e-4, input.zoomBounds.bottomRight.x - input.zoomBounds.topLeft.x);
-    const spanY = Math.max(1e-4, input.zoomBounds.bottomRight.y - input.zoomBounds.topLeft.y);
-    const u0 = -input.zoomBounds.topLeft.x / spanX;
-    const v0 = -input.zoomBounds.topLeft.y / spanY;
-    const u1 = (1 - input.zoomBounds.topLeft.x) / spanX;
-    const v1 = (1 - input.zoomBounds.topLeft.y) / spanY;
-
     const [hex0, hex1] = parseCssStopsForShader(input.appearance.backgroundValue);
     const c0 = hexToRgba01(hex0);
     const c1 = hexToRgba01(hex1);
 
-    if (this.gl && this.program && this.texture) {
+    if (this.gl && this.program && this.texture && this.locs) {
       const gl = this.gl;
+      const locs = this.locs;
       gl.viewport(0, 0, this.width, this.height);
       gl.useProgram(this.program);
       gl.bindVertexArray(this.vao);
@@ -226,57 +260,72 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
       if (input.screenSource) {
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.texture);
-        try {
-          gl.texImage2D(
-            gl.TEXTURE_2D,
-            0,
-            gl.RGBA,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            input.screenSource as TexImageSource
-          );
+        const tokenChanged =
+          input.screenFrameToken === undefined ||
+          input.screenFrameToken !== this.lastScreenToken ||
+          !this.hasUploadedFrame;
+        if (tokenChanged) {
+          try {
+            gl.texImage2D(
+              gl.TEXTURE_2D,
+              0,
+              gl.RGBA,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              input.screenSource as TexImageSource
+            );
+            this.hasUploadedFrame = true;
+            this.lastScreenToken = input.screenFrameToken;
+            hasFrame = 1;
+          } catch {
+            // Guard against unready/seeking HTMLVideoElement frames throwing during upload.
+            hasFrame = this.hasUploadedFrame ? 1 : 0;
+          }
+        } else {
           hasFrame = 1;
-        } catch {
-          // Guard against unready/seeking HTMLVideoElement frames throwing during upload.
-          hasFrame = 0;
         }
+      } else {
+        this.hasUploadedFrame = false;
+        this.lastScreenToken = undefined;
       }
 
       // Invert the unit-square -> stage-UV homography so FS_GL3 maps stage pixels -> card UVs.
       const inv = invertMat3(homographyFromQuad(quad));
-      gl.uniform1i(gl.getUniformLocation(this.program, "uTex"), 0);
-      gl.uniform2f(gl.getUniformLocation(this.program, "uOutputSize"), this.width, this.height);
-      gl.uniform2f(gl.getUniformLocation(this.program, "uFrameSize"), srcW, srcH);
-      gl.uniform2f(
-        gl.getUniformLocation(this.program, "uCardHalfSize"),
-        cardW * this.width * 0.5,
-        cardH * this.height * 0.5
-      );
-      gl.uniform4f(gl.getUniformLocation(this.program, "uCropBounds"), u0, v0, u1, v1);
+      gl.uniform1i(locs.uTex, 0);
+      gl.uniform2f(locs.uOutputSize, this.width, this.height);
+      gl.uniform2f(locs.uFrameSize, srcW, srcH);
+      gl.uniform2f(locs.uCardHalfSize, cardW * this.width * 0.5, cardH * this.height * 0.5);
+      gl.uniform4f(locs.uCropBounds, u0, v0, u1, v1);
       gl.uniform4f(
-        gl.getUniformLocation(this.program, "uCardStyle"),
+        locs.uCardStyle,
         input.appearance.cornerRadius,
         input.appearance.squirclePower,
         input.appearance.shadowIntensity,
         input.appearance.liquidGlassRim ? 1 : 0
       );
-      gl.uniform3f(gl.getUniformLocation(this.program, "uBg0"), c0[0], c0[1], c0[2]);
-      gl.uniform3f(gl.getUniformLocation(this.program, "uBg1"), c1[0], c1[1], c1[2]);
+      gl.uniform3f(locs.uBg0, c0[0], c0[1], c0[2]);
+      gl.uniform3f(locs.uBg1, c1[0], c1[1], c1[2]);
       gl.uniform1f(
-        gl.getUniformLocation(this.program, "uBgTransparent"),
-        input.appearance.backgroundType === "transparent" ? 1 : 0
+        locs.uBgTransparent,
+        input.appearance.backgroundType === "transparent" ||
+          input.appearance.backgroundType === "image"
+          ? 1
+          : 0
       );
-      gl.uniform3f(gl.getUniformLocation(this.program, "uInvH0"), inv[0]!, inv[1]!, inv[2]!);
-      gl.uniform3f(gl.getUniformLocation(this.program, "uInvH1"), inv[3]!, inv[4]!, inv[5]!);
-      gl.uniform3f(gl.getUniformLocation(this.program, "uInvH2"), inv[6]!, inv[7]!, inv[8]!);
-      gl.uniform1f(gl.getUniformLocation(this.program, "uHasFrame"), hasFrame);
+      gl.uniform3f(locs.uInvH0, inv[0]!, inv[1]!, inv[2]!);
+      gl.uniform3f(locs.uInvH1, inv[3]!, inv[4]!, inv[5]!);
+      gl.uniform3f(locs.uInvH2, inv[6]!, inv[7]!, inv[8]!);
+      gl.uniform1f(locs.uHasFrame, hasFrame);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else {
       // Pure Canvas 2D software path when WebGL2 is unavailable (axis-aligned card without 3D tilt).
       const ctx = this.baseCanvas.getContext("2d");
       if (ctx) {
         ctx.clearRect(0, 0, this.width, this.height);
-        if (input.appearance.backgroundType !== "transparent") {
+        if (
+          input.appearance.backgroundType !== "transparent" &&
+          input.appearance.backgroundType !== "image"
+        ) {
           const grad = ctx.createLinearGradient(0, 0, this.width, this.height);
           grad.addColorStop(0, hex0);
           grad.addColorStop(1, hex1);

@@ -116,6 +116,8 @@ export function TactileSlider({
   min,
   max,
   step = 1,
+  defaultValue,
+  disabled = false,
   formatValue,
   onChange,
 }: {
@@ -129,6 +131,10 @@ export function TactileSlider({
   max: number;
   /** Quantization step increment (defaults to `1`). */
   step?: number;
+  /** Optional resting default restored on double-clicking the label or track. */
+  defaultValue?: number;
+  /** Disables pointer, keyboard, and numeric input interactions cleanly. */
+  disabled?: boolean;
   /** Optional formatter for the resting value readout button. */
   formatValue?: (val: number) => string;
   /** Called with the snapped value and whether a continuous pointer drag is still active. */
@@ -200,21 +206,33 @@ export function TactileSlider({
       ? `${Math.round(value)}`
       : value.toFixed(2);
 
+  const handleResetDefault = () => {
+    if (disabled || defaultValue === undefined) return;
+    onChange(snapValue(defaultValue), false);
+  };
+
   return (
-    <div className="rs-field">
-      <span className="rs-field-label" title={label}>
+    <div className={`rs-field ${disabled ? "opacity-45 pointer-events-none" : ""}`}>
+      <span
+        className="rs-field-label"
+        title={defaultValue !== undefined ? `${label} (double-click to reset)` : label}
+        onDoubleClick={handleResetDefault}
+      >
         {label}
       </span>
       <div
         ref={trackRef}
         role="slider"
-        tabIndex={0}
+        tabIndex={disabled ? -1 : 0}
         aria-label={label}
+        aria-disabled={disabled || undefined}
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
         className={`rs-slider ${activeVisual ? "active" : ""}`}
+        onDoubleClick={handleResetDefault}
         onPointerDown={(e) => {
+          if (disabled) return;
           e.preventDefault();
           // Capture pointer so scrubbing stays continuous if the cursor leaves the thin track.
           e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -284,9 +302,11 @@ export function TactileSlider({
       ) : (
         <button
           type="button"
+          disabled={disabled}
           className="rs-val"
-          title="Click to type exact value"
+          title={defaultValue !== undefined ? "Click to type exact value · Double-click label to reset" : "Click to type exact value"}
           onClick={() => {
+            if (disabled) return;
             setDraft(String(value));
             setEditing(true);
           }}

@@ -90,6 +90,7 @@ export const MaskRegionSchema = z
     startMs: z.number().nonnegative(),
     endMs: z.number().nonnegative(),
     mode: z.enum(["pixelate", "blur", "solid", "highlight"]).default("blur"),
+    shape: z.enum(["rect", "rounded", "oval"]).default("rect"),
     intensity: z.number().min(0).max(1).default(0.7),
     color: z.string().default("#09090b"),
     /** Ordered TL, TR, BR, BL normalized coordinates supporting interactive 4-corner homography. */
@@ -177,7 +178,16 @@ export const CanvasAppearanceSchema = z.object({
   backgroundValue: z
     .string()
     .default("linear-gradient(135deg, #312e81 0%, #4f46e5 48%, #7c3aed 100%)"),
+  backgroundBlur: z.number().min(0).max(1).default(0),
   padding: z.number().min(0).max(0.25).default(0.08),
+  cropRect: z
+    .object({
+      x: z.number().min(0).max(0.92).default(0),
+      y: z.number().min(0).max(0.92).default(0),
+      w: z.number().min(0.08).max(1).default(1),
+      h: z.number().min(0.08).max(1).default(1),
+    })
+    .default({ x: 0, y: 0, w: 1, h: 1 }),
   cornerRadius: z.number().min(0).max(48).default(18),
   squirclePower: z.number().min(2).max(6).default(4),
   shadowIntensity: z.number().min(0).max(1).default(0.65),
@@ -190,10 +200,20 @@ export const CanvasAppearanceSchema = z.object({
     })
     .default({ x: 0, y: 0 }),
   deviceFrame: z.enum(["none", "macos", "browser"]).default("none"),
+  zoomSpringPreset: z.enum(["mellow", "smooth", "balanced", "snappy", "instant"]).default("smooth"),
   cursorMode: z.enum(["on-pointer", "trailing", "hidden"]).default("on-pointer"),
   cursorScale: z.number().min(0.5).max(2.5).default(1),
+  cursorClickEffect: z.enum(["ring", "pulse", "none"]).default("ring"),
+  cursorClickColor: z.string().default("#6366f1"),
+  cursorSoundPack: z.enum(["off", "mechanical", "laptop", "soft-pop", "mouse-click"]).default("off"),
   webcamShape: z.enum(["circle", "squircle", "rect"]).default("squircle"),
   webcamSize: z.number().min(0.1).max(0.45).default(0.22),
+  webcamPosX: z.number().min(0).max(1).default(1),
+  webcamPosY: z.number().min(0).max(1).default(1),
+  webcamMarginPx: z.number().min(0).max(80).default(24),
+  webcamMirror: z.boolean().default(true),
+  webcamReactToZoom: z.boolean().default(true),
+  webcamRoundness: z.number().min(0).max(1).default(0.28),
   webcamCutoutMode: z.enum(["off", "bokeh", "cutout", "backdrop"]).default("off"),
   webcamBokehStrength: z.number().min(0.1).max(1).default(0.65),
   webcamEdgeSoftness: z.number().min(0).max(1).default(0.45),

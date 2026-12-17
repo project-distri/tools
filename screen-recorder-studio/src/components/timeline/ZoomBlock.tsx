@@ -6,7 +6,7 @@
  */
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { ZoomIn } from "lucide-react";
-import { clampSpanAgainstNeighbours } from "../../schema/spanMath";
+import { clampSpanAgainstNeighbours, snapTimelineValue } from "../../schema/spanMath";
 import type { ZoomRegion } from "../../schema/project";
 
 interface ZoomBlockProps {
@@ -17,6 +17,8 @@ interface ZoomBlockProps {
   viewEndMs: number;
   totalDurationMs: number;
   laneWidthPx: number;
+  snapTargetsMs?: readonly number[];
+  onSnapGuide?: (guideMs: number | null) => void;
   onSelect: () => void;
   onResizeOrMove: (
     patch: { startMs: number; endMs: number },
@@ -32,6 +34,8 @@ export function ZoomBlock({
   viewEndMs,
   totalDurationMs,
   laneWidthPx,
+  snapTargetsMs = [],
+  onSnapGuide,
   onSelect,
   onResizeOrMove,
 }: ZoomBlockProps) {
@@ -68,17 +72,46 @@ export function ZoomBlock({
     const pxWidth = Math.max(120, laneWidthPx);
     const deltaMs = Math.round(((e.clientX - d.startX) / pxWidth) * span);
 
+    const toleranceMs = Math.max(60, Math.round((8 / pxWidth) * span));
     let candStart = d.origStart;
     let candEnd = d.origEnd;
+    let activeGuide: number | null = null;
+
     if (d.kind === "move") {
       const len = d.origEnd - d.origStart;
       candStart = Math.max(0, Math.min(totalDurationMs - len, d.origStart + deltaMs));
+      if (!e.altKey && snapTargetsMs.length > 0) {
+        const sSnap = snapTimelineValue(candStart, snapTargetsMs, toleranceMs);
+        const eSnap = snapTimelineValue(candStart + len, snapTargetsMs, toleranceMs);
+        if (sSnap.guideMs !== null) {
+          candStart = Math.max(0, Math.min(totalDurationMs - len, sSnap.snappedMs));
+          activeGuide = sSnap.guideMs;
+        } else if (eSnap.guideMs !== null) {
+          candStart = Math.max(0, Math.min(totalDurationMs - len, eSnap.snappedMs - len));
+          activeGuide = eSnap.guideMs;
+        }
+      }
       candEnd = candStart + len;
     } else if (d.kind === "left") {
       candStart = Math.min(d.origEnd - 250, Math.max(0, d.origStart + deltaMs));
+      if (!e.altKey && snapTargetsMs.length > 0) {
+        const sSnap = snapTimelineValue(candStart, snapTargetsMs, toleranceMs);
+        if (sSnap.guideMs !== null) {
+          candStart = Math.min(d.origEnd - 250, Math.max(0, sSnap.snappedMs));
+          activeGuide = sSnap.guideMs;
+        }
+      }
     } else {
       candEnd = Math.max(d.origStart + 250, Math.min(totalDurationMs, d.origEnd + deltaMs));
+      if (!e.altKey && snapTargetsMs.length > 0) {
+        const eSnap = snapTimelineValue(candEnd, snapTargetsMs, toleranceMs);
+        if (eSnap.guideMs !== null) {
+          candEnd = Math.max(d.origStart + 250, Math.min(totalDurationMs, eSnap.snappedMs));
+          activeGuide = eSnap.guideMs;
+        }
+      }
     }
+    onSnapGuide?.(activeGuide);
 
     const clamped = clampSpanAgainstNeighbours(
       { start: candStart, end: candEnd },
@@ -94,11 +127,15 @@ export function ZoomBlock({
 
   const handleEnd = (e: ReactPointerEvent) => {
     const d = dragRef.current;
+    onSnapGuide?.(null);
     if (!d) return;
     e.stopPropagation();
     onResizeOrMove(d.lastSpan, false);
     dragRef.current = null;
   };
+
+  const durMs = Math.max(1, region.endMs - region.startMs);
+  const rampPct = Math.min(24, (320 / durMs) * 100);
 
   return (
     <div
@@ -106,7 +143,7 @@ export function ZoomBlock({
       onPointerMove={handleMove}
       onPointerUp={handleEnd}
       onPointerCancel={handleEnd}
-      className="rs-candy-pill group absolute top-1.5 bottom-1.5 cursor-grab select-none active:cursor-grabbing"
+      className="rs-candy-pill group absolute top-1.5 bottom-1.5 overflow-hidden cursor-grab select-none active:cursor-grabbing"
       style={{
         left: `${Math.max(0, leftPct)}%`,
         width: `${Math.max(2, Math.min(100 - Math.max(0, leftPct), widthPct))}%`,
@@ -114,19 +151,30 @@ export function ZoomBlock({
         ["--_c" as string]: "var(--rs-zoom)",
       }}
     >
+      {/* Spring ease-in / ease-out transition trail ramps */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 bottom-0 left-0 bg-gradient-to-r from-black/35 to-transparent"
+        style={{ width: `${rampPct}%` }}
+      />
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 right-0 bottom-0 bg-gradient-to-l from-black/35 to-transparent"
+        style={{ width: `${rampPct}%` }}
+      />
       {/* Left trim handle */}
       <span
         onPointerDown={(e) => beginDrag(e, "left")}
-        className="absolute top-0 bottom-0 left-0 flex w-2.5 cursor-ew-resize items-center justify-center rounded-l-md hover:bg-white/20"
+        className="relative z-10 flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center rounded-l-md hover:bg-white/20"
       >
         <span className="h-2.5 w-0.5 rounded-full bg-white/80 opacity-0 transition-opacity group-hover:opacity-100" />
       </span>
-      <ZoomIn size={11} className="shrink-0" />
-      <span className="truncate">{region.depth.toFixed(1)}x</span>
+      <ZoomIn size={11} className="relative z-10 shrink-0" />
+      <span className="relative z-10 truncate">{region.depth.toFixed(1)}x</span>
       {/* Right trim handle */}
       <span
         onPointerDown={(e) => beginDrag(e, "right")}
-        className="absolute top-0 right-0 bottom-0 flex w-2.5 cursor-ew-resize items-center justify-center rounded-r-md hover:bg-white/20"
+        className="relative z-10 ml-auto flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center rounded-r-md hover:bg-white/20"
       >
         <span className="h-2.5 w-0.5 rounded-full bg-white/80 opacity-0 transition-opacity group-hover:opacity-100" />
       </span>

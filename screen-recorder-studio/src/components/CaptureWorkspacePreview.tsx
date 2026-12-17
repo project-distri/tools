@@ -24,6 +24,7 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  RotateCcw,
   Sparkles,
   Square,
   Video,
@@ -477,6 +478,15 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                     <Square size={12} className="fill-white" />
                     <span>Stop &amp; Save</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void recorder.discardRecording()}
+                    title="Discard current recording without saving"
+                    className="rs-btn-ghost h-11 gap-1.5 rounded-full px-3.5 text-xs hover:text-rose-400"
+                  >
+                    <RotateCcw size={13.5} />
+                    <span>Discard</span>
+                  </button>
                 </div>
               ) : (
                 <button
@@ -533,6 +543,63 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                   ? "Captures separate full-FPS screen & webcam tracks so you can add spring zooms, AI cutout & blur afterward."
                   : "Composites bezels and webcam live on GPU/worker canvas for instant one-click download on stop."}
               </p>
+              <div
+                className="rounded-lg px-2 py-1.5 text-[10.5px] leading-snug"
+                style={{ background: "var(--rs-well)", color: "var(--rs-ink-3)" }}
+              >
+                OS pointer is recorded in video · Place click waypoints or sync the{" "}
+                <strong>Companion Extension</strong> later for cursor-following Auto-Zoom.
+              </div>
+            </InspectorCard>
+
+            <InspectorCard title="Scene Layout">
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  {
+                    id: "screen-only",
+                    label: "Screen Only",
+                    active: sourceTarget !== "still" && !cameraEnabled,
+                    onClick: () => {
+                      if (isLive) return;
+                      if (sourceTarget === "still") setSourceTarget("screen");
+                      if (cameraEnabled) toggleCamera();
+                    },
+                  },
+                  {
+                    id: "screen-cam",
+                    label: "Screen + Cam",
+                    active: sourceTarget !== "still" && cameraEnabled,
+                    onClick: () => {
+                      if (isLive) return;
+                      if (sourceTarget === "still") setSourceTarget("screen");
+                      if (!cameraEnabled) toggleCamera();
+                    },
+                  },
+                  {
+                    id: "still-snap",
+                    label: "Snapshot",
+                    active: sourceTarget === "still",
+                    onClick: () => {
+                      if (!isLive) setSourceTarget("still");
+                    },
+                  },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isLive}
+                    onClick={opt.onClick}
+                    className="rounded-xl py-1.5 px-1 text-[10.5px] font-semibold transition disabled:opacity-45"
+                    style={{
+                      background: opt.active ? "var(--rs-grad-candy)" : "var(--rs-well)",
+                      color: opt.active ? "#ffffff" : "var(--rs-ink-2)",
+                      boxShadow: opt.active ? "var(--rs-shadow-candy)" : "var(--rs-shadow-well)",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </InspectorCard>
 
             <InspectorCard title="Inputs & Hardware">
@@ -550,6 +617,11 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                   checked={micEnabled}
                   onChange={toggleMic}
                 />
+                {micEnabled && recorder.micError && (
+                  <p className="rounded-lg bg-rose-500/12 px-2 py-1 text-[10.5px] text-rose-300">
+                    {recorder.micError}
+                  </p>
+                )}
                 {micEnabled && recorder.microphones.length > 0 && (
                   <select
                     aria-label="Select microphone device"
@@ -573,6 +645,11 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                     if (!isLive) toggleCamera();
                   }}
                 />
+                {cameraEnabled && recorder.cameraError && (
+                  <p className="rounded-lg bg-rose-500/12 px-2 py-1 text-[10.5px] text-rose-300">
+                    {recorder.cameraError}
+                  </p>
+                )}
                 {cameraEnabled && (
                   <div className="space-y-2 pt-0.5">
                     {recorder.cameras.length > 0 && (

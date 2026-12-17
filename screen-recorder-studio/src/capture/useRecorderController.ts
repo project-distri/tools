@@ -147,6 +147,8 @@ export function useRecorderController() {
   const [previewCameraStream, setPreviewCameraStream] = useState<MediaStream | null>(null);
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const [directSaveName, setDirectSaveName] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [micError, setMicError] = useState<string | null>(null);
   const [instantClip, setInstantClip] = useState<InstantFinishedClip | null>(null);
   const [capturedStill, setCapturedStill] = useState<StillCapturedModalState | null>(null);
 
@@ -178,6 +180,7 @@ export function useRecorderController() {
     let cancelled = false;
 
     if (!cameraEnabled) {
+      setCameraError(null);
       stopMediaStreamTracks(previewCamStreamRef.current);
       previewCamStreamRef.current = null;
       setPreviewCameraStream(null);
@@ -191,14 +194,16 @@ export function useRecorderController() {
           stopMediaStreamTracks(stream);
           return;
         }
+        setCameraError(null);
         stopMediaStreamTracks(previewCamStreamRef.current);
         previewCamStreamRef.current = stream;
         setPreviewCameraStream(stream);
         void refreshDevices();
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
           setPreviewCameraStream(null);
+          setCameraError(getCaptureErrorMessage(err, "camera"));
         }
       });
 
@@ -211,6 +216,7 @@ export function useRecorderController() {
   useEffect(() => {
     let cancelled = false;
     if (!micEnabled) {
+      setMicError(null);
       setMicLevel(0);
       if (previewMicStreamRef.current) {
         stopMediaStreamTracks(previewMicStreamRef.current);
@@ -240,11 +246,13 @@ export function useRecorderController() {
             previewMixerRef.current = createStudioAudioMixer();
           }
           await previewMixerRef.current.resumeIfSuspended();
+          setMicError(null);
           previewMixerRef.current.setMicStream(stream);
           void refreshDevices();
         })
-        .catch(() => {
+        .catch((err) => {
           setMicLevel(0);
+          if (!cancelled) setMicError(getCaptureErrorMessage(err, "microphone"));
         });
     }
 
@@ -437,6 +445,42 @@ export function useRecorderController() {
   const stopRecording = useCallback(() => {
     void finalizeActiveSession();
   }, [finalizeActiveSession]);
+
+  const discardRecording = useCallback(async () => {
+    const session = sessionRef.current;
+    if (!session || session.finalizing) return;
+    session.finalizing = true;
+    try {
+      await Promise.allSettled([
+        session.primaryPipeline.stopAndDrain(),
+        session.cameraPipeline?.stopAndDrain() ?? Promise.resolve(null),
+      ]);
+    } catch {
+      // Ignore partial drain failures while discarding
+    }
+    await session.primarySink.abortCleanup().catch(() => undefined);
+    await session.cameraSink?.abortCleanup().catch(() => undefined);
+    session.compositor?.dispose();
+    await session.mixer?.dispose().catch(() => undefined);
+    stopMediaStreamTracks(session.displayStream);
+    stopMediaStreamTracks(session.micStream);
+    stopMediaStreamTracks(session.cameraStream);
+    directWritableRef.current = null;
+    setDirectSaveName(null);
+    if (pipWindow && !pipWindow.closed) {
+      try {
+        pipWindow.close();
+      } catch {
+        // Ignore PiP close errors
+      }
+    }
+    setPipWindow(null);
+    sessionRef.current = null;
+    setElapsedMs(0);
+    setRecordedBytes(0);
+    setPhase("idle");
+    pushToast("Take discarded — ready to record again.", "info");
+  }, [pipWindow, pushToast]);
 
   const togglePause = useCallback(() => {
     const s = sessionRef.current;
@@ -805,11 +849,14 @@ export function useRecorderController() {
     previewCameraStream,
     pipWindow,
     directSaveName,
+    cameraError,
+    micError,
     instantClip,
     capturedStill,
     supportsPip: supportsDocumentPip(),
     startCapture,
     stopRecording,
+    discardRecording,
     togglePause,
     cancelCountdown,
     launchFloatingPip,

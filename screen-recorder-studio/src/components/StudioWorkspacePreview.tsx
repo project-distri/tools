@@ -20,10 +20,12 @@ import {
   AudioLines,
   Bot,
   Camera,
+  Captions,
   EyeOff,
   FileText,
   FolderOpen,
   Frame,
+  HelpCircle,
   MousePointerClick,
   Pause,
   Play,
@@ -32,30 +34,24 @@ import {
   Settings,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Trash2,
-  Volume2,
   Wand2,
+  X,
   ZoomIn,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { auditionInputSoundPack, type InputSoundPackId } from "../audio/inputSounds";
+import { playInputSoundTrigger } from "../audio/inputSounds";
 import { useAudioPreviewSync } from "../audio/useAudioPreviewSync";
 import { subscribeCompanionTelemetry } from "../capture/extensionBridge";
 import type { WebcamEffectStatus } from "../camera-ai/webcamEffectProcessor";
 import type { CompositorBackendKind } from "../compositor/types";
 import { useEditorShortcuts } from "../hooks/useEditorShortcuts";
 import { generateAutoZoomRegions } from "../physics/autoZoom";
-import {
-  presetTargetCenter,
-  ZoomTransformTimeline,
-  type QuickZoomPresetPosition,
-} from "../physics/cameraMath";
+import { ZoomTransformTimeline } from "../physics/cameraMath";
 import { CursorTimeline } from "../physics/cursorPipeline";
-import { analyzeMediaBlobHovers } from "../physics/hoverAnalysis";
-import {
-  CAMERA_SPRING_PRESETS,
-  type CameraSpringPresetId,
-} from "../physics/springMassDamper";
+import { analyzeMediaBlobHoversWithTargets } from "../physics/hoverAnalysis";
+import { resolveCameraSpringConfig } from "../physics/springMassDamper";
 import { useShellStore, type EditorInspectorSection } from "../state/useShellStore";
 import {
   importExternalVideoFileToOpfsAsset,
@@ -69,16 +65,19 @@ import { CameraEffectsControls } from "./CameraEffectsControls";
 import { MasksInspectorPanel, SceneCanvasInspector } from "./CanvasInspector";
 import { DistriDashBridge } from "./DistriDashBridge";
 import { ExportModal } from "./ExportModal";
+import { CursorInspector } from "./inspector/CursorInspector";
+import {
+  AudioSelectionInspector,
+  ClipSelectionInspector,
+  MaskSelectionInspector,
+} from "./inspector/SelectionInspectors";
+import { ZoomInspector } from "./inspector/ZoomInspector";
 import { NotesDrawer } from "./NotesDrawer";
+import { ShortcutsModal } from "./ShortcutsModal";
 import { StageCompositorView } from "./StageCompositorView";
 import { nextClipSpeed, TimelinePanel } from "./timeline/TimelinePanel";
-import {
-  InspectorCard,
-  SegmentedPill,
-  TactileSlider,
-} from "./ui/StudioControls";
 
-/** Left-rail inspector tab definitions (the `"audio"` tab houses both Audio and Captions sub-views). */
+/** Top-level left-rail inspector tabs (7 contextual workspaces including dedicated Captions tab). */
 const RAIL_SECTIONS: readonly {
   id: EditorInspectorSection;
   label: string;
@@ -89,7 +88,8 @@ const RAIL_SECTIONS: readonly {
   { id: "cursor", label: "Cursor", icon: MousePointerClick },
   { id: "webcam", label: "Camera", icon: Camera },
   { id: "masks", label: "Masks", icon: EyeOff },
-  { id: "audio", label: "Audio & CC", icon: AudioLines },
+  { id: "audio", label: "Audio", icon: AudioLines },
+  { id: "captions", label: "Captions", icon: Captions },
 ];
 
 /**
@@ -104,6 +104,8 @@ export function StudioWorkspacePreview() {
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
   const selectedMaskId = useProjectStore((s) => s.selectedMaskId);
+  const selectedAudioId = useProjectStore((s) => s.selectedAudioId);
+  const selectedCaptionId = useProjectStore((s) => s.selectedCaptionId);
   const selectRegion = useProjectStore((s) => s.selectRegion);
   const setProjectAspectRatio = useProjectStore((s) => s.setAspectRatio);
   const addMediaAsset = useProjectStore((s) => s.addMediaAsset);
@@ -111,14 +113,19 @@ export function StudioWorkspacePreview() {
   const updateZoomRegion = useProjectStore((s) => s.updateZoomRegion);
   const deleteZoomRegion = useProjectStore((s) => s.deleteZoomRegion);
   const addMaskRegion = useProjectStore((s) => s.addMaskRegion);
+  const updateMaskRegion = useProjectStore((s) => s.updateMaskRegion);
   const deleteMaskRegion = useProjectStore((s) => s.deleteMaskRegion);
   const splitClipAt = useProjectStore((s) => s.splitClipAt);
+  const trimClipEdge = useProjectStore((s) => s.trimClipEdge);
+  const updateClipRegion = useProjectStore((s) => s.updateClipRegion);
   const deleteClipAndRipple = useProjectStore((s) => s.deleteClipAndRipple);
   const setClipSpeed = useProjectStore((s) => s.setClipSpeed);
   const addOrUpdateNote = useProjectStore((s) => s.addOrUpdateNote);
   const deleteNote = useProjectStore((s) => s.deleteNote);
   const commitTimelineEdit = useProjectStore((s) => s.commitTimelineEdit);
   const appendCursorSamples = useProjectStore((s) => s.appendCursorSamples);
+  const clearCursorSamples = useProjectStore((s) => s.clearCursorSamples);
+  const deleteCursorClickNear = useProjectStore((s) => s.deleteCursorClickNear);
   const patchAppearance = useProjectStore((s) => s.patchAppearance);
   const markSaved = useProjectStore((s) => s.markSaved);
 
@@ -137,18 +144,28 @@ export function StudioWorkspacePreview() {
   const [demoPlaying, setDemoPlaying] = useState(false);
   const [playheadMs, setPlayheadMs] = useState(0);
   const [notesOpen, setNotesOpen] = useState(false);
-  const [springPreset, setSpringPreset] = useState<CameraSpringPresetId>("smooth");
-  const [soundPack, setSoundPack] = useState<InputSoundPackId>("mechanical");
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [cursorPlacementActive, setCursorPlacementActive] = useState(false);
+  const [drawMaskMode, setDrawMaskMode] = useState<"blur" | "pixelate" | "solid" | "highlight" | null>(
+    null
+  );
+  const [cropEditingActive, setCropEditingActive] = useState(false);
   const [masterVolume, setMasterVolume] = useState(1);
   const [audioMuted, setAudioMuted] = useState(false);
   const [byokOpen, setByokOpen] = useState(false);
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
+  const hoverAbortRef = useRef<AbortController | null>(null);
   const [backendKind, setBackendKind] = useState<CompositorBackendKind>("webgl2");
   const [webcamEffectStatus, setWebcamEffectStatus] = useState<WebcamEffectStatus>({
     modelCachedOffline: false,
     cachedBytes: 0,
     active: false,
   });
+
+  const springPreset = project.timeline.appearance.zoomSpringPreset;
+  const cursorSoundPack = project.timeline.appearance.cursorSoundPack;
+  const prevPlayheadRef = useRef(0);
 
   const aspectRatio = project.timeline.appearance.aspectRatio;
   const clips = project.timeline.clipRegions;
@@ -232,9 +249,29 @@ export function StudioWorkspacePreview() {
     enabled: true,
     onTogglePlay: () => setDemoPlaying((p) => !p),
     onSplitAtPlayhead: handleSplitAtPlayhead,
+    onAddZoomAtPlayhead: () => {
+      const startMs = Math.max(0, Math.min(totalDurationMs - 1000, Math.round(playheadMs)));
+      const created = addZoomRegion({
+        startMs,
+        endMs: Math.min(totalDurationMs, startMs + 2200),
+        depth: 1.8,
+      });
+      setInspectorSection("zoom");
+      setPlayheadMs(
+        Math.round((created.startMs + Math.min(created.endMs, created.startMs + 450)) * 0.5)
+      );
+    },
     onRippleDeleteSelected: handleRippleDeleteSelected,
     onQuickZoomDepth: handleQuickZoomDepth,
     onToggleNotes: () => setNotesOpen((o) => !o),
+    onToggleShortcutsHelp: () => setShortcutsOpen((o) => !o),
+    onEscape: () => {
+      setCursorPlacementActive(false);
+      setDrawMaskMode(null);
+      setCropEditingActive(false);
+      if (shortcutsOpen) setShortcutsOpen(false);
+      else selectRegion({});
+    },
     onNudgePlayhead: (delta) =>
       setPlayheadMs((p) => Math.max(0, Math.min(totalDurationMs, p + delta))),
   });
@@ -261,12 +298,41 @@ export function StudioWorkspacePreview() {
     return () => cancelAnimationFrame(raf);
   }, [demoPlaying, totalDurationMs]);
 
+  // Trigger synthesized click Foley grains in real time whenever playback crosses a down click.
+  useEffect(() => {
+    const prevMs = prevPlayheadRef.current;
+    prevPlayheadRef.current = playheadMs;
+    if (!demoPlaying || audioMuted || cursorSoundPack === "off") return;
+    if (playheadMs <= prevMs || playheadMs - prevMs > 180) return;
+
+    let clickIdx = 1;
+    for (const s of project.cursorSamples) {
+      if (s.type !== "down") continue;
+      if (s.tMs > prevMs && s.tMs <= playheadMs) {
+        const pan = Math.max(-0.75, Math.min(0.75, (s.x - 0.5) * 1.4));
+        const seed = Math.imul(clickIdx, 2654435761) ^ Math.round(s.tMs);
+        playInputSoundTrigger(cursorSoundPack, 0.72 * masterVolume, pan, seed);
+      }
+      clickIdx += 1;
+    }
+  }, [playheadMs, demoPlaying, audioMuted, cursorSoundPack, masterVolume, project.cursorSamples]);
+
+  // Auto-disarm stage overlays when switching away from their respective inspector tabs.
+  useEffect(() => {
+    if (inspectorSection !== "cursor" && cursorPlacementActive) {
+      setCursorPlacementActive(false);
+    }
+    if (inspectorSection !== "masks" && drawMaskMode !== null) {
+      setDrawMaskMode(null);
+    }
+    if (inspectorSection !== "scene" && cropEditingActive) {
+      setCropEditingActive(false);
+    }
+  }, [inspectorSection, cursorPlacementActive, drawMaskMode, cropEditingActive]);
+
   // Precompute spring physics & cursor smoothing timelines only when keyframes/samples/presets change.
   const zoomTimeline = useMemo(() => {
-    const spring =
-      springPreset === "instant"
-        ? { tension: 2800, mass: 0.4, friction: 95 }
-        : CAMERA_SPRING_PRESETS[springPreset];
+    const spring = resolveCameraSpringConfig(springPreset);
     return new ZoomTransformTimeline({
       zoomRegions: zooms,
       cursorSamples: project.cursorSamples,
@@ -297,6 +363,13 @@ export function StudioWorkspacePreview() {
     [cursorTimeline, playheadMs]
   );
   const selectedZoom = zooms.find((z) => z.id === selectedZoomId) ?? null;
+  const selectedZoomInRange = Boolean(
+    selectedZoom && playheadMs >= selectedZoom.startMs && playheadMs <= selectedZoom.endMs
+  );
+  const selectedClip = clips.find((c) => c.id === selectedClipId) ?? null;
+  const selectedMask = masks.find((m) => m.id === selectedMaskId) ?? null;
+  const selectedAudio =
+    project.timeline.audioRegions.find((a) => a.id === selectedAudioId) ?? null;
 
   // Sample 49 points into a normalized 200x40 SVG path to visualize spring ease/overshoot across the timeline.
   const zoomCurvePath = useMemo(() => {
@@ -315,35 +388,60 @@ export function StudioWorkspacePreview() {
   }, [zoomTimeline, totalDurationMs, zooms]);
 
   const handleRunAutoZoom = async () => {
+    if (hoverProgress !== null) {
+      hoverAbortRef.current?.abort();
+      hoverAbortRef.current = null;
+      setHoverProgress(null);
+      pushToast("Cancelled UI hover analysis.", "info");
+      return;
+    }
+
+    const abortController = new AbortController();
+    hoverAbortRef.current = abortController;
     let hoverHits: number[] = [];
+    let hoverPoints: Array<{ timeMs: number; cx: number; cy: number; source: "hover" }> = [];
     const primaryAsset = project.assets.find((a) => a.kind === "screen" || a.kind === "mixed");
     if (primaryAsset) {
       try {
-        setHoverProgress(0.05);
+        setHoverProgress(0.02);
         const blob = await resolveProjectMediaBlob(primaryAsset);
-        if (blob) {
-          hoverHits = await analyzeMediaBlobHovers(blob, project.cursorSamples, (f) =>
-            setHoverProgress(f)
+        if (blob && !abortController.signal.aborted) {
+          const durationHintMs = Math.max(primaryAsset.durationMs || 0, totalDurationMs);
+          const res = await analyzeMediaBlobHoversWithTargets(
+            blob,
+            project.cursorSamples,
+            (f) => setHoverProgress(Math.max(0.02, f)),
+            abortController.signal,
+            durationHintMs
           );
+          hoverHits = res.timestampsMs;
+          hoverPoints = res.hoverPoints;
         }
       } catch {
         // Ignore frame-analysis failures so click-cluster auto-zoom still succeeds cleanly.
         hoverHits = [];
+        hoverPoints = [];
       } finally {
-        setHoverProgress(null);
+        if (hoverAbortRef.current === abortController) {
+          hoverAbortRef.current = null;
+          setHoverProgress(null);
+        }
       }
     }
+
+    if (abortController.signal.aborted) return;
 
     const generated = generateAutoZoomRegions({
       cursorSamples: project.cursorSamples,
       hoverTimestampsMs: hoverHits,
+      hoverPoints,
       totalDurationMs,
       existingZooms: zooms,
     });
 
     if (generated.length === 0) {
       pushToast(
-        "No dense click or UI hover clusters detected — try placing a manual Quick-Zoom above!",
+        "No distinct UI hover or click clusters detected — click '+ At Playhead' or click directly on the stage to zoom.",
         "info"
       );
       return;
@@ -356,6 +454,8 @@ export function StudioWorkspacePreview() {
       );
       draft.selectedZoomId = generated[0]!.id;
     });
+    const first = generated[0]!;
+    setPlayheadMs(Math.round((first.startMs + Math.min(first.endMs, first.startMs + 450)) * 0.5));
     pushToast(
       `Generated ${generated.length} spring auto-zoom segment${generated.length > 1 ? "s" : ""} (Ctrl/Cmd+Z to undo).`,
       "success"
@@ -364,7 +464,8 @@ export function StudioWorkspacePreview() {
 
   const screenAsset =
     project.assets.find((a) => a.kind === "screen" || a.kind === "mixed") ?? null;
-  const webcamAsset = project.assets.find((a) => a.kind === "webcam") ?? null;
+  const webcamAsset =
+    [...project.assets].reverse().find((a) => a.kind === "webcam") ?? null;
 
   useAudioPreviewSync({
     project,
@@ -398,6 +499,245 @@ export function StudioWorkspacePreview() {
     }
   };
 
+  const handleImportWebcamFile = async (file: File) => {
+    try {
+      const { asset } = await importExternalVideoFileToOpfsAsset(file);
+      addMediaAsset({ ...asset, kind: "webcam" }, { appendClip: false });
+      const saved = await saveProjectToStorage(useProjectStore.getState().project);
+      markSaved(saved.updatedAt);
+      pushToast(`Attached facecam clip "${file.name}".`, "success");
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : "Failed to import facecam video.",
+        "warning"
+      );
+    }
+  };
+
+  const renderInspectorTabs = () => (
+    <nav className="rs-rail-nav" role="tablist" aria-label="Studio inspector tabs">
+      {RAIL_SECTIONS.map((item) => {
+        const Icon = item.icon;
+        const on = inspectorSection === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            className={on ? "on" : undefined}
+            onClick={() => setInspectorSection(item.id)}
+          >
+            <Icon size={12} />
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+
+  const renderInspectorBody = () => (
+    <>
+      {selectedClip && (
+        <ClipSelectionInspector
+          clip={selectedClip}
+          canDelete={clips.length > 1}
+          onUpdateClip={(patch, opts) => updateClipRegion(selectedClip.id, patch, opts)}
+          onSetSpeed={(speed) => setClipSpeed(selectedClip.id, speed)}
+          onSplitAtPlayhead={handleSplitAtPlayhead}
+          onDeleteClip={() => {
+            if (deleteClipAndRipple(selectedClip.id)) {
+              pushToast("Removed clip & rippled downstream segments.", "success");
+            }
+          }}
+          onJumpToMs={(ms) => setPlayheadMs(ms)}
+          onClose={() => selectRegion({})}
+        />
+      )}
+
+      {selectedAudio && (
+        <AudioSelectionInspector
+          audioRegion={selectedAudio}
+          onUpdateAudio={(patch, opts) =>
+            commitTimelineEdit(
+              (draft) => {
+                const target = draft.audioRegions.find((r) => r.id === selectedAudio.id);
+                if (target) Object.assign(target, patch);
+              },
+              opts
+            )
+          }
+          onDeleteAudio={() =>
+            commitTimelineEdit((draft) => {
+              draft.audioRegions = draft.audioRegions.filter((r) => r.id !== selectedAudio.id);
+              draft.selectedAudioId = null;
+            })
+          }
+          onJumpToMs={(ms) => setPlayheadMs(ms)}
+          onClose={() => selectRegion({})}
+        />
+      )}
+
+      {inspectorSection === "scene" && (
+        <SceneCanvasInspector
+          appearance={project.timeline.appearance}
+          backendKind={backendKind}
+          cropEditingActive={cropEditingActive}
+          onToggleCropEditing={() => setCropEditingActive((c) => !c)}
+          onSetAspectRatio={setProjectAspectRatio}
+          onPatchAppearance={patchAppearance}
+        />
+      )}
+
+      {inspectorSection === "zoom" && (
+        <ZoomInspector
+          zooms={zooms}
+          selectedZoom={selectedZoom}
+          playheadMs={playheadMs}
+          totalDurationMs={totalDurationMs}
+          sampledZoomAmount={sampledZoom.amount}
+          springPreset={springPreset}
+          zoomCurvePath={zoomCurvePath}
+          hoverProgress={hoverProgress}
+          cursorSampleCount={project.cursorSamples.length}
+          onAddZoom={() => {
+            const created = addZoomRegion({
+              startMs: Math.max(0, Math.min(totalDurationMs - 1000, Math.round(playheadMs))),
+              endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 2200),
+              depth: 1.8,
+            });
+            if (playheadMs < created.startMs || playheadMs > created.endMs) {
+              setPlayheadMs(
+                Math.round((created.startMs + Math.min(created.endMs, created.startMs + 450)) * 0.5)
+              );
+            }
+          }}
+          onSelectZoom={(id) => selectRegion(id ? { selectedZoomId: id } : {})}
+          onUpdateZoom={(id, patch, opts) => updateZoomRegion(id, patch, opts)}
+          onDeleteZoom={deleteZoomRegion}
+          onJumpToMs={(ms) => setPlayheadMs(ms)}
+          onChangeSpringPreset={(zoomSpringPreset) => patchAppearance({ zoomSpringPreset })}
+          onRunAutoZoom={() => void handleRunAutoZoom()}
+        />
+      )}
+
+      {inspectorSection === "cursor" && (
+        <CursorInspector
+          appearance={project.timeline.appearance}
+          cursorSamples={project.cursorSamples}
+          playheadMs={playheadMs}
+          cursorPlacementActive={cursorPlacementActive}
+          onToggleCursorPlacement={() => setCursorPlacementActive((a) => !a)}
+          onClearCursorSamples={clearCursorSamples}
+          onDeleteClickNear={(tMs) => deleteCursorClickNear(tMs)}
+          onJumpToMs={(ms) => setPlayheadMs(ms)}
+          onPatchAppearance={patchAppearance}
+        />
+      )}
+
+      {inspectorSection === "webcam" && (
+        <CameraEffectsControls
+          appearance={project.timeline.appearance}
+          effectStatus={webcamEffectStatus}
+          hasWebcam={Boolean(webcamAsset)}
+          onUploadWebcam={(file) => void handleImportWebcamFile(file)}
+          onRequestRecord={() => setWorkspaceTab("record")}
+          onPatchAppearance={patchAppearance}
+        />
+      )}
+
+      {inspectorSection === "masks" && (
+        <div className="space-y-2.5">
+          {selectedMask && (
+            <MaskSelectionInspector
+              mask={selectedMask}
+              onUpdateMask={(patch, opts) => updateMaskRegion(selectedMask.id, patch, opts)}
+              onDeleteMask={() => deleteMaskRegion(selectedMask.id)}
+              onJumpToMs={(ms) => setPlayheadMs(ms)}
+              onClose={() => selectRegion({})}
+            />
+          )}
+          <MasksInspectorPanel
+            masks={masks}
+            selectedMaskId={selectedMaskId}
+            playheadMs={playheadMs}
+            totalDurationMs={totalDurationMs}
+            drawMaskMode={drawMaskMode}
+            onToggleDrawMaskMode={(mode) => setDrawMaskMode(mode)}
+            onAddMask={(mode) => {
+              if (drawMaskMode) {
+                setDrawMaskMode(mode);
+                return;
+              }
+              const created = addMaskRegion({
+                mode,
+                startMs: Math.max(0, Math.round(playheadMs)),
+                endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 3000),
+              });
+              if (playheadMs < created.startMs || playheadMs > created.endMs) {
+                setPlayheadMs(created.startMs + 50);
+              }
+            }}
+            onSelectMask={(id) => {
+              selectRegion({ selectedMaskId: id });
+              const found = masks.find((m) => m.id === id);
+              if (found && (playheadMs < found.startMs || playheadMs > found.endMs)) {
+                setPlayheadMs(found.startMs + 50);
+              }
+            }}
+            onDeleteMask={deleteMaskRegion}
+          />
+        </div>
+      )}
+
+      {(inspectorSection === "captions" || inspectorSection === "audio") && (
+        <AudioAndCaptionsPanel
+          mode={inspectorSection}
+          project={project}
+          playheadMs={playheadMs}
+          totalDurationMs={totalDurationMs}
+          primaryAsset={screenAsset}
+          masterVolume={masterVolume}
+          muted={audioMuted}
+          onChangeMasterVolume={(vol) => {
+            setMasterVolume(vol);
+            if (vol > 0 && audioMuted) setAudioMuted(false);
+          }}
+          onToggleMuted={() => setAudioMuted((m) => !m)}
+          onSeekPlayhead={(ms) => setPlayheadMs(ms)}
+          onPatchAppearance={(patch, coalesce) => patchAppearance(patch, { coalesce })}
+          onAddAudioAssetAndRegion={(asset, region, extraCues) => {
+            commitTimelineEdit((draft) => {
+              draft.audioRegions.push(region);
+              if (extraCues && extraCues.length > 0) {
+                draft.captionCues = [...draft.captionCues, ...extraCues].sort(
+                  (a, b) => a.startMs - b.startMs
+                );
+              }
+            });
+            addMediaAsset(asset, { appendClip: false });
+          }}
+          onUpdateAudioRegion={(id, patch, coalesce) =>
+            commitTimelineEdit(
+              (draft) => {
+                const target = draft.audioRegions.find((r) => r.id === id);
+                if (target) Object.assign(target, patch);
+              },
+              { coalesce }
+            )
+          }
+          onDeleteAudioRegion={(id) =>
+            commitTimelineEdit((draft) => {
+              draft.audioRegions = draft.audioRegions.filter((r) => r.id !== id);
+            })
+          }
+          onCommitTimelineEdit={commitTimelineEdit}
+          onNotify={pushToast}
+        />
+      )}
+    </>
+  );
+
   return (
     <div
       className="flex min-h-0 flex-1 overflow-hidden"
@@ -417,349 +757,44 @@ export function StudioWorkspacePreview() {
 
       {/* Flush Left Control Rail matching Screenshot Beautifier */}
       <aside className="rs-left-rail hidden md:flex" aria-label="Studio Controls">
-        <div className="rs-left-rail-tabs">
-          <nav className="rs-rail-nav" role="tablist" aria-label="Studio inspector tabs">
-            {RAIL_SECTIONS.map((item) => {
-              const Icon = item.icon;
-              const on =
-                item.id === "audio"
-                  ? inspectorSection === "audio" || inspectorSection === "captions"
-                  : inspectorSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  className={on ? "on" : undefined}
-                  onClick={() => setInspectorSection(item.id)}
-                >
-                  <Icon size={12.5} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+        <div className="rs-left-rail-tabs">{renderInspectorTabs()}</div>
 
-        <div className="rs-left-rail-scroll text-xs">
-            {inspectorSection === "scene" && (
-              <SceneCanvasInspector
-                appearance={project.timeline.appearance}
-                backendKind={backendKind}
-                onSetAspectRatio={setProjectAspectRatio}
-                onPatchAppearance={patchAppearance}
-              />
-            )}
-
-            {inspectorSection === "zoom" && (
-              <div className="space-y-2.5">
-                <InspectorCard
-                  title="Spring Zooms"
-                  action={
-                    <button
-                      type="button"
-                      className="rs-btn-ghost py-1 text-[10.5px]"
-                      onClick={() =>
-                        addZoomRegion({
-                          startMs: Math.max(0, Math.min(totalDurationMs - 1000, Math.round(playheadMs))),
-                          endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 2200),
-                          depth: 1.8,
-                        })
-                      }
-                    >
-                      + At Playhead
-                    </button>
-                  }
-                >
-                  <div>
-                    <div className="mb-1.5 text-[10.5px] font-semibold" style={{ color: "var(--rs-ink-3)" }}>
-                      Quick Focus Target (or click stage)
-                    </div>
-                    <div className="grid grid-cols-5 gap-1">
-                      {(
-                        [
-                          { id: "top-left", label: "TL" },
-                          { id: "top-right", label: "TR" },
-                          { id: "center", label: "CTR" },
-                          { id: "bottom-left", label: "BL" },
-                          { id: "bottom-right", label: "BR" },
-                        ] as { id: QuickZoomPresetPosition; label: string }[]
-                      ).map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => {
-                            const focus = presetTargetCenter(p.id);
-                            if (selectedZoom) {
-                              updateZoomRegion(selectedZoom.id, { focus });
-                            } else {
-                              addZoomRegion({
-                                startMs: Math.max(0, Math.min(totalDurationMs - 1000, Math.round(playheadMs))),
-                                endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 2200),
-                                depth: 2.0,
-                                focus,
-                              });
-                            }
-                          }}
-                          className="rs-btn-ghost justify-center py-1 text-[10.5px] font-bold"
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[10.5px]">
-                      <span style={{ color: "var(--rs-ink-3)" }}>Spring Feel (125 Hz)</span>
-                      <span className="tabular-nums font-bold" style={{ color: "var(--rs-accent-text)" }}>
-                        {sampledZoom.amount.toFixed(2)}x
-                      </span>
-                    </div>
-                    <SegmentedPill<CameraSpringPresetId>
-                      ariaLabel="Spring preset"
-                      value={springPreset}
-                      onChange={setSpringPreset}
-                      options={[
-                        { id: "mellow", label: "Soft" },
-                        { id: "smooth", label: "Smooth" },
-                        { id: "balanced", label: "Crisp" },
-                        { id: "snappy", label: "Snap" },
-                        { id: "instant", label: "Cut" },
-                      ]}
-                    />
-                    <svg
-                      viewBox="0 0 200 40"
-                      className="rs-well mt-2 h-10 w-full rounded-xl p-0.5"
-                      aria-label="Spring zoom envelope curve"
-                    >
-                      <path
-                        d={zoomCurvePath}
-                        fill="none"
-                        stroke="#818cf8"
-                        strokeWidth="2"
-                      />
-                      <line
-                        x1={(playheadMs / Math.max(1, totalDurationMs)) * 200}
-                        y1={0}
-                        x2={(playheadMs / Math.max(1, totalDurationMs)) * 200}
-                        y2={40}
-                        stroke="#34d399"
-                        strokeWidth="1.5"
-                      />
-                    </svg>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={hoverProgress !== null}
-                    onClick={() => void handleRunAutoZoom()}
-                    className="rs-btn-primary w-full justify-center py-1.5 text-[11px]"
-                  >
-                    <Wand2 size={12.5} />
-                    <span>
-                      {hoverProgress !== null
-                        ? `Analyzing UI Hovers (${Math.round(hoverProgress * 100)}%)...`
-                        : "Auto-Zoom (Clicks & Hover Bursts)"}
-                    </span>
-                  </button>
-
-                  {selectedZoom && (
-                    <TactileSlider
-                      label="Zoom Depth"
-                      min={1.2}
-                      max={4.0}
-                      step={0.1}
-                      value={selectedZoom.depth}
-                      formatValue={(v) => `${v.toFixed(1)}x`}
-                      onChange={(val, dragging) =>
-                        updateZoomRegion(selectedZoom.id, { depth: val }, { coalesce: dragging })
-                      }
-                    />
-                  )}
-
-                  {zooms.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      {zooms.map((z) => (
-                        <div
-                          key={z.id}
-                          onClick={() => selectRegion({ selectedZoomId: z.id })}
-                          className="flex cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] transition"
-                          style={{
-                            background: selectedZoomId === z.id ? "var(--rs-accent-soft)" : "var(--rs-well)",
-                            boxShadow:
-                              selectedZoomId === z.id
-                                ? "inset 0 0 0 1px var(--rs-accent-border)"
-                                : "var(--rs-shadow-well)",
-                          }}
-                        >
-                          <span className="font-medium">
-                            {z.depth.toFixed(1)}x ({z.mode}) • {formatMmSs(z.startMs)}–{formatMmSs(z.endMs)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              deleteZoomRegion(z.id);
-                            }}
-                            title="Delete zoom"
-                            className="opacity-70 hover:text-rose-400 hover:opacity-100"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </InspectorCard>
-              </div>
-            )}
-
-            {inspectorSection === "cursor" && (
-              <div className="space-y-2.5">
-                <InspectorCard title="Cursor Choreography">
-                  <SegmentedPill<"on-pointer" | "trailing" | "hidden">
-                    ariaLabel="Cursor display mode"
-                    value={project.timeline.appearance.cursorMode}
-                    onChange={(cursorMode) => patchAppearance({ cursorMode })}
-                    options={[
-                      { id: "on-pointer", label: "Pointer" },
-                      { id: "trailing", label: "Trailing" },
-                      { id: "hidden", label: "Hidden" },
-                    ]}
-                  />
-                  <TactileSlider
-                    label="Cursor Size"
-                    min={0.6}
-                    max={2.0}
-                    step={0.05}
-                    value={project.timeline.appearance.cursorScale}
-                    formatValue={(v) => `${v.toFixed(2)}x`}
-                    onChange={(val, dragging) =>
-                      patchAppearance({ cursorScale: val }, { coalesce: dragging })
-                    }
-                  />
-                </InspectorCard>
-
-                <InspectorCard
-                  title="Input Foley Sound Pack"
-                  action={
-                    <button
-                      type="button"
-                      onClick={() => auditionInputSoundPack(soundPack)}
-                      className="rs-btn-ghost py-1 text-[10.5px]"
-                    >
-                      <Volume2 size={12} />
-                      <span>Audition</span>
-                    </button>
-                  }
-                >
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(["mechanical", "laptop", "soft-pop", "mouse-click"] as const).map((pack) => (
-                      <button
-                        key={pack}
-                        type="button"
-                        onClick={() => setSoundPack(pack)}
-                        className="rounded-xl py-1.5 text-[11px] font-semibold capitalize transition"
-                        style={{
-                          background: soundPack === pack ? "var(--rs-grad-candy)" : "var(--rs-well)",
-                          color: soundPack === pack ? "#ffffff" : "var(--rs-ink-2)",
-                          boxShadow:
-                            soundPack === pack ? "var(--rs-shadow-candy)" : "var(--rs-shadow-well)",
-                        }}
-                      >
-                        {pack}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-[10.5px]" style={{ color: "var(--rs-ink-3)" }}>
-                    Deterministic ±1.5% pitch jitter, cursor-X panning &amp; -1 dBFS tanh soft limiter.
-                  </p>
-                </InspectorCard>
-              </div>
-            )}
-
-            {inspectorSection === "webcam" && (
-              <CameraEffectsControls
-                appearance={project.timeline.appearance}
-                effectStatus={webcamEffectStatus}
-                onPatchAppearance={patchAppearance}
-              />
-            )}
-
-            {inspectorSection === "masks" && (
-              <MasksInspectorPanel
-                masks={masks}
-                selectedMaskId={selectedMaskId}
-                playheadMs={playheadMs}
-                totalDurationMs={totalDurationMs}
-                onAddMask={(mode) =>
-                  addMaskRegion({
-                    mode,
-                    startMs: Math.max(0, Math.round(playheadMs)),
-                    endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 3000),
-                  })
-                }
-                onSelectMask={(id) => selectRegion({ selectedMaskId: id })}
-                onDeleteMask={deleteMaskRegion}
-              />
-            )}
-
-            {/* Both "audio" and "captions" sub-modes live inside the Audio & CC rail tab. */}
-            {(inspectorSection === "captions" || inspectorSection === "audio") && (
-              <AudioAndCaptionsPanel
-                mode={inspectorSection}
-                onChangeMode={setInspectorSection}
-                project={project}
-                playheadMs={playheadMs}
-                totalDurationMs={totalDurationMs}
-                primaryAsset={screenAsset}
-                masterVolume={masterVolume}
-                muted={audioMuted}
-                onChangeMasterVolume={(vol) => {
-                  setMasterVolume(vol);
-                  if (vol > 0 && audioMuted) setAudioMuted(false);
-                }}
-                onToggleMuted={() => setAudioMuted((m) => !m)}
-                onSeekPlayhead={(ms) => setPlayheadMs(ms)}
-                onPatchAppearance={(patch, coalesce) => patchAppearance(patch, { coalesce })}
-                onAddAudioAssetAndRegion={(asset, region, extraCues) => {
-                  commitTimelineEdit((draft) => {
-                    draft.audioRegions.push(region);
-                    if (extraCues && extraCues.length > 0) {
-                      draft.captionCues = [...draft.captionCues, ...extraCues].sort(
-                        (a, b) => a.startMs - b.startMs
-                      );
-                    }
-                  });
-                  addMediaAsset(asset, { appendClip: false });
-                }}
-                onUpdateAudioRegion={(id, patch, coalesce) =>
-                  commitTimelineEdit(
-                    (draft) => {
-                      const target = draft.audioRegions.find((r) => r.id === id);
-                      if (target) Object.assign(target, patch);
-                    },
-                    { coalesce }
-                  )
-                }
-                onDeleteAudioRegion={(id) =>
-                  commitTimelineEdit((draft) => {
-                    draft.audioRegions = draft.audioRegions.filter((r) => r.id !== id);
-                  })
-                }
-                onCommitTimelineEdit={commitTimelineEdit}
-                onNotify={pushToast}
-              />
-            )}
-
-        </div>
+        <div className="rs-left-rail-scroll text-xs">{renderInspectorBody()}</div>
 
         <div className="rs-left-rail-footer">
           <DistriDashBridge variant="rail" />
         </div>
       </aside>
+
+      {/* Mobile / Narrow Viewport Inspector Drawer */}
+      {mobileInspectorOpen && (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <div
+            className="absolute inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setMobileInspectorOpen(false)}
+          />
+          <aside
+            className="rs-left-rail relative z-10 flex h-full max-w-[90vw]"
+            aria-label="Mobile Studio Controls"
+          >
+            <div className="rs-left-rail-tabs flex items-center justify-between gap-2 pb-1">
+              <div className="min-w-0 flex-1">{renderInspectorTabs()}</div>
+              <button
+                type="button"
+                onClick={() => setMobileInspectorOpen(false)}
+                aria-label="Close inspector drawer"
+                className="rs-icon-btn shrink-0"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="rs-left-rail-scroll text-xs">{renderInspectorBody()}</div>
+            <div className="rs-left-rail-footer">
+              <DistriDashBridge variant="rail" />
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* Right Workbench: Dotted Stage + Floating Dock + Docked NLE Timeline */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -767,19 +802,67 @@ export function StudioWorkspacePreview() {
           {/* Subtle Floating HUD Overlay Pills (Aspect + Focus Hint + Utility Chips) */}
           <div className="pointer-events-none relative z-10 flex items-center justify-between gap-2 px-3.5 pt-3">
             <div className="pointer-events-auto flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMobileInspectorOpen(true)}
+                className="rs-chip md:hidden"
+                aria-label="Open Studio Controls"
+              >
+                <SlidersHorizontal size={12.5} style={{ color: "var(--rs-accent-text)" }} />
+                <span>Controls</span>
+              </button>
               <span
                 className="rs-chip cursor-default tabular-nums"
                 title={`Active compositor backend: ${backendKind.toUpperCase()}`}
               >
                 {aspectRatio}
               </span>
-              {selectedZoom && (
+              {cropEditingActive ? (
                 <span
                   className="rounded-full px-2.5 py-1 text-[11px] font-semibold"
                   style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
                 >
-                  Click stage to set zoom focus
+                  Drag edges or corners to crop frame
                 </span>
+              ) : drawMaskMode ? (
+                <span
+                  className="rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                  style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
+                >
+                  Drag on video to draw {drawMaskMode} box
+                </span>
+              ) : cursorPlacementActive ? (
+                <span
+                  className="rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                  style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
+                >
+                  Click video at {formatMmSs(playheadMs)} to drop cursor &amp; ripple
+                </span>
+              ) : selectedZoom && selectedZoomInRange ? (
+                <span
+                  className="rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                  style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
+                >
+                  Drag zoom box · {selectedZoom.depth.toFixed(1)}x ({Math.round(selectedZoom.focus.cx * 100)}%, {Math.round(selectedZoom.focus.cy * 100)}%)
+                </span>
+              ) : (
+                selectedZoom && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPlayheadMs(
+                        Math.round(
+                          (selectedZoom.startMs + Math.min(selectedZoom.endMs, selectedZoom.startMs + 450)) *
+                            0.5
+                        )
+                      )
+                    }
+                    className="rounded-full px-2.5 py-1 text-[11px] font-semibold hover:underline"
+                    style={{ background: "var(--rs-well)", color: "var(--rs-ink-2)" }}
+                  >
+                    Zoom outside playhead ({formatMmSs(selectedZoom.startMs)}) · Click to seek
+                  </button>
+                )
               )}
             </div>
 
@@ -799,6 +882,16 @@ export function StudioWorkspacePreview() {
               >
                 <FolderOpen size={12.5} />
                 <span>Import Video</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(true)}
+                className="rs-chip"
+                title="Keyboard Shortcuts (?)"
+                aria-label="Keyboard Shortcuts"
+              >
+                <HelpCircle size={12.5} />
+                <span className="hidden sm:inline">Shortcuts</span>
               </button>
               <button
                 type="button"
@@ -824,7 +917,12 @@ export function StudioWorkspacePreview() {
             clips={clips}
             captionCues={project.timeline.captionCues}
             selectedMaskId={selectedMaskId}
-            selectedZoomActive={Boolean(selectedZoom)}
+            selectedZoomActive={selectedZoomInRange}
+            selectedZoomDepth={selectedZoom?.depth}
+            selectedZoomFocus={selectedZoom?.focus ?? null}
+            cursorPlacementActive={cursorPlacementActive}
+            drawMaskMode={drawMaskMode}
+            cropEditingActive={cropEditingActive}
             onSelectMask={(id) => {
               selectRegion({ selectedMaskId: id });
               setInspectorSection("masks");
@@ -840,11 +938,42 @@ export function StudioWorkspacePreview() {
                 { coalesce }
               )
             }
-            onStageClickFocus={(cx, cy) => {
-              if (selectedZoom) {
-                updateZoomRegion(selectedZoom.id, { focus: { cx, cy } });
+            onDrawMaskQuad={(mode, quad) => {
+              addMaskRegion({
+                mode,
+                startMs: Math.max(0, Math.round(playheadMs)),
+                endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 3000),
+                quad: [quad[0], quad[1], quad[2], quad[3]],
+              });
+              setDrawMaskMode(null);
+            }}
+            onStageClickFocus={(cx, cy, coalesce) => {
+              if (selectedZoom && selectedZoomInRange) {
+                updateZoomRegion(selectedZoom.id, { focus: { cx, cy } }, { coalesce });
               }
             }}
+            onPlaceVirtualClick={(cx, cy) => {
+              const t = Math.round(playheadMs);
+              appendCursorSamples([
+                { tMs: Math.max(0, t - 120), x: cx, y: cy, type: "move", shape: "pointer" },
+                { tMs: t, x: cx, y: cy, type: "down", button: "left", shape: "pointer" },
+                { tMs: t + 110, x: cx, y: cy, type: "up", button: "left", shape: "pointer" },
+              ]);
+              if (cursorSoundPack !== "off") {
+                playInputSoundTrigger(cursorSoundPack, 0.72 * masterVolume, (cx - 0.5) * 1.4, t);
+              } else {
+                patchAppearance({ cursorMode: project.timeline.appearance.cursorMode === "hidden" ? "on-pointer" : project.timeline.appearance.cursorMode });
+              }
+              setCursorPlacementActive(false);
+              pushToast(`Added cursor click waypoint at ${formatMmSs(t)}.`, "success");
+            }}
+            onWebcamDrag={(posX, posY, coalesce) =>
+              patchAppearance({ webcamPosX: posX, webcamPosY: posY }, { coalesce })
+            }
+            onChangeCrop={(cropRect, coalesce) =>
+              patchAppearance({ cropRect }, { coalesce })
+            }
+            onCloseCropEditor={() => setCropEditingActive(false)}
             onRequestRecord={() => setWorkspaceTab("record")}
             onRequestImport={() => fileInputRef.current?.click()}
             onDropVideoFile={(file) => void handleImportFile(file)}
@@ -858,7 +987,8 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Import Clip"
+                data-tip="Import Clip"
+                aria-label="Import Clip"
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Plus size={14} />
@@ -866,10 +996,17 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Add Zoom Segment"
+                data-tip="Add Zoom Segment (Z)"
+                aria-label="Add Zoom Segment (Z)"
                 onClick={() => {
-                  addZoomRegion();
+                  const created = addZoomRegion({
+                    startMs: Math.max(0, Math.min(totalDurationMs - 1000, Math.round(playheadMs))),
+                    endMs: Math.min(totalDurationMs, Math.round(playheadMs) + 2200),
+                  });
                   setInspectorSection("zoom");
+                  if (playheadMs < created.startMs || playheadMs > created.endMs) {
+                    setPlayheadMs(Math.round((created.startMs + Math.min(created.endMs, created.startMs + 450)) * 0.5));
+                  }
                 }}
               >
                 <ZoomIn size={14} />
@@ -877,7 +1014,8 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Split Clip at Playhead (S)"
+                data-tip="Split Clip at Playhead (S)"
+                aria-label="Split Clip at Playhead (S)"
                 onClick={handleSplitAtPlayhead}
               >
                 <Scissors size={14} />
@@ -885,7 +1023,8 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Auto-Suggest Zooms"
+                data-tip="Auto-Zoom Clicks & Hovers"
+                aria-label="Auto-Zoom Clicks and Hovers"
                 onClick={() => {
                   setInspectorSection("zoom");
                   void handleRunAutoZoom();
@@ -905,7 +1044,8 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Skip Back 2s"
+                data-tip="Rewind 2s (J)"
+                aria-label="Rewind 2s (J)"
                 onClick={() => setPlayheadMs((p) => Math.max(0, p - 2000))}
               >
                 <SkipBack size={13} />
@@ -915,14 +1055,16 @@ export function StudioWorkspacePreview() {
                 onClick={() => setDemoPlaying((p) => !p)}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-white transition-transform hover:scale-105 active:scale-95"
                 style={{ background: "var(--rs-grad-candy)", boxShadow: "var(--rs-shadow-candy)" }}
-                title={demoPlaying ? "Pause Preview" : "Play Preview"}
+                data-tip={demoPlaying ? "Pause (Space / K)" : "Play (Space / K)"}
+                aria-label={demoPlaying ? "Pause Preview" : "Play Preview"}
               >
                 {demoPlaying ? <Pause size={13} /> : <Play size={13} />}
               </button>
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Skip Forward 2s"
+                data-tip="Forward 2s (L)"
+                aria-label="Forward 2s (L)"
                 onClick={() => setPlayheadMs((p) => Math.min(totalDurationMs, p + 2000))}
               >
                 <SkipForward size={13} />
@@ -939,7 +1081,8 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn"
-                title="Timestamped Notes (N)"
+                data-tip="Timestamped Notes (N)"
+                aria-label="Timestamped Notes (N)"
                 aria-pressed={notesOpen}
                 onClick={() => setNotesOpen((o) => !o)}
               >
@@ -948,7 +1091,8 @@ export function StudioWorkspacePreview() {
               <button
                 type="button"
                 className="rs-icon-btn hover:text-rose-400"
-                title="Delete selected item (Del)"
+                data-tip="Delete Selected (Del)"
+                aria-label="Delete Selected (Del)"
                 onClick={handleRippleDeleteSelected}
               >
                 <Trash2 size={14} />
@@ -971,22 +1115,77 @@ export function StudioWorkspacePreview() {
           masks={masks}
           audioRegions={project.timeline.audioRegions}
           captionCues={project.timeline.captionCues}
+          notes={project.timeline.notes}
           assets={project.assets}
           selectedClipId={selectedClipId}
           selectedZoomId={selectedZoomId}
           selectedMaskId={selectedMaskId}
+          selectedAudioId={selectedAudioId}
+          selectedCaptionId={selectedCaptionId}
           notesCount={project.timeline.notes.length}
           notesOpen={notesOpen}
           onToggleNotes={() => setNotesOpen((o) => !o)}
+          onClearSelection={() => selectRegion({})}
           onSelectClip={(id) => selectRegion({ selectedClipId: id })}
           onSelectZoom={(id) => {
             selectRegion({ selectedZoomId: id });
             setInspectorSection("zoom");
+            const found = zooms.find((z) => z.id === id);
+            if (found && (playheadMs < found.startMs || playheadMs > found.endMs)) {
+              setPlayheadMs(Math.round((found.startMs + Math.min(found.endMs, found.startMs + 450)) * 0.5));
+            }
           }}
           onSelectMask={(id) => {
             selectRegion({ selectedMaskId: id });
             setInspectorSection("masks");
+            const found = masks.find((m) => m.id === id);
+            if (found && (playheadMs < found.startMs || playheadMs > found.endMs)) {
+              setPlayheadMs(found.startMs + 50);
+            }
           }}
+          onSelectAudio={(id) => {
+            selectRegion({ selectedAudioId: id });
+            setInspectorSection("audio");
+            const found = project.timeline.audioRegions.find((a) => a.id === id);
+            if (found && (playheadMs < found.startMs || playheadMs > found.endMs)) {
+              setPlayheadMs(found.startMs);
+            }
+          }}
+          onSelectCaption={(id) => {
+            selectRegion({ selectedCaptionId: id });
+            setInspectorSection("captions");
+            const found = project.timeline.captionCues.find((c) => c.id === id);
+            if (found && (playheadMs < found.startMs || playheadMs > found.endMs)) {
+              setPlayheadMs(found.startMs + 20);
+            }
+          }}
+          onSelectNote={(note) => {
+            setPlayheadMs(note.timestampMs);
+            setNotesOpen(true);
+          }}
+          onQuickAddZoomAtMs={(startMs) => {
+            const safeStart = Math.max(0, Math.min(totalDurationMs - 600, startMs));
+            const created = addZoomRegion({
+              startMs: safeStart,
+              endMs: Math.min(totalDurationMs, safeStart + 2200),
+              depth: 1.8,
+            });
+            setInspectorSection("zoom");
+            setPlayheadMs(Math.round((created.startMs + Math.min(created.endMs, created.startMs + 450)) * 0.5));
+          }}
+          onQuickAddMaskAtMs={(startMs) => {
+            const safeStart = Math.max(0, Math.min(totalDurationMs - 600, startMs));
+            const created = addMaskRegion({
+              mode: "blur",
+              startMs: safeStart,
+              endMs: Math.min(totalDurationMs, safeStart + 3000),
+            });
+            setInspectorSection("masks");
+            setPlayheadMs(created.startMs + 50);
+          }}
+          onTrimClipEdge={(clipId, side, nextSourceMs, coalesce) =>
+            trimClipEdge(clipId, side, nextSourceMs, { coalesce })
+          }
           onUpdateZoomSpan={(id, startMs, endMs, coalesce) =>
             updateZoomRegion(id, { startMs, endMs }, { coalesce })
           }
@@ -997,6 +1196,30 @@ export function StudioWorkspacePreview() {
                 if (m) {
                   m.startMs = startMs;
                   m.endMs = endMs;
+                }
+              },
+              { coalesce }
+            )
+          }
+          onUpdateAudioSpan={(id, startMs, endMs, coalesce) =>
+            commitTimelineEdit(
+              (draft) => {
+                const a = draft.audioRegions.find((item) => item.id === id);
+                if (a) {
+                  a.startMs = startMs;
+                  a.endMs = endMs;
+                }
+              },
+              { coalesce }
+            )
+          }
+          onUpdateCaptionSpan={(id, startMs, endMs, coalesce) =>
+            commitTimelineEdit(
+              (draft) => {
+                const c = draft.captionCues.find((item) => item.id === id);
+                if (c) {
+                  c.startMs = startMs;
+                  c.endMs = endMs;
                 }
               },
               { coalesce }
@@ -1038,6 +1261,8 @@ export function StudioWorkspacePreview() {
         onCommitTimelineEdit={commitTimelineEdit}
         onNotify={pushToast}
       />
+
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }

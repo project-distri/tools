@@ -6,6 +6,7 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { EyeOff } from "lucide-react";
 import type { MaskRegion } from "../../schema/project";
+import { snapTimelineValue } from "../../schema/spanMath";
 
 interface MaskBlockProps {
   region: MaskRegion;
@@ -14,6 +15,8 @@ interface MaskBlockProps {
   viewEndMs: number;
   totalDurationMs: number;
   laneWidthPx: number;
+  snapTargetsMs?: readonly number[];
+  onSnapGuide?: (guideMs: number | null) => void;
   onSelect: () => void;
   onResizeOrMove: (
     patch: { startMs: number; endMs: number },
@@ -28,6 +31,8 @@ export function MaskBlock({
   viewEndMs,
   totalDurationMs,
   laneWidthPx,
+  snapTargetsMs = [],
+  onSnapGuide,
   onSelect,
   onResizeOrMove,
 }: MaskBlockProps) {
@@ -61,25 +66,56 @@ export function MaskBlock({
     const d = dragRef.current;
     if (!d) return;
     e.stopPropagation();
-    const deltaMs = Math.round(((e.clientX - d.startX) / Math.max(120, laneWidthPx)) * span);
+    const pxWidth = Math.max(120, laneWidthPx);
+    const deltaMs = Math.round(((e.clientX - d.startX) / pxWidth) * span);
+    const toleranceMs = Math.max(60, Math.round((8 / pxWidth) * span));
 
     let startMs = d.origStart;
     let endMs = d.origEnd;
+    let activeGuide: number | null = null;
+
     if (d.kind === "move") {
       const len = d.origEnd - d.origStart;
       startMs = Math.max(0, Math.min(totalDurationMs - len, d.origStart + deltaMs));
+      if (!e.altKey && snapTargetsMs.length > 0) {
+        const sSnap = snapTimelineValue(startMs, snapTargetsMs, toleranceMs);
+        const eSnap = snapTimelineValue(startMs + len, snapTargetsMs, toleranceMs);
+        if (sSnap.guideMs !== null) {
+          startMs = Math.max(0, Math.min(totalDurationMs - len, sSnap.snappedMs));
+          activeGuide = sSnap.guideMs;
+        } else if (eSnap.guideMs !== null) {
+          startMs = Math.max(0, Math.min(totalDurationMs - len, eSnap.snappedMs - len));
+          activeGuide = eSnap.guideMs;
+        }
+      }
       endMs = startMs + len;
     } else if (d.kind === "left") {
       startMs = Math.min(d.origEnd - 200, Math.max(0, d.origStart + deltaMs));
+      if (!e.altKey && snapTargetsMs.length > 0) {
+        const sSnap = snapTimelineValue(startMs, snapTargetsMs, toleranceMs);
+        if (sSnap.guideMs !== null) {
+          startMs = Math.min(d.origEnd - 200, Math.max(0, sSnap.snappedMs));
+          activeGuide = sSnap.guideMs;
+        }
+      }
     } else {
       endMs = Math.max(d.origStart + 200, Math.min(totalDurationMs, d.origEnd + deltaMs));
+      if (!e.altKey && snapTargetsMs.length > 0) {
+        const eSnap = snapTimelineValue(endMs, snapTargetsMs, toleranceMs);
+        if (eSnap.guideMs !== null) {
+          endMs = Math.max(d.origStart + 200, Math.min(totalDurationMs, eSnap.snappedMs));
+          activeGuide = eSnap.guideMs;
+        }
+      }
     }
+    onSnapGuide?.(activeGuide);
     d.lastSpan = { startMs, endMs };
     onResizeOrMove(d.lastSpan, true);
   };
 
   const handleEnd = (e: ReactPointerEvent) => {
     const d = dragRef.current;
+    onSnapGuide?.(null);
     if (!d) return;
     e.stopPropagation();
     onResizeOrMove(d.lastSpan, false);

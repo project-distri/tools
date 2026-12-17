@@ -49,6 +49,10 @@ export interface InterpolatedZoom {
   center: { x: number; y: number };
   /** Projected card bounds guaranteed to enclose `[0, 1]` with no exposed void. */
   bounds: SegmentBounds;
+  /** Instantaneous magnification rate scaled per 60 Hz frame for directional zoom blur shaders. */
+  zoomVelocity: number;
+  /** Instantaneous focus pan delta per 60 Hz frame in normalized coordinates for pan blur shaders. */
+  panVector: { x: number; y: number };
 }
 
 /** Built-in quadrant/center focus presets for one-click manual zoom regions. */
@@ -491,6 +495,8 @@ export class ZoomTransformTimeline {
         amount: 1,
         center: { x: 0.5, y: 0.5 },
         bounds: segmentBoundsFromAmountCenter(1, { x: 0.5, y: 0.5 }),
+        zoomVelocity: 0,
+        panVector: { x: 0, y: 0 },
       };
     }
 
@@ -507,11 +513,22 @@ export class ZoomTransformTimeline {
     const cy = a.centerY + (b.centerY - a.centerY) * frac;
     const activity = a.activity + (b.activity - a.activity) * frac;
 
+    // Express rate-of-change per nominal 16.67 ms 60 Hz frame so motion-blur intensity is step-invariant.
+    const perFrameScale = 16.6667 / this.stepMs;
+    const rawZoomVel = ((b.amount - a.amount) / Math.max(1, amount)) * perFrameScale;
+    const panX = (b.centerX - a.centerX) * perFrameScale;
+    const panY = (b.centerY - a.centerY) * perFrameScale;
+
     return {
       t: clampUnit(activity, 0),
       amount,
       center: { x: cx, y: cy },
       bounds: segmentBoundsFromAmountCenter(amount, { x: cx, y: cy }),
+      zoomVelocity: Math.abs(rawZoomVel) > 0.0005 ? rawZoomVel : 0,
+      panVector: {
+        x: Math.abs(panX) > 0.0005 ? panX : 0,
+        y: Math.abs(panY) > 0.0005 ? panY : 0,
+      },
     };
   }
 }

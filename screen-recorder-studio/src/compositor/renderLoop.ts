@@ -3,11 +3,11 @@
  *
  * Idle-aware render loop orchestrating continuous playback ticks vs single-coalesced
  * `requestAnimationFrame` paints on paused edits, automatic suspension when the browser tab
- * is hidden, and `33 ms` scrub throttling followed by a `150 ms` high-res (Lanczos-3 + RCAS)
+ * is hidden, and `16 ms` (60 Hz) scrub throttling followed by a `150 ms` high-res (Lanczos-3 + RCAS)
  * settle render pass.
  */
 
-export const SCRUB_THROTTLE_MS = 33;
+export const SCRUB_THROTTLE_MS = 16;
 export const HIGH_RES_SETTLE_DELAY_MS = 150;
 
 export interface PreviewRenderLoopOptions {

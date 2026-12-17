@@ -6,8 +6,15 @@
  * contiguous Clip blocks with `99.5th`-percentile waveform rendering, and Webcam/Audio/Caption
  * track indicators.
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ChevronDown, ChevronUp, FileText, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
+} from "react";
+import { AudioLines, Captions, ChevronDown, ChevronUp, FileText, ZoomIn, ZoomOut } from "lucide-react";
 import {
   waveformExtractor,
   type AudioPeaksData,
@@ -18,8 +25,10 @@ import type {
   ClipRegion,
   MaskRegion,
   StudioMediaAsset,
+  StudioNote,
   ZoomRegion,
 } from "../../schema/project";
+import { snapTimelineValue } from "../../schema/spanMath";
 import { resolveProjectMediaBlob } from "../../storage/projectPersistence";
 import { ClipBlock } from "./ClipBlock";
 import { MaskBlock } from "./MaskBlock";
@@ -40,19 +49,168 @@ interface TimelinePanelProps {
   masks: readonly MaskRegion[];
   audioRegions: readonly AudioRegion[];
   captionCues: readonly CaptionCue[];
+  notes?: readonly StudioNote[];
   assets: readonly StudioMediaAsset[];
   selectedClipId: string | null;
   selectedZoomId: string | null;
   selectedMaskId: string | null;
+  selectedAudioId?: string | null;
+  selectedCaptionId?: string | null;
   notesCount: number;
   notesOpen: boolean;
   onToggleNotes: () => void;
+  onClearSelection?: () => void;
   onSelectClip: (id: string) => void;
   onSelectZoom: (id: string) => void;
   onSelectMask: (id: string) => void;
+  onSelectAudio?: (id: string) => void;
+  onSelectCaption?: (id: string) => void;
+  onSelectNote?: (note: StudioNote) => void;
+  onQuickAddZoomAtMs?: (startMs: number) => void;
+  onQuickAddMaskAtMs?: (startMs: number) => void;
+  onTrimClipEdge?: (
+    clipId: string,
+    side: "left" | "right",
+    nextSourceMs: number,
+    coalesce: boolean
+  ) => void;
   onUpdateZoomSpan: (id: string, startMs: number, endMs: number, coalesce: boolean) => void;
   onUpdateMaskSpan: (id: string, startMs: number, endMs: number, coalesce: boolean) => void;
+  onUpdateAudioSpan?: (id: string, startMs: number, endMs: number, coalesce: boolean) => void;
+  onUpdateCaptionSpan?: (id: string, startMs: number, endMs: number, coalesce: boolean) => void;
   onCycleClipSpeed: (id: string) => void;
+}
+
+/** Shared horizontal drag pill used identically for AudioRegion and CaptionCue timeline lanes. */
+function TimedLanePill({
+  label,
+  startMs,
+  endMs,
+  selected,
+  viewStartMs,
+  viewEndMs,
+  totalDurationMs,
+  laneWidthPx,
+  toneClass,
+  icon,
+  snapTargetsMs,
+  onSnapGuide,
+  onSelect,
+  onMoveSpan,
+}: {
+  label: string;
+  startMs: number;
+  endMs: number;
+  selected: boolean;
+  viewStartMs: number;
+  viewEndMs: number;
+  totalDurationMs: number;
+  laneWidthPx: number;
+  toneClass: string;
+  icon: React.ReactNode;
+  snapTargetsMs: readonly number[];
+  onSnapGuide: (ms: number | null) => void;
+  onSelect: () => void;
+  onMoveSpan?: (startMs: number, endMs: number, coalesce: boolean) => void;
+}) {
+  const dragRef = useRef<{
+    kind: "move" | "left" | "right";
+    startX: number;
+    origStart: number;
+    origEnd: number;
+    lastSpan: { startMs: number; endMs: number };
+  } | null>(null);
+
+  const span = Math.max(100, viewEndMs - viewStartMs);
+  const leftPct = ((startMs - viewStartMs) / span) * 100;
+  const widthPct = ((endMs - startMs) / span) * 100;
+  if (leftPct + widthPct < 0 || leftPct > 100) return null;
+
+  const beginDrag = (e: ReactPointerEvent, kind: "move" | "left" | "right") => {
+    e.stopPropagation();
+    onSelect();
+    if (!onMoveSpan) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragRef.current = {
+      kind,
+      startX: e.clientX,
+      origStart: startMs,
+      origEnd: endMs,
+      lastSpan: { startMs, endMs },
+    };
+  };
+
+  const moveDrag = (e: ReactPointerEvent) => {
+    const d = dragRef.current;
+    if (!d || !onMoveSpan) return;
+    e.stopPropagation();
+    const pxWidth = Math.max(120, laneWidthPx);
+    const deltaMs = Math.round(((e.clientX - d.startX) / pxWidth) * span);
+    const toleranceMs = Math.max(60, Math.round((8 / pxWidth) * span));
+    let nextS = d.origStart;
+    let nextE = d.origEnd;
+    let guide: number | null = null;
+
+    if (d.kind === "move") {
+      const len = d.origEnd - d.origStart;
+      nextS = Math.max(0, Math.min(totalDurationMs - len, d.origStart + deltaMs));
+      if (!e.altKey && snapTargetsMs.length > 0) {
+        const sSnap = snapTimelineValue(nextS, snapTargetsMs, toleranceMs);
+        if (sSnap.guideMs !== null) {
+          nextS = Math.max(0, Math.min(totalDurationMs - len, sSnap.snappedMs));
+          guide = sSnap.guideMs;
+        }
+      }
+      nextE = nextS + len;
+    } else if (d.kind === "left") {
+      nextS = Math.min(d.origEnd - 200, Math.max(0, d.origStart + deltaMs));
+    } else {
+      nextE = Math.max(d.origStart + 200, Math.min(totalDurationMs, d.origEnd + deltaMs));
+    }
+    onSnapGuide(guide);
+    d.lastSpan = { startMs: nextS, endMs: nextE };
+    onMoveSpan(nextS, nextE, true);
+  };
+
+  const endDrag = (e: ReactPointerEvent) => {
+    const d = dragRef.current;
+    onSnapGuide(null);
+    if (!d || !onMoveSpan) return;
+    e.stopPropagation();
+    onMoveSpan(d.lastSpan.startMs, d.lastSpan.endMs, false);
+    dragRef.current = null;
+  };
+
+  return (
+    <div
+      onPointerDown={(e) => beginDrag(e, "move")}
+      onPointerMove={moveDrag}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      className={`group absolute top-1 bottom-1 flex cursor-grab items-center gap-1 overflow-hidden rounded-md border px-2 text-[10px] font-semibold select-none active:cursor-grabbing ${toneClass}`}
+      style={{
+        left: `${Math.max(0, leftPct)}%`,
+        width: `${Math.max(2, Math.min(100 - Math.max(0, leftPct), widthPct))}%`,
+        outline: selected ? "2px solid var(--rs-ink)" : "none",
+      }}
+      title={label}
+    >
+      {onMoveSpan && (
+        <span
+          onPointerDown={(e) => beginDrag(e, "left")}
+          className="absolute top-0 bottom-0 left-0 w-2 cursor-ew-resize hover:bg-white/20"
+        />
+      )}
+      <span className="shrink-0 opacity-80">{icon}</span>
+      <span className="truncate">{label}</span>
+      {onMoveSpan && (
+        <span
+          onPointerDown={(e) => beginDrag(e, "right")}
+          className="absolute top-0 right-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/20"
+        />
+      )}
+    </div>
+  );
 }
 
 const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
@@ -77,23 +235,39 @@ export function TimelinePanel({
   masks,
   audioRegions,
   captionCues,
+  notes = [],
   assets,
   selectedClipId,
   selectedZoomId,
   selectedMaskId,
+  selectedAudioId = null,
+  selectedCaptionId = null,
   notesCount,
   notesOpen,
   onToggleNotes,
+  onClearSelection,
   onSelectClip,
   onSelectZoom,
   onSelectMask,
+  onSelectAudio,
+  onSelectCaption,
+  onSelectNote,
+  onQuickAddZoomAtMs,
+  onQuickAddMaskAtMs,
+  onTrimClipEdge,
   onUpdateZoomSpan,
   onUpdateMaskSpan,
+  onUpdateAudioSpan,
+  onUpdateCaptionSpan,
   onCycleClipSpeed,
 }: TimelinePanelProps) {
   const tracksContainerRef = useRef<HTMLDivElement>(null);
+  const scrubbingRef = useRef(false);
   const [laneWidthPx, setLaneWidthPx] = useState(800);
   const [peaksByAsset, setPeaksByAsset] = useState<Record<string, AudioPeaksData | null>>({});
+  const requestedPeaksRef = useRef<Set<string>>(new Set());
+  const [panCenterMs, setPanCenterMs] = useState<number>(playheadMs);
+  const [snapGuideMs, setSnapGuideMs] = useState<number | null>(null);
 
   useEffect(() => {
     const el = tracksContainerRef.current;
@@ -113,7 +287,8 @@ export function TimelinePanel({
       if (asset.kind !== "screen" && asset.kind !== "mixed" && asset.kind !== "audio") {
         continue;
       }
-      if (peaksByAsset[asset.id] !== undefined) continue;
+      if (requestedPeaksRef.current.has(asset.id)) continue;
+      requestedPeaksRef.current.add(asset.id);
       void resolveProjectMediaBlob(asset).then(async (blob) => {
         if (cancelled || !blob) return;
         const peaks = await waveformExtractor.extractFromBlob(asset.id, blob);
@@ -125,26 +300,52 @@ export function TimelinePanel({
     return () => {
       cancelled = true;
     };
-  }, [assets, peaksByAsset]);
+  }, [assets]);
 
-  // Compute visible timeline window centered cleanly around playhead as zoom level increases
-  const { viewStartMs, viewEndMs } = useMemo(() => {
+  const visibleSpan = useMemo(() => {
     const zoomNorm = Math.max(0, Math.min(1, (timelineZoomLevel - 10) / 90));
     const minWindowMs = Math.min(totalDurationMs, 2500);
-    const visibleSpan =
-      totalDurationMs - zoomNorm * Math.max(0, totalDurationMs - minWindowMs);
+    return totalDurationMs - zoomNorm * Math.max(0, totalDurationMs - minWindowMs);
+  }, [totalDurationMs, timelineZoomLevel]);
+
+  // Follow playhead smoothly when it moves outside the zoomed viewport (skip while scrubbing manually).
+  useEffect(() => {
+    if (scrubbingRef.current) return;
+    if (visibleSpan >= totalDurationMs - 1) {
+      setPanCenterMs(totalDurationMs * 0.5);
+      return;
+    }
+    setPanCenterMs((prev) => {
+      const half = visibleSpan * 0.5;
+      if (playheadMs < prev - half || playheadMs > prev + half) {
+        return playheadMs;
+      }
+      return prev;
+    });
+  }, [playheadMs, visibleSpan, totalDurationMs]);
+
+  const { viewStartMs, viewEndMs } = useMemo(() => {
     if (visibleSpan >= totalDurationMs - 1) {
       return { viewStartMs: 0, viewEndMs: Math.max(1000, totalDurationMs) };
     }
     const start = Math.max(
       0,
-      Math.min(totalDurationMs - visibleSpan, playheadMs - visibleSpan * 0.5)
+      Math.min(totalDurationMs - visibleSpan, panCenterMs - visibleSpan * 0.5)
     );
     return { viewStartMs: start, viewEndMs: start + visibleSpan };
-  }, [totalDurationMs, playheadMs, timelineZoomLevel]);
+  }, [totalDurationMs, visibleSpan, panCenterMs]);
 
   const span = Math.max(100, viewEndMs - viewStartMs);
   const playheadPct = Math.max(0, Math.min(100, ((playheadMs - viewStartMs) / span) * 100));
+  const snapGuidePct =
+    snapGuideMs !== null
+      ? Math.max(0, Math.min(100, ((snapGuideMs - viewStartMs) / span) * 100))
+      : null;
+
+  const snapTargetsMs = useMemo(
+    () => [0, playheadMs, ...clips.flatMap((c) => [c.startMs, c.endMs]), totalDurationMs],
+    [playheadMs, clips, totalDurationMs]
+  );
 
   const seekFromPointer = (e: ReactPointerEvent<HTMLDivElement>) => {
     const el = tracksContainerRef.current;
@@ -156,13 +357,49 @@ export function TimelinePanel({
   };
 
   const handleScrubStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+    scrubbingRef.current = true;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     seekFromPointer(e);
   };
 
   const handleScrubMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.buttons !== 1) return;
+    if (!scrubbingRef.current || e.buttons !== 1) return;
     seekFromPointer(e);
+  };
+
+  const handleScrubEnd = () => {
+    scrubbingRef.current = false;
+  };
+
+  const handleEmptyLanePointerDown = (frac: number, e: ReactPointerEvent<HTMLDivElement>) => {
+    scrubbingRef.current = true;
+    onClearSelection?.();
+    onSeekPlayhead(Math.round(viewStartMs + frac * span));
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handleTimelineWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      if (!onChangeTimelineZoom) return;
+      e.preventDefault();
+      const el = tracksContainerRef.current;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        setPanCenterMs(viewStartMs + frac * span);
+      }
+      const next = Math.max(10, Math.min(100, Math.round(timelineZoomLevel - e.deltaY * 0.12)));
+      onChangeTimelineZoom(next);
+      return;
+    }
+    if ((e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) && visibleSpan < totalDurationMs - 1) {
+      e.preventDefault();
+      const deltaPx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      const deltaMs = (deltaPx / Math.max(120, laneWidthPx)) * span;
+      setPanCenterMs((prev) =>
+        Math.max(visibleSpan * 0.5, Math.min(totalDurationMs - visibleSpan * 0.5, prev + deltaMs))
+      );
+    }
   };
 
   const webcamAsset = assets.find((a) => a.kind === "webcam");
@@ -182,9 +419,15 @@ export function TimelinePanel({
         {timelineExpanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
       </button>
 
-      <div className="rs-panel rs-squircle flex h-full flex-col justify-between overflow-hidden rounded-[18px] px-3.5 py-2.5">
+      <div
+        onWheel={handleTimelineWheel}
+        onPointerMove={handleScrubMove}
+        onPointerUp={handleScrubEnd}
+        onPointerCancel={handleScrubEnd}
+        className="rs-panel rs-squircle flex h-full flex-col justify-between overflow-hidden rounded-[18px] px-3.5 py-2.5"
+      >
         {/* Scrollable & Scrubbable Multi-Track Viewport */}
-        <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+        <div className="relative flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
           <div className="flex items-stretch gap-2">
             <div className="w-16 shrink-0" />
             <div
@@ -192,6 +435,15 @@ export function TimelinePanel({
               onPointerMove={handleScrubMove}
               className="relative flex-1"
             >
+              {/* Magnetic Snap Vertical Alignment Guide across Tracks */}
+              {snapGuidePct !== null && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none fixed-snap-guide absolute top-0 bottom-0 z-30 border-l border-dashed border-amber-400"
+                  style={{ left: `${snapGuidePct}%`, height: "260px" }}
+                />
+              )}
+
               {/* Playhead vertical needle aligned across ruler & all tracks */}
               <div
                 aria-hidden="true"
@@ -206,6 +458,8 @@ export function TimelinePanel({
                 viewStartMs={viewStartMs}
                 viewEndMs={viewEndMs}
                 totalDurationMs={totalDurationMs}
+                notes={notes}
+                onSelectNote={onSelectNote}
                 onScrubStart={handleScrubStart}
               />
             </div>
@@ -216,7 +470,14 @@ export function TimelinePanel({
             label="Zooms"
             heightPx={34}
             isEmpty={zooms.length === 0}
-            emptyHint="Press 1–4 or click + Zoom to punch in"
+            emptyHint="Press 1–4 or hover lane to add a Zoom"
+            ghostAddLabel="Zoom"
+            onGhostAddAtFrac={
+              onQuickAddZoomAtMs
+                ? (frac) => onQuickAddZoomAtMs(Math.max(0, Math.round(viewStartMs + frac * span - 400)))
+                : undefined
+            }
+            onEmptyPointerDown={handleEmptyLanePointerDown}
           >
             {zooms.map((z) => (
               <ZoomBlock
@@ -228,6 +489,8 @@ export function TimelinePanel({
                 viewEndMs={viewEndMs}
                 totalDurationMs={totalDurationMs}
                 laneWidthPx={laneWidthPx}
+                snapTargetsMs={snapTargetsMs}
+                onSnapGuide={setSnapGuideMs}
                 onSelect={() => onSelectZoom(z.id)}
                 onResizeOrMove={(patch, coalesce) =>
                   onUpdateZoomSpan(z.id, patch.startMs, patch.endMs, coalesce)
@@ -240,7 +503,14 @@ export function TimelinePanel({
             label="Masks"
             heightPx={32}
             isEmpty={masks.length === 0}
-            emptyHint="Add Blur / Pixelate / Spotlight privacy masks"
+            emptyHint="Add Blur / Pixelate / Spotlight or hover lane"
+            ghostAddLabel="Mask"
+            onGhostAddAtFrac={
+              onQuickAddMaskAtMs
+                ? (frac) => onQuickAddMaskAtMs(Math.max(0, Math.round(viewStartMs + frac * span - 400)))
+                : undefined
+            }
+            onEmptyPointerDown={handleEmptyLanePointerDown}
           >
             {masks.map((m) => (
               <MaskBlock
@@ -251,6 +521,8 @@ export function TimelinePanel({
                 viewEndMs={viewEndMs}
                 totalDurationMs={totalDurationMs}
                 laneWidthPx={laneWidthPx}
+                snapTargetsMs={snapTargetsMs}
+                onSnapGuide={setSnapGuideMs}
                 onSelect={() => onSelectMask(m.id)}
                 onResizeOrMove={(patch, coalesce) =>
                   onUpdateMaskSpan(m.id, patch.startMs, patch.endMs, coalesce)
@@ -259,12 +531,13 @@ export function TimelinePanel({
             ))}
           </TrackLane>
 
-          {/* Lane 2: Contiguous Screen Clips + Waveforms */}
+          {/* Lane 2: Contiguous Screen Clips + Waveforms + Non-Destructive Trim Handles */}
           <TrackLane
             label="Screen"
             heightPx={46}
             isEmpty={clips.length === 0}
             emptyHint="No clip imported yet (click + Add Clip or record a take)"
+            onEmptyPointerDown={handleEmptyLanePointerDown}
           >
             {clips.map((c, idx) => (
               <ClipBlock
@@ -275,8 +548,15 @@ export function TimelinePanel({
                 peaks={peaksByAsset[c.assetId] ?? null}
                 viewStartMs={viewStartMs}
                 viewEndMs={viewEndMs}
+                laneWidthPx={laneWidthPx}
                 onSelect={() => onSelectClip(c.id)}
                 onCycleSpeed={() => onCycleClipSpeed(c.id)}
+                onTrimEdge={
+                  onTrimClipEdge
+                    ? (side, nextSourceMs, coalesce) =>
+                        onTrimClipEdge(c.id, side, nextSourceMs, coalesce)
+                    : undefined
+                }
               />
             ))}
           </TrackLane>
@@ -288,6 +568,7 @@ export function TimelinePanel({
               heightPx={26}
               isEmpty={!webcamAsset}
               emptyHint="Separate camera track attaches automatically in Studio capture"
+              onEmptyPointerDown={handleEmptyLanePointerDown}
             >
               {webcamAsset && (
                 <div className="flex h-full items-center justify-between px-3 text-[10.5px] font-medium text-indigo-300">
@@ -300,25 +581,71 @@ export function TimelinePanel({
             </TrackLane>
           )}
 
-          {(timelineExpanded || audioRegions.length > 0 || captionCues.length > 0) && (
+          {(timelineExpanded || audioRegions.length > 0) && (
             <TrackLane
-              label="Audio/CC"
-              heightPx={26}
-              isEmpty={audioRegions.length === 0 && captionCues.length === 0}
-              emptyHint="Voice cleanup, Pocket TTS & Auto-Captions tracks appear here (Step 8)"
+              label="Audio"
+              heightPx={28}
+              isEmpty={audioRegions.length === 0}
+              emptyHint="Add background music or AI Voiceover from Audio tab"
+              onEmptyPointerDown={handleEmptyLanePointerDown}
             >
-              <div className="flex h-full items-center gap-3 px-3 text-[10.5px]">
-                {audioRegions.length > 0 && (
-                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-emerald-300">
-                    {audioRegions.length} Audio Track(s)
-                  </span>
-                )}
-                {captionCues.length > 0 && (
-                  <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-indigo-300">
-                    {captionCues.length} Caption Cue(s)
-                  </span>
-                )}
-              </div>
+              {audioRegions.map((ar) => (
+                <TimedLanePill
+                  key={ar.id}
+                  label={ar.label || "Audio"}
+                  startMs={ar.startMs}
+                  endMs={ar.endMs}
+                  selected={selectedAudioId === ar.id}
+                  viewStartMs={viewStartMs}
+                  viewEndMs={viewEndMs}
+                  totalDurationMs={totalDurationMs}
+                  laneWidthPx={laneWidthPx}
+                  toneClass="border-emerald-400/40 bg-emerald-500/25 text-emerald-100"
+                  icon={<AudioLines size={10} />}
+                  snapTargetsMs={snapTargetsMs}
+                  onSnapGuide={setSnapGuideMs}
+                  onSelect={() => onSelectAudio?.(ar.id)}
+                  onMoveSpan={
+                    onUpdateAudioSpan
+                      ? (s, e, c) => onUpdateAudioSpan(ar.id, s, e, c)
+                      : undefined
+                  }
+                />
+              ))}
+            </TrackLane>
+          )}
+
+          {(timelineExpanded || captionCues.length > 0) && (
+            <TrackLane
+              label="Captions"
+              heightPx={26}
+              isEmpty={captionCues.length === 0}
+              emptyHint="Generate captions locally from Captions tab"
+              onEmptyPointerDown={handleEmptyLanePointerDown}
+            >
+              {captionCues.map((cue) => (
+                <TimedLanePill
+                  key={cue.id}
+                  label={cue.text || "Caption"}
+                  startMs={cue.startMs}
+                  endMs={cue.endMs}
+                  selected={selectedCaptionId === cue.id}
+                  viewStartMs={viewStartMs}
+                  viewEndMs={viewEndMs}
+                  totalDurationMs={totalDurationMs}
+                  laneWidthPx={laneWidthPx}
+                  toneClass="border-sky-400/40 bg-sky-500/25 text-sky-100"
+                  icon={<Captions size={10} />}
+                  snapTargetsMs={snapTargetsMs}
+                  onSnapGuide={setSnapGuideMs}
+                  onSelect={() => onSelectCaption?.(cue.id)}
+                  onMoveSpan={
+                    onUpdateCaptionSpan
+                      ? (s, e, c) => onUpdateCaptionSpan(cue.id, s, e, c)
+                      : undefined
+                  }
+                />
+              ))}
             </TrackLane>
           )}
         </div>

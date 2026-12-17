@@ -85,6 +85,7 @@ export function convertExtensionMasksToMaskRegions(
     startMs: 0,
     endMs: safeEnd,
     mode: "blur",
+    shape: "rect",
     intensity: 0.78,
     color: "#09090b",
     quad: [

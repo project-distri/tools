@@ -4,7 +4,7 @@
  * Contiguous `ClipRegion` block with inline high-DPI `99.5th`-percentile waveform rendering,
  * clip speed badge, selection highlight, and ripple-delete / speed-cycle controls.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { Gauge, VolumeX } from "lucide-react";
 import type { AudioPeaksData } from "../../audio/waveformExtractor";
 import type { ClipRegion } from "../../schema/project";
@@ -17,8 +17,10 @@ interface ClipBlockProps {
   peaks: AudioPeaksData | null;
   viewStartMs: number;
   viewEndMs: number;
+  laneWidthPx: number;
   onSelect: () => void;
   onCycleSpeed: () => void;
+  onTrimEdge?: (side: "left" | "right", nextSourceMs: number, coalesce: boolean) => void;
 }
 
 export function ClipBlock({
@@ -28,10 +30,18 @@ export function ClipBlock({
   peaks,
   viewStartMs,
   viewEndMs,
+  laneWidthPx,
   onSelect,
   onCycleSpeed,
+  onTrimEdge,
 }: ClipBlockProps) {
   const waveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const trimDragRef = useRef<{
+    side: "left" | "right";
+    startX: number;
+    origSourceMs: number;
+    lastSourceMs: number;
+  } | null>(null);
 
   const span = Math.max(100, viewEndMs - viewStartMs);
   const leftPct = ((clip.startMs - viewStartMs) / span) * 100;
@@ -80,13 +90,50 @@ export function ClipBlock({
 
   if (leftPct + widthPct < 0 || leftPct > 100) return null;
 
+  const beginTrim = (e: ReactPointerEvent, side: "left" | "right") => {
+    if (!onTrimEdge) return;
+    e.stopPropagation();
+    e.preventDefault();
+    onSelect();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const spd = clip.speed || 1;
+    const origSourceStart = clip.sourceStartMs ?? clip.startMs;
+    const origSourceEnd =
+      clip.sourceEndMs ?? Math.round(origSourceStart + (clip.endMs - clip.startMs) * spd);
+    const origSourceMs = side === "left" ? origSourceStart : origSourceEnd;
+    trimDragRef.current = {
+      side,
+      startX: e.clientX,
+      origSourceMs,
+      lastSourceMs: origSourceMs,
+    };
+  };
+
+  const moveTrim = (e: ReactPointerEvent) => {
+    const drag = trimDragRef.current;
+    if (!drag || !onTrimEdge) return;
+    e.stopPropagation();
+    const deltaTimelineMs = Math.round(((e.clientX - drag.startX) / Math.max(120, laneWidthPx)) * span);
+    const nextSourceMs = Math.round(drag.origSourceMs + deltaTimelineMs * (clip.speed || 1));
+    drag.lastSourceMs = nextSourceMs;
+    onTrimEdge(drag.side, nextSourceMs, true);
+  };
+
+  const endTrim = (e: ReactPointerEvent) => {
+    const drag = trimDragRef.current;
+    if (!drag || !onTrimEdge) return;
+    e.stopPropagation();
+    onTrimEdge(drag.side, drag.lastSourceMs, false);
+    trimDragRef.current = null;
+  };
+
   return (
     <div
       onPointerDown={(e) => {
         e.stopPropagation();
         onSelect();
       }}
-      className="rs-tl-clip relative flex h-full cursor-pointer items-center justify-between overflow-hidden px-2.5 select-none"
+      className="rs-tl-clip group relative flex h-full cursor-pointer items-center justify-between overflow-hidden px-3 select-none"
       style={{
         position: "absolute",
         left: `${Math.max(0, leftPct)}%`,
@@ -94,6 +141,18 @@ export function ClipBlock({
         outline: selected ? "2px solid var(--rs-accent)" : "none",
       }}
     >
+      {onTrimEdge && (
+        <span
+          title="Drag left edge to trim clip start"
+          onPointerDown={(e) => beginTrim(e, "left")}
+          onPointerMove={moveTrim}
+          onPointerUp={endTrim}
+          onPointerCancel={endTrim}
+          className="absolute top-0 bottom-0 left-0 z-20 flex w-2.5 cursor-ew-resize items-center justify-center hover:bg-white/25"
+        >
+          <span className="h-4 w-0.5 rounded-full bg-white/80 opacity-0 transition-opacity group-hover:opacity-100" />
+        </span>
+      )}
       {peaks && clip.showSourceAudio && (
         <canvas
           ref={waveCanvasRef}
@@ -122,6 +181,18 @@ export function ClipBlock({
           {formatTimeLabel(clip.endMs - clip.startMs)}
         </span>
       </div>
+      {onTrimEdge && (
+        <span
+          title="Drag right edge to trim clip end"
+          onPointerDown={(e) => beginTrim(e, "right")}
+          onPointerMove={moveTrim}
+          onPointerUp={endTrim}
+          onPointerCancel={endTrim}
+          className="absolute top-0 right-0 bottom-0 z-20 flex w-2.5 cursor-ew-resize items-center justify-center hover:bg-white/25"
+        >
+          <span className="h-4 w-0.5 rounded-full bg-white/80 opacity-0 transition-opacity group-hover:opacity-100" />
+        </span>
+      )}
     </div>
   );
 }

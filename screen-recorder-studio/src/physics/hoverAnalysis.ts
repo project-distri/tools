@@ -359,33 +359,201 @@ function pointerAtTime(
   return { pointer: [px, py], busy };
 }
 
+export interface LocalizedActivityTarget {
+  /** Normalized `[0..1]` horizontal centroid of the compact UI pixel change. */
+  cx: number;
+  /** Normalized `[0..1]` vertical centroid of the compact UI pixel change. */
+  cy: number;
+  /** Pixel probe coordinates in downscaled grayscale space for `HoverDetector`. */
+  px: number;
+  py: number;
+}
+
 /**
- * Samples decoded video frames at ~12 fps in a hidden `<video>` + `<canvas>` and streams luma
- * buffers into a background Web Worker (`hoverAnalysisWorker.ts`) without locking the UI thread.
+ * Finds the centroid of localized UI activity between two downscaled luma frames when explicit
+ * OS cursor telemetry is absent, while rejecting global cuts (`> GLOBAL_LIMIT`) and full-page
+ * scrolling (`activeCells / totalCells > 0.35`).
  */
-export async function analyzeMediaBlobHovers(
+export function detectLocalizedActivityTarget(
+  prevLuma: Uint8Array,
+  currLuma: Uint8Array,
+  width: number,
+  height: number
+): LocalizedActivityTarget | null {
+  const cols = 12;
+  const rows = 8;
+  const cellW = Math.max(4, Math.floor(width / cols));
+  const cellH = Math.max(4, Math.floor(height / rows));
+  const cellCounts = new Float32Array(cols * rows);
+  const cellTotals = new Float32Array(cols * rows);
+
+  let globalChanged = 0;
+  let globalSampled = 0;
+
+  for (let y = 0; y < height; y += 2) {
+    const cy = Math.min(rows - 1, Math.floor(y / cellH));
+    const rowOff = y * width;
+    for (let x = 0; x < width; x += 2) {
+      const cx = Math.min(cols - 1, Math.floor(x / cellW));
+      const idx = rowOff + x;
+      const diff = Math.abs((currLuma[idx] ?? 0) - (prevLuma[idx] ?? 0));
+      const cellIdx = cy * cols + cx;
+      cellTotals[cellIdx] = (cellTotals[cellIdx] ?? 0) + 1;
+      globalSampled += 1;
+      if (diff > PIXEL_THRESHOLD) {
+        cellCounts[cellIdx] = (cellCounts[cellIdx] ?? 0) + 1;
+        globalChanged += 1;
+      }
+    }
+  }
+
+  if (globalSampled === 0 || globalChanged / globalSampled > GLOBAL_LIMIT) {
+    return null;
+  }
+
+  // Pick compact active cells (>= 3% changed inside cell, ignoring broad background scrolls).
+  let activeCells = 0;
+  let bestCell = -1;
+  let bestRatio = 0.03;
+  for (let i = 0; i < cols * rows; i++) {
+    const tot = cellTotals[i] ?? 0;
+    if (tot <= 0) continue;
+    const ratio = (cellCounts[i] ?? 0) / tot;
+    if (ratio >= 0.03) activeCells += 1;
+    if (ratio > bestRatio) {
+      bestRatio = ratio;
+      bestCell = i;
+    }
+  }
+
+  if (bestCell < 0 || activeCells > Math.floor(cols * rows * 0.35)) {
+    return null;
+  }
+
+  const bestCol = bestCell % cols;
+  const bestRow = Math.floor(bestCell / cols);
+  let weightSum = 0;
+  let xSum = 0;
+  let ySum = 0;
+
+  // Average adjacent active tiles in the 3x3 neighborhood around the hottest cell for an exact button/menu center.
+  for (let dr = -1; dr <= 1; dr++) {
+    const r = bestRow + dr;
+    if (r < 0 || r >= rows) continue;
+    for (let dc = -1; dc <= 1; dc++) {
+      const c = bestCol + dc;
+      if (c < 0 || c >= cols) continue;
+      const cellIdx = r * cols + c;
+      const tot = cellTotals[cellIdx] ?? 0;
+      const ratio = tot > 0 ? (cellCounts[cellIdx] ?? 0) / tot : 0;
+      if (ratio >= 0.02) {
+        xSum += ((c + 0.5) / cols) * ratio;
+        ySum += ((r + 0.5) / rows) * ratio;
+        weightSum += ratio;
+      }
+    }
+  }
+
+  if (weightSum <= 0) return null;
+  const cxNorm = Math.max(0.08, Math.min(0.92, xSum / weightSum));
+  const cyNorm = Math.max(0.08, Math.min(0.92, ySum / weightSum));
+  return {
+    cx: cxNorm,
+    cy: cyNorm,
+    px: Math.max(0, Math.min(width - 1, Math.round(cxNorm * width))),
+    py: Math.max(0, Math.min(height - 1, Math.round(cyNorm * height))),
+  };
+}
+
+export interface HoverBlobAnalysisResult {
+  timestampsMs: number[];
+  hoverPoints: Array<{ timeMs: number; cx: number; cy: number; source: "hover" }>;
+}
+
+/**
+ * Resolves a guaranteed-finite timeline duration in milliseconds for frame scanning.
+ * Prevents `Infinity * 1000` (common on unindexed MediaRecorder WebM blobs) from hanging
+ * analysis loops at `0%` progress.
+ */
+export function resolveFiniteAnalysisDurationMs(
+  videoDurationSec: number,
+  durationHintMs?: number
+): number {
+  const finiteVideoMs =
+    Number.isFinite(videoDurationSec) && videoDurationSec > 0
+      ? Math.round(videoDurationSec * 1000)
+      : 0;
+  const finiteHintMs =
+    typeof durationHintMs === "number" && Number.isFinite(durationHintMs) && durationHintMs > 0
+      ? Math.round(durationHintMs)
+      : 0;
+  const chosen = finiteVideoMs > 0 ? finiteVideoMs : finiteHintMs > 0 ? finiteHintMs : 15_000;
+  // Cap scan window cleanly so multi-hour recordings stay interactive without browser hangs.
+  return Math.max(500, Math.min(300_000, chosen));
+}
+
+/**
+ * Samples decoded video frames in a hidden `<video>` + `<canvas>`, using tracked cursor
+ * coordinates when available or localized UI activity clustering (`detectLocalizedActivityTarget`)
+ * when recording without cursor telemetry, returning both timestamps and spatial `(cx, cy)` targets.
+ */
+export async function analyzeMediaBlobHoversWithTargets(
   blob: Blob,
   cursorSamples: readonly CursorSample[],
   onProgress?: (fraction: number) => void,
-  signal?: AbortSignal
-): Promise<number[]> {
+  signal?: AbortSignal,
+  durationHintMs?: number
+): Promise<HoverBlobAnalysisResult> {
   if (typeof document === "undefined" || typeof URL === "undefined") {
-    return [];
+    return { timestampsMs: [], hoverPoints: [] };
   }
 
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
+  video.preload = "auto";
   const url = URL.createObjectURL(blob);
 
   try {
     video.src = url;
     await new Promise<void>((resolve, reject) => {
-      video.onloadedmetadata = () => resolve();
-      video.onerror = () => reject(new Error("Could not decode video for hover analysis."));
+      let done = false;
+      const finish = (err?: Error) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        video.onloadedmetadata = null;
+        video.onerror = null;
+        if (err) reject(err);
+        else resolve();
+      };
+      const timer = globalThis.setTimeout(
+        () => finish(durationHintMs && durationHintMs > 0 ? undefined : new Error("Timed out reading video metadata.")),
+        3000
+      );
+      video.onloadedmetadata = () => finish();
+      video.onerror = () => finish(new Error("Could not decode video for hover analysis."));
     });
 
-    const durationMs = Math.max(500, Math.round((video.duration || 5) * 1000));
+    // Some Chromium MediaRecorder WebM files report `Infinity` duration until seeked once.
+    if (!Number.isFinite(video.duration) && !(durationHintMs && durationHintMs > 0)) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          video.removeEventListener("seeked", done);
+          resolve();
+        };
+        const timer = globalThis.setTimeout(done, 700);
+        video.addEventListener("seeked", done);
+        video.currentTime = 1e6;
+      });
+      video.currentTime = 0;
+    }
+
+    const durationMs = resolveFiniteAnalysisDurationMs(video.duration, durationHintMs);
     const { width, height } = computeAnalysisDimensions(
       video.videoWidth || 1920,
       video.videoHeight || 1080
@@ -395,68 +563,191 @@ export async function analyzeMediaBlobHovers(
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return [];
+    if (!ctx) return { timestampsMs: [], hoverPoints: [] };
 
     let worker: Worker | null = null;
+    let workerFailed = false;
     let directDetector: HoverDetector | null = null;
 
-    const workerReady =
-      typeof Worker !== "undefined"
-        ? new Promise<Worker | null>((resolve) => {
-            try {
-              const w = new Worker(new URL("./hoverAnalysisWorker.ts", import.meta.url), {
-                type: "module",
-              });
-              w.postMessage({ type: "init", width, height });
-              resolve(w);
-            } catch {
-              resolve(null);
-            }
-          })
-        : Promise.resolve(null);
-
-    worker = await workerReady;
+    if (typeof Worker !== "undefined") {
+      try {
+        const w = new Worker(new URL("./hoverAnalysisWorker.ts", import.meta.url), {
+          type: "module",
+        });
+        w.onerror = () => {
+          workerFailed = true;
+        };
+        w.postMessage({ type: "init", width, height });
+        worker = w;
+      } catch {
+        worker = null;
+      }
+    }
     if (!worker) {
       directDetector = new HoverDetector(width, height);
     }
 
-    const stepMs = 80; // 12.5 Hz frame sampling matches burst resolution
+    const hasCursorTrack = cursorSamples.length > 0;
+    let prevLuma: Uint8Array | null = null;
+    let lastFallbackPx: [number, number] = [Math.round(width * 0.5), Math.round(height * 0.5)];
+    const candidateTargetsByTime: Array<{ timeMs: number; cx: number; cy: number }> = [];
+
+    // Sample at ~12.5 Hz (80ms) for crisp short bursts, scaling step cleanly on longer clips
+    // (capped at <= 220 frame decodes) so the main thread stays responsive.
+    const stepMs = Math.max(80, Math.ceil(durationMs / 220));
+    const maxSeekSec = Math.max(0.05, durationMs / 1000 - 0.01);
+    let frameIndex = 0;
+
     for (let tMs = 0; tMs <= durationMs; tMs += stepMs) {
       if (signal?.aborted) break;
-      await new Promise<void>((resolve) => {
-        const finishSeek = () => resolve();
-        video.onseeked = finishSeek;
-        video.currentTime = tMs / 1000;
-      });
+      const targetSec = Math.min(maxSeekSec, tMs / 1000);
+      if (Math.abs(video.currentTime - targetSec) > 0.004 || video.readyState < 2) {
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finishSeek = () => {
+            if (settled) return;
+            settled = true;
+            video.removeEventListener("seeked", finishSeek);
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = globalThis.setTimeout(finishSeek, 220);
+          video.addEventListener("seeked", finishSeek);
+          try {
+            video.currentTime = targetSec;
+          } catch {
+            finishSeek();
+          }
+        });
+      }
+      if (signal?.aborted) break;
+
       ctx.drawImage(video, 0, 0, width, height);
       const rgba = ctx.getImageData(0, 0, width, height).data;
       const luma = rgbaToGrayLuma(rgba);
-      const { pointer, busy } = pointerAtTime(cursorSamples, tMs, width, height);
 
-      if (worker) {
+      let pointer: [number, number] | null;
+      let busy = false;
+      if (hasCursorTrack) {
+        const pt = pointerAtTime(cursorSamples, tMs, width, height);
+        pointer = pt.pointer;
+        busy = pt.busy;
+      } else {
+        if (prevLuma) {
+          const hit = detectLocalizedActivityTarget(prevLuma, luma, width, height);
+          if (hit) {
+            lastFallbackPx = [hit.px, hit.py];
+            candidateTargetsByTime.push({ timeMs: tMs, cx: hit.cx, cy: hit.cy });
+          }
+        }
+        pointer = lastFallbackPx;
+        prevLuma = new Uint8Array(luma);
+      }
+
+      if (worker && !workerFailed) {
         worker.postMessage({ type: "frame", timeMs: tMs, luma, pointer, busy }, [luma.buffer]);
       } else {
-        directDetector?.pushFrame(tMs, luma, pointer, busy);
+        if (!directDetector) directDetector = new HoverDetector(width, height);
+        directDetector.pushFrame(tMs, luma, pointer, busy);
       }
-      onProgress?.(Math.min(1, tMs / durationMs));
+      onProgress?.(Math.min(0.98, Math.max(0.02, tMs / durationMs)));
+
+      // Yield briefly every 6 seeks so React UI, tooltips, and Cancel clicks stay instantaneous.
+      frameIndex += 1;
+      if (frameIndex % 6 === 0) {
+        await new Promise<void>((r) => globalThis.setTimeout(r, 0));
+      }
     }
 
-    if (worker) {
-      const changes = await new Promise<number[]>((resolve) => {
+    let timestampsMs: number[] = [];
+    if (worker && !workerFailed) {
+      timestampsMs = await new Promise<number[]>((resolve) => {
+        let done = false;
+        const finish = (res: number[]) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(res);
+        };
+        const timer = globalThis.setTimeout(() => finish([]), 3000);
         worker!.onmessage = (ev: MessageEvent<{ type: string; changesMs?: number[] }>) => {
           if (ev.data.type === "result") {
-            resolve(ev.data.changesMs ?? []);
+            finish(ev.data.changesMs ?? []);
           }
         };
+        worker!.onerror = () => finish([]);
         worker!.postMessage({ type: "finish" });
       });
       worker.terminate();
-      return changes;
+    } else {
+      worker?.terminate();
+      timestampsMs = directDetector?.finish() ?? [];
+    }
+    onProgress?.(1);
+
+    const hoverPoints: Array<{ timeMs: number; cx: number; cy: number; source: "hover" }> = [];
+    if (!hasCursorTrack) {
+      // Pair detected hover timestamps with nearby spatial targets (and retain spaced salient bursts).
+      for (const ts of timestampsMs) {
+        let bestTarget = candidateTargetsByTime[0];
+        let bestDist = Infinity;
+        for (const cand of candidateTargetsByTime) {
+          const d = Math.abs(cand.timeMs - ts);
+          if (d < bestDist) {
+            bestDist = d;
+            bestTarget = cand;
+          }
+        }
+        if (bestTarget && bestDist <= 600) {
+          hoverPoints.push({
+            timeMs: ts,
+            cx: bestTarget.cx,
+            cy: bestTarget.cy,
+            source: "hover",
+          });
+        }
+      }
+      // If strict quiet-burst gating filtered everything on an active screen recording, sample top spaced localized UI changes (~1.8s spacing).
+      if (hoverPoints.length === 0 && candidateTargetsByTime.length > 0) {
+        let lastAddedMs = -Infinity;
+        for (const cand of candidateTargetsByTime) {
+          if (cand.timeMs >= 200 && cand.timeMs - lastAddedMs >= 1800) {
+            hoverPoints.push({
+              timeMs: cand.timeMs,
+              cx: cand.cx,
+              cy: cand.cy,
+              source: "hover",
+            });
+            lastAddedMs = cand.timeMs;
+          }
+        }
+      }
     }
 
-    return directDetector?.finish() ?? [];
+    return { timestampsMs, hoverPoints };
   } finally {
     URL.revokeObjectURL(url);
     video.src = "";
   }
+}
+
+/**
+ * Samples decoded video frames at ~12 fps in a hidden `<video>` + `<canvas>` and streams luma
+ * buffers into a background Web Worker (`hoverAnalysisWorker.ts`) without locking the UI thread.
+ */
+export async function analyzeMediaBlobHovers(
+  blob: Blob,
+  cursorSamples: readonly CursorSample[],
+  onProgress?: (fraction: number) => void,
+  signal?: AbortSignal,
+  durationHintMs?: number
+): Promise<number[]> {
+  const res = await analyzeMediaBlobHoversWithTargets(
+    blob,
+    cursorSamples,
+    onProgress,
+    signal,
+    durationHintMs
+  );
+  return res.timestampsMs;
 }

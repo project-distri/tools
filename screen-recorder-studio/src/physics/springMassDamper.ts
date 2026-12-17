@@ -39,6 +39,14 @@ export const CAMERA_SPRING_PRESETS: Record<
   snappy: { tension: 520, mass: 1.0, friction: 44 },
 };
 
+/** Resolves a {@link CameraSpringPresetId} (including `"instant"` step cuts) into physical spring parameters. */
+export function resolveCameraSpringConfig(preset: CameraSpringPresetId = "smooth"): SpringConfig {
+  if (preset === "instant") {
+    return { tension: 2800, mass: 0.4, friction: 95 };
+  }
+  return CAMERA_SPRING_PRESETS[preset] ?? CAMERA_SPRING_PRESETS.smooth;
+}
+
 export interface PreparedSpringStep {
   readonly regime: SpringRegime;
   readonly solve: (displacement: number, velocity: number) => [number, number];

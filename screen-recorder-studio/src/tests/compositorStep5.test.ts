@@ -9,7 +9,11 @@ import {
   footageAt,
   footagePoint,
   homographyFromQuad,
+  sourceUvToStagePoint,
+  stagePointToSourceUv,
+  zoomCropFromBounds,
 } from "../compositor/maskHomography";
+import { segmentBoundsFromAmountCenter } from "../physics/cameraMath";
 import {
   parseCssStopsForShader,
   resolveCanvasDimensions,
@@ -166,5 +170,26 @@ describe("Step 5: Dual-Backend GPU Compositor, Heckbert Homography & Render Loop
       "#312e81",
       "#7c3aed",
     ]);
+  });
+
+  it("round-trips stage points <-> source UVs accurately under 3D tilt, padding, and off-center zoom", () => {
+    const quad = computeProjectedFootageQuad({
+      cardRect: { x: 0.1, y: 0.12, width: 0.8, height: 0.76 },
+      tiltXDeg: 14,
+      tiltYDeg: -12,
+    });
+    const bounds = segmentBoundsFromAmountCenter(2.5, { x: 0.75, y: 0.25 });
+    const centeredCrop = zoomCropFromBounds(
+      segmentBoundsFromAmountCenter(2.0, { x: 0.5, y: 0.5 })
+    );
+    expect(centeredCrop.u0).toBeCloseTo(0.25, 5);
+    expect(centeredCrop.v0).toBeCloseTo(0.25, 5);
+    expect(centeredCrop.u1).toBeCloseTo(0.75, 5);
+    expect(centeredCrop.v1).toBeCloseTo(0.75, 5);
+
+    const [sx, sy] = sourceUvToStagePoint(0.75, 0.25, quad, bounds);
+    const [uBack, vBack] = stagePointToSourceUv(sx, sy, quad, bounds);
+    expect(uBack).toBeCloseTo(0.75, 3);
+    expect(vBack).toBeCloseTo(0.25, 3);
   });
 });

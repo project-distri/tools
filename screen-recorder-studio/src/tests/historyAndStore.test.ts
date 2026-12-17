@@ -152,4 +152,47 @@ describe("3,000-entry structural-sharing Undo/Redo store (Step 2)", () => {
     state = useProjectStore.getState();
     expect(state.canRedo).toBe(true);
   });
+
+  it("preserves unchanged timeline slice references across high-frequency appearance/zoom edits and clears cursor telemetry", () => {
+    const store = useProjectStore.getState();
+    store.newEmptyProject("FastPath Test");
+    store.addMediaAsset(
+      {
+        id: "asset_fp",
+        name: "capture.webm",
+        kind: "screen",
+        mimeType: "video/webm",
+        storageBackend: "opfs",
+        storageKey: "rec_fp",
+        sizeBytes: 1024,
+        durationMs: 5000,
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        createdAt: Date.now(),
+      },
+      { appendClip: true }
+    );
+    store.addZoomRegion({ startMs: 500, endMs: 2500, depth: 2.0 });
+    store.appendCursorSamples([{ tMs: 600, x: 0.4, y: 0.6, type: "down", shape: "pointer" }]);
+
+    const snapBefore = useProjectStore.getState().project.timeline;
+    const clipsRef = snapBefore.clipRegions;
+    const captionsRef = snapBefore.captionCues;
+    const zoomId = snapBefore.zoomRegions[0]!.id;
+
+    store.patchAppearance({ tilt3dDeg: { x: 8, y: -11 }, zoomSpringPreset: "snappy" });
+    store.updateZoomRegion(zoomId, { focus: { cx: 0.72, cy: 0.34 } });
+
+    const snapAfter = useProjectStore.getState().project;
+    expect(snapAfter.timeline.clipRegions).toBe(clipsRef);
+    expect(snapAfter.timeline.captionCues).toBe(captionsRef);
+    expect(snapAfter.timeline.appearance.tilt3dDeg).toEqual({ x: 8, y: -11 });
+    expect(snapAfter.timeline.appearance.zoomSpringPreset).toBe("snappy");
+    expect(snapAfter.timeline.zoomRegions[0]!.focus).toEqual({ cx: 0.72, cy: 0.34 });
+    expect(snapAfter.cursorSamples).toHaveLength(1);
+
+    store.clearCursorSamples();
+    expect(useProjectStore.getState().project.cursorSamples).toHaveLength(0);
+  });
 });

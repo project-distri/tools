@@ -24,11 +24,13 @@ export interface AutoZoomTriggerPoint {
 
 /**
  * Extracts click triggers and long pointer dwell anchors from raw `CursorSample[]`, optionally
- * merging video-derived `hoverTimestampsMs` so imported external videos also get rich auto-zooms.
+ * merging spatially localized hover targets (`hoverPoints`) or timestamp-only `hoverTimestampsMs`
+ * so both tracked recordings and standard imported videos get accurate auto-zoom targets.
  */
 export function collectAutoZoomTriggers(
   cursorSamples: readonly CursorSample[],
-  hoverTimestampsMs: readonly number[] = []
+  hoverTimestampsMs: readonly number[] = [],
+  hoverPoints: readonly AutoZoomTriggerPoint[] = []
 ): AutoZoomTriggerPoint[] {
   const sorted = cursorSamples
     .filter((s) => Number.isFinite(s.tMs) && Number.isFinite(s.x) && Number.isFinite(s.y))
@@ -42,8 +44,19 @@ export function collectAutoZoomTriggers(
     }
   }
 
+  for (const hp of hoverPoints) {
+    if (!Number.isFinite(hp.timeMs)) continue;
+    triggers.push({
+      timeMs: hp.timeMs,
+      cx: Math.max(0, Math.min(1, hp.cx)),
+      cy: Math.max(0, Math.min(1, hp.cy)),
+      source: hp.source,
+    });
+  }
+
   for (const hoverMs of hoverTimestampsMs) {
     if (!Number.isFinite(hoverMs)) continue;
+    if (hoverPoints.some((hp) => Math.abs(hp.timeMs - hoverMs) <= 80)) continue;
     let nearest = sorted[0];
     let bestDist = Infinity;
     for (const s of sorted) {
@@ -91,6 +104,7 @@ export function collectAutoZoomTriggers(
 export function generateAutoZoomRegions(options: {
   cursorSamples: readonly CursorSample[];
   hoverTimestampsMs?: readonly number[];
+  hoverPoints?: readonly AutoZoomTriggerPoint[];
   totalDurationMs: number;
   depth?: number;
   existingZooms?: readonly ZoomRegion[];
@@ -99,7 +113,11 @@ export function generateAutoZoomRegions(options: {
   if (!Number.isFinite(durationMs) || durationMs <= 1200) return [];
 
   const depth = Math.max(1.1, Math.min(6, options.depth ?? DEFAULT_AUTO_ZOOM_DEPTH));
-  const triggers = collectAutoZoomTriggers(options.cursorSamples, options.hoverTimestampsMs);
+  const triggers = collectAutoZoomTriggers(
+    options.cursorSamples,
+    options.hoverTimestampsMs,
+    options.hoverPoints
+  );
   if (triggers.length === 0) return [];
 
   const maxStartLimit = durationMs - TRAILING_CLICK_IGNORE_MS;

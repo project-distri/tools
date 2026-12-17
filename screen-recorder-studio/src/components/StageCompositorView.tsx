@@ -24,13 +24,23 @@ import {
   WebcamCutoutProcessor,
   type WebcamEffectStatus,
 } from "../camera-ai/webcamEffectProcessor";
-import { computeProjectedFootageQuad } from "../compositor/maskHomography";
+import {
+  clampCropRect,
+  resolveCroppedCardGeometry,
+  type CropRectNorm,
+} from "../compositor/cropMath";
+import {
+  computeProjectedFootageQuad,
+  sourceUvToStagePoint,
+  stagePointToSourceUv,
+} from "../compositor/maskHomography";
 import { resolveCanvasDimensions } from "../compositor/presets";
 import {
   createPreviewRenderLoop,
   type PreviewRenderLoopHandle,
 } from "../compositor/renderLoop";
 import type { CompositorBackendKind, StudioCompositorBackend } from "../compositor/types";
+import { computeWebcamTileRect } from "../compositor/webcamLayout";
 import { WebglFallbackCompositor } from "../compositor/webgl/WebglFallbackCompositor";
 import { WebGpuCompositor } from "../compositor/webgpu/WebGpuCompositor";
 import type { InterpolatedZoom } from "../physics/cameraMath";
@@ -45,6 +55,7 @@ import type {
 } from "../schema/project";
 import { resolveProjectMediaBlob } from "../storage/projectPersistence";
 import { MaskGimbalOverlay } from "./MaskGimbalOverlay";
+import { StageCropOverlay } from "./StageCropOverlay";
 
 /** Props for {@link StageCompositorView}. */
 interface StageCompositorViewProps {
@@ -70,8 +81,18 @@ interface StageCompositorViewProps {
   captionCues?: CaptionCue[];
   /** Currently selected mask ID for highlighting corner handles in `<MaskGimbalOverlay />`. */
   selectedMaskId: string | null;
-  /** Enables crosshair cursor and click-to-focus zoom targeting across the stage surface. */
+  /** Enables crosshair cursor and click/drag zoom targeting across the stage surface. */
   selectedZoomActive: boolean;
+  /** Target magnification depth of the selected zoom (drives proportional frame size). */
+  selectedZoomDepth?: number;
+  /** Currently selected zoom region's normalized `(cx, cy)` target for rendering the interactive frame. */
+  selectedZoomFocus?: { cx: number; cy: number } | null;
+  /** When `true`, clicking the stage inserts a virtual cursor click waypoint at `playheadMs`. */
+  cursorPlacementActive?: boolean;
+  /** When non-null, dragging on stage creates a new mask rectangle of this mode. */
+  drawMaskMode?: MaskRegion["mode"] | null;
+  /** Enables full-frame interactive source video crop overlay on stage. */
+  cropEditingActive?: boolean;
   /** Called when a user clicks a mask box inside `<MaskGimbalOverlay />`. */
   onSelectMask: (id: string) => void;
   /** Called during/after dragging a mask quad (`coalesce: true` folds drag steps into one undo entry). */
@@ -80,8 +101,21 @@ interface StageCompositorViewProps {
     quad: readonly [Point2D, Point2D, Point2D, Point2D],
     coalesce: boolean
   ) => void;
-  /** Updates the active zoom segment's normalized focus `(cx, cy)` when clicking the stage. */
-  onStageClickFocus: (cx: number, cy: number) => void;
+  /** Creates a newly drawn mask region in source coordinates from stage pointer drag. */
+  onDrawMaskQuad?: (
+    mode: MaskRegion["mode"],
+    quad: readonly [Point2D, Point2D, Point2D, Point2D]
+  ) => void;
+  /** Updates the active zoom segment's normalized focus `(cx, cy)` when clicking or dragging on stage. */
+  onStageClickFocus: (cx: number, cy: number, coalesce?: boolean) => void;
+  /** Optional handler invoked when placing a virtual cursor click waypoint directly on stage. */
+  onPlaceVirtualClick?: (cx: number, cy: number) => void;
+  /** Updates normalized `(webcamPosX, webcamPosY)` during direct stage PiP bubble dragging. */
+  onWebcamDrag?: (posX: number, posY: number, coalesce: boolean) => void;
+  /** Updates normalized source `cropRect` while using the interactive stage crop overlay. */
+  onChangeCrop?: (next: CropRectNorm, coalesce: boolean) => void;
+  /** Closes interactive stage crop editing mode. */
+  onCloseCropEditor?: () => void;
   /** Navigates to the Record tab from the empty-stage welcome card. */
   onRequestRecord?: () => void;
   /** Triggers the hidden file input picker from the empty-stage welcome card. */
@@ -112,9 +146,19 @@ export function StageCompositorView({
   captionCues = [],
   selectedMaskId,
   selectedZoomActive,
+  selectedZoomDepth = 1.8,
+  selectedZoomFocus = null,
+  cursorPlacementActive = false,
+  drawMaskMode = null,
+  cropEditingActive = false,
   onSelectMask,
   onUpdateMaskQuad,
+  onDrawMaskQuad,
   onStageClickFocus,
+  onPlaceVirtualClick,
+  onWebcamDrag,
+  onChangeCrop,
+  onCloseCropEditor,
   onRequestRecord,
   onRequestImport,
   onDropVideoFile,
@@ -133,13 +177,32 @@ export function StageCompositorView({
   const [camReady, setCamReady] = useState(false);
   const [dragOverStage, setDragOverStage] = useState(false);
   const lastBackendSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const screenFrameTokenRef = useRef<number>(0);
+
+  const renderAppearance = cropEditingActive
+    ? {
+        ...appearance,
+        cropRect: { x: 0, y: 0, w: 1, h: 1 },
+        tilt3dDeg: { x: 0, y: 0 },
+      }
+    : appearance;
+
+  const renderZoom = cropEditingActive
+    ? {
+        ...sampledZoom,
+        t: 0,
+        amount: 1,
+        bounds: { topLeft: { x: 0, y: 0 }, bottomRight: { x: 1, y: 1 } },
+      }
+    : sampledZoom;
 
   // Mirror reactive props into a ref so the mount-once GPU render loop reads fresh frame state
   // without tearing down or recreating WebGPU/WebGL2 swapchains and textures on every edit.
   const latestPropsRef = useRef({
     playheadMs,
-    appearance,
-    sampledZoom,
+    playing,
+    appearance: renderAppearance,
+    sampledZoom: renderZoom,
     sampledCursor,
     masks,
     captionCues,
@@ -148,8 +211,9 @@ export function StageCompositorView({
   });
   latestPropsRef.current = {
     playheadMs,
-    appearance,
-    sampledZoom,
+    playing,
+    appearance: renderAppearance,
+    sampledZoom: renderZoom,
     sampledCursor,
     masks,
     captionCues,
@@ -180,8 +244,15 @@ export function StageCompositorView({
       vid.src = url;
       vid.onloadeddata = () => {
         if (!cancelled) {
+          screenFrameTokenRef.current += 1;
           setScreenReady(true);
           loopRef.current?.requestRender();
+        }
+      };
+      vid.onseeked = () => {
+        if (!cancelled) {
+          screenFrameTokenRef.current += 1;
+          loopRef.current?.requestRender({ immediateScrub: true });
         }
       };
       screenVideoRef.current = vid;
@@ -214,6 +285,11 @@ export function StageCompositorView({
         if (!cancelled) {
           setCamReady(true);
           loopRef.current?.requestRender();
+        }
+      };
+      vid.onseeked = () => {
+        if (!cancelled) {
+          loopRef.current?.requestRender({ immediateScrub: true });
         }
       };
       camVideoRef.current = vid;
@@ -351,16 +427,23 @@ export function StageCompositorView({
         };
       }
 
+      if (p.playing) {
+        screenFrameTokenRef.current += 1;
+      }
+
       backend.renderFrame({
         timeMs: p.playheadMs,
         outputWidth: w,
         outputHeight: h,
         screenSource: p.screenReady && sv ? sv : null,
+        screenFrameToken: p.screenReady && sv ? screenFrameTokenRef.current : undefined,
         screenWidth: p.screenReady && sv?.videoWidth ? sv.videoWidth : 1920,
         screenHeight: p.screenReady && sv?.videoHeight ? sv.videoHeight : 1080,
         zoomBounds: p.sampledZoom.bounds,
         zoomAmount: p.sampledZoom.amount,
         zoomCenter: p.sampledZoom.center,
+        zoomVelocity: p.sampledZoom.zoomVelocity,
+        panVector: p.sampledZoom.panVector,
         appearance: p.appearance,
         masks: p.masks,
         cursor: p.sampledCursor,
@@ -432,30 +515,139 @@ export function StageCompositorView({
     const loop = loopRef.current;
     if (!loop || playing) return;
     loop.requestRender({ immediateScrub: true });
-  }, [playheadMs, playing, appearance, sampledZoom, sampledCursor, masks, captionCues]);
+  }, [playheadMs, playing, appearance, sampledZoom, sampledCursor, masks, captionCues, cropEditingActive]);
 
-  // Project the same fitted card rectangle & 3D tilt angles as the GPU shaders so DOM mask
-  // gimbal corners stay locked 1:1 to screen footage without reading pixels back from the GPU.
-  const cardQuad = useMemo(() => {
-    const pad = appearance.padding;
-    const availW = 1 - pad * 2;
-    const availH = 1 - pad * 2;
-    const srcAspect = 16 / 9;
-    let cardW = availW;
-    let cardH = availH;
-    if (srcAspect > ratioNumber) cardH = cardW * (ratioNumber / srcAspect);
-    else cardW = cardH * (srcAspect / ratioNumber);
-    return computeProjectedFootageQuad({
-      cardRect: {
-        x: (1 - cardW) * 0.5,
-        y: (1 - cardH) * 0.5,
-        width: cardW,
-        height: cardH,
-      },
-      tiltXDeg: appearance.tilt3dDeg.x,
-      tiltYDeg: appearance.tilt3dDeg.y,
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [maskDrawRect, setMaskDrawRect] = useState<{
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
+  const webcamDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startPosX: number;
+    startPosY: number;
+  } | null>(null);
+
+  const zoomDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startSourceU: number;
+    startSourceV: number;
+    startFocus: { cx: number; cy: number };
+    startBounds: typeof sampledZoom.bounds;
+    moved: boolean;
+  } | null>(null);
+
+  // Project the identical fitted/cropped card geometry & 3D tilt angles as the GPU shaders
+  // so DOM mask gimbal corners, zoom framing rectangles, and webcam hitboxes align 1:1.
+  const rawW =
+    screenReady && screenVideoRef.current?.videoWidth
+      ? screenVideoRef.current.videoWidth
+      : screenAsset?.width || 1920;
+  const rawH =
+    screenReady && screenVideoRef.current?.videoHeight
+      ? screenVideoRef.current.videoHeight
+      : screenAsset?.height || 1080;
+
+  const { cardRect, effectiveBounds, cardQuad } = useMemo(() => {
+    const geo = resolveCroppedCardGeometry({
+      srcWidth: rawW,
+      srcHeight: rawH,
+      dstWidth: dims.width,
+      dstHeight: dims.height,
+      padding: renderAppearance.padding,
+      zoomBounds: renderZoom.bounds,
+      cropRect: renderAppearance.cropRect,
     });
-  }, [appearance.padding, appearance.tilt3dDeg.x, appearance.tilt3dDeg.y, ratioNumber]);
+    const quad = computeProjectedFootageQuad({
+      cardRect: geo.cardRect,
+      tiltXDeg: renderAppearance.tilt3dDeg.x,
+      tiltYDeg: renderAppearance.tilt3dDeg.y,
+    });
+    return {
+      cardRect: geo.cardRect,
+      effectiveBounds: geo.effectiveBounds,
+      cardQuad: quad,
+    };
+  }, [
+    rawW,
+    rawH,
+    dims.width,
+    dims.height,
+    renderAppearance.padding,
+    renderAppearance.cropRect,
+    renderAppearance.tilt3dDeg.x,
+    renderAppearance.tilt3dDeg.y,
+    renderZoom.bounds,
+  ]);
+
+  const zoomFramePos = useMemo(() => {
+    if (
+      !selectedZoomActive ||
+      !selectedZoomFocus ||
+      cropEditingActive ||
+      cursorPlacementActive ||
+      Boolean(drawMaskMode)
+    ) {
+      return null;
+    }
+    const [sx, sy] = sourceUvToStagePoint(
+      selectedZoomFocus.cx,
+      selectedZoomFocus.cy,
+      cardQuad,
+      effectiveBounds
+    );
+    const depth = Math.max(1.05, selectedZoomDepth);
+    // Relative to currently zoomed card viewport: at 1.0x unzoomed this equals (1 / depth) of card;
+    // as spring settles to `depth`, the viewport box expands cleanly to match the active edges.
+    const boxScale = Math.min(1, Math.max(0.2, sampledZoom.amount / depth));
+    const boxW = cardRect.width * boxScale;
+    const boxH = cardRect.height * boxScale;
+    const boxLeft = Math.max(cardRect.x, Math.min(cardRect.x + cardRect.width - boxW, sx - boxW * 0.5));
+    const boxTop = Math.max(cardRect.y, Math.min(cardRect.y + cardRect.height - boxH, sy - boxH * 0.5));
+    return {
+      cxPct: Math.max(2, Math.min(98, sx * 100)),
+      cyPct: Math.max(2, Math.min(98, sy * 100)),
+      leftPct: boxLeft * 100,
+      topPct: boxTop * 100,
+      widthPct: boxW * 100,
+      heightPct: boxH * 100,
+      depth,
+      inView: sx >= -0.02 && sx <= 1.02 && sy >= -0.02 && sy <= 1.02,
+    };
+  }, [
+    selectedZoomActive,
+    selectedZoomFocus,
+    selectedZoomDepth,
+    cropEditingActive,
+    cursorPlacementActive,
+    drawMaskMode,
+    sampledZoom.amount,
+    cardQuad,
+    cardRect,
+    effectiveBounds,
+  ]);
+
+  const webcamStageBox = useMemo(() => {
+    if (!webcamAsset || !camReady || cropEditingActive) return null;
+    const rect = computeWebcamTileRect({
+      width: dims.width,
+      height: dims.height,
+      appearance,
+      zoomActivity: sampledZoom.t,
+    });
+    return {
+      rect,
+      leftPct: (rect.x / dims.width) * 100,
+      topPct: (rect.y / dims.height) * 100,
+      widthPct: (rect.size / dims.width) * 100,
+      heightPct: (rect.size / dims.height) * 100,
+      radiusPx: rect.radius,
+    };
+  }, [webcamAsset, camReady, cropEditingActive, dims.width, dims.height, appearance, sampledZoom.t]);
 
   return (
     <div
@@ -477,15 +669,111 @@ export function StageCompositorView({
       }}
     >
       <div
-        onClick={(e) => {
+        ref={stageRef}
+        onPointerDown={(e) => {
+          if (cropEditingActive) return;
+          const stageToRectNorm = () => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            return {
+              x: Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))),
+              y: Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height))),
+            };
+          };
+          if (drawMaskMode && onDrawMaskQuad) {
+            e.preventDefault();
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            const st = stageToRectNorm();
+            setMaskDrawRect({ startX: st.x, startY: st.y, curX: st.x, curY: st.y });
+            return;
+          }
+          if (cursorPlacementActive && onPlaceVirtualClick) {
+            const st = stageToRectNorm();
+            const [su, sv] = stagePointToSourceUv(st.x, st.y, cardQuad, effectiveBounds);
+            onPlaceVirtualClick(su, sv);
+            return;
+          }
           if (!selectedZoomActive) return;
+          const st = stageToRectNorm();
+          const [su, sv] = stagePointToSourceUv(st.x, st.y, cardQuad, effectiveBounds);
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          zoomDragRef.current = {
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startSourceU: su,
+            startSourceV: sv,
+            startFocus: selectedZoomFocus ?? { cx: su, cy: sv },
+            startBounds: effectiveBounds,
+            moved: false,
+          };
+        }}
+        onPointerMove={(e) => {
+          if (maskDrawRect && drawMaskMode) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const sx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+            const sy = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+            setMaskDrawRect((prev) => (prev ? { ...prev, curX: sx, curY: sy } : null));
+            return;
+          }
+          const drag = zoomDragRef.current;
+          if (!drag) return;
+          const dist = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
+          if (dist < 4 && !drag.moved) return;
+          drag.moved = true;
           const rect = e.currentTarget.getBoundingClientRect();
-          const cx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-          const cy = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-          onStageClickFocus(cx, cy);
+          const sx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+          const sy = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+          // Unproject against frozen `startBounds` so moving the zoomed target never self-oscillates.
+          const [su, sv] = stagePointToSourceUv(sx, sy, cardQuad, drag.startBounds);
+          const nextCx = Math.max(0, Math.min(1, drag.startFocus.cx + (su - drag.startSourceU)));
+          const nextCy = Math.max(0, Math.min(1, drag.startFocus.cy + (sv - drag.startSourceV)));
+          onStageClickFocus(nextCx, nextCy, true);
+        }}
+        onPointerUp={(e) => {
+          if (maskDrawRect && drawMaskMode && onDrawMaskQuad) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const sx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+            const sy = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+            const minX = Math.min(maskDrawRect.startX, sx);
+            const maxX = Math.max(maskDrawRect.startX, sx);
+            const minY = Math.min(maskDrawRect.startY, sy);
+            const maxY = Math.max(maskDrawRect.startY, sy);
+            setMaskDrawRect(null);
+            if (maxX - minX > 0.015 && maxY - minY > 0.015) {
+              const p0 = stagePointToSourceUv(minX, minY, cardQuad, effectiveBounds);
+              const p1 = stagePointToSourceUv(maxX, minY, cardQuad, effectiveBounds);
+              const p2 = stagePointToSourceUv(maxX, maxY, cardQuad, effectiveBounds);
+              const p3 = stagePointToSourceUv(minX, maxY, cardQuad, effectiveBounds);
+              onDrawMaskQuad(drawMaskMode, [
+                { x: Math.max(0, Math.min(1, p0[0])), y: Math.max(0, Math.min(1, p0[1])) },
+                { x: Math.max(0, Math.min(1, p1[0])), y: Math.max(0, Math.min(1, p1[1])) },
+                { x: Math.max(0, Math.min(1, p2[0])), y: Math.max(0, Math.min(1, p2[1])) },
+                { x: Math.max(0, Math.min(1, p3[0])), y: Math.max(0, Math.min(1, p3[1])) },
+              ]);
+            }
+            return;
+          }
+          const drag = zoomDragRef.current;
+          if (!drag) return;
+          zoomDragRef.current = null;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const sx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+          const sy = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+          if (!drag.moved) {
+            const [su, sv] = stagePointToSourceUv(sx, sy, cardQuad, effectiveBounds);
+            onStageClickFocus(su, sv, false);
+          } else {
+            const [su, sv] = stagePointToSourceUv(sx, sy, cardQuad, drag.startBounds);
+            const nextCx = Math.max(0, Math.min(1, drag.startFocus.cx + (su - drag.startSourceU)));
+            const nextCy = Math.max(0, Math.min(1, drag.startFocus.cy + (sv - drag.startSourceV)));
+            onStageClickFocus(nextCx, nextCy, false);
+          }
+        }}
+        onPointerCancel={() => {
+          zoomDragRef.current = null;
+          setMaskDrawRect(null);
         }}
         className={`relative overflow-hidden rounded-[18px] ${
-          selectedZoomActive ? "cursor-crosshair" : "cursor-default"
+          cursorPlacementActive || selectedZoomActive || drawMaskMode ? "cursor-crosshair" : "cursor-default"
         }`}
         style={{
           width: `min(100cqw, calc(100cqh * ${ratioNumber}))`,
@@ -500,20 +788,161 @@ export function StageCompositorView({
               : undefined,
         }}
       >
-        <canvas ref={baseCanvasRef} className="h-full w-full block" />
+        {appearance.backgroundType === "image" && appearance.backgroundValue ? (
+          <img
+            src={appearance.backgroundValue}
+            alt=""
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            style={{
+              filter:
+                appearance.backgroundBlur > 0
+                  ? `blur(${Math.round(appearance.backgroundBlur * 32)}px)`
+                  : undefined,
+              transform: appearance.backgroundBlur > 0 ? "scale(1.08)" : undefined,
+            }}
+          />
+        ) : null}
+        <canvas ref={baseCanvasRef} className="relative h-full w-full block" />
         <canvas
           ref={overlayCanvasRef}
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
-        <MaskGimbalOverlay
-          masks={masks}
-          selectedMaskId={selectedMaskId}
-          timeMs={playheadMs}
-          cardQuad={cardQuad}
-          zoomBounds={sampledZoom.bounds}
-          onSelectMask={onSelectMask}
-          onUpdateMaskQuad={onUpdateMaskQuad}
-        />
+        {!cropEditingActive && (
+          <MaskGimbalOverlay
+            masks={masks}
+            selectedMaskId={selectedMaskId}
+            timeMs={playheadMs}
+            cardQuad={cardQuad}
+            zoomBounds={effectiveBounds}
+            onSelectMask={onSelectMask}
+            onUpdateMaskQuad={onUpdateMaskQuad}
+          />
+        )}
+
+        {/* Drag-to-draw Live Mask Selection Rectangle */}
+        {maskDrawRect && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute z-30 rounded-md border-2 border-dashed border-indigo-400 bg-indigo-500/20 shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+            style={{
+              left: `${Math.min(maskDrawRect.startX, maskDrawRect.curX) * 100}%`,
+              top: `${Math.min(maskDrawRect.startY, maskDrawRect.curY) * 100}%`,
+              width: `${Math.abs(maskDrawRect.curX - maskDrawRect.startX) * 100}%`,
+              height: `${Math.abs(maskDrawRect.curY - maskDrawRect.startY) * 100}%`,
+            }}
+          />
+        )}
+
+        {/* Proportional Zoom Viewport Frame + Center Crosshair */}
+        {zoomFramePos && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20">
+            <div
+              className="absolute rounded-lg border-2 border-indigo-400/90 bg-indigo-500/10 shadow-[0_0_0_9999px_rgba(9,9,11,0.18)]"
+              style={{
+                left: `${zoomFramePos.leftPct}%`,
+                top: `${zoomFramePos.topPct}%`,
+                width: `${zoomFramePos.widthPct}%`,
+                height: `${zoomFramePos.heightPct}%`,
+              }}
+            >
+              <span className="absolute -top-5 left-0 rounded bg-indigo-500 px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums text-white shadow">
+                {zoomFramePos.depth.toFixed(1)}x Target
+              </span>
+            </div>
+            <div
+              className="absolute -translate-x-1/2 -translate-y-1/2"
+              style={{
+                left: `${zoomFramePos.cxPct}%`,
+                top: `${zoomFramePos.cyPct}%`,
+                opacity: zoomFramePos.inView ? 0.96 : 0.45,
+              }}
+            >
+              <div className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-indigo-400 bg-indigo-500/25 shadow-[0_0_0_2px_rgba(0,0,0,0.65)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-white" />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Direct Draggable Webcam Picture-in-Picture Bubble Hitbox */}
+        {webcamStageBox && onWebcamDrag && !cursorPlacementActive && !drawMaskMode && (
+          <div
+            role="button"
+            tabIndex={-1}
+            title="Drag to reposition webcam bubble on stage"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              webcamDragRef.current = {
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                startPosX: appearance.webcamPosX ?? 1,
+                startPosY: appearance.webcamPosY ?? 1,
+              };
+            }}
+            onPointerMove={(e) => {
+              const drag = webcamDragRef.current;
+              const stageEl = stageRef.current;
+              if (!drag || !stageEl) return;
+              e.stopPropagation();
+              const sr = stageEl.getBoundingClientRect();
+              const dxCanvas = ((e.clientX - drag.startClientX) / Math.max(1, sr.width)) * dims.width;
+              const dyCanvas = ((e.clientY - drag.startClientY) / Math.max(1, sr.height)) * dims.height;
+              const margin = Math.round((appearance.webcamMarginPx ?? 24) * (dims.height / 720));
+              const availX = Math.max(1, dims.width - webcamStageBox.rect.size - margin * 2);
+              const availY = Math.max(1, dims.height - webcamStageBox.rect.size - margin * 2);
+              const nextX = Math.max(0, Math.min(1, drag.startPosX + dxCanvas / availX));
+              const nextY = Math.max(0, Math.min(1, drag.startPosY + dyCanvas / availY));
+              onWebcamDrag(nextX, nextY, true);
+            }}
+            onPointerUp={(e) => {
+              const drag = webcamDragRef.current;
+              const stageEl = stageRef.current;
+              if (!drag || !stageEl) return;
+              e.stopPropagation();
+              const sr = stageEl.getBoundingClientRect();
+              const dxCanvas = ((e.clientX - drag.startClientX) / Math.max(1, sr.width)) * dims.width;
+              const dyCanvas = ((e.clientY - drag.startClientY) / Math.max(1, sr.height)) * dims.height;
+              const margin = Math.round((appearance.webcamMarginPx ?? 24) * (dims.height / 720));
+              const availX = Math.max(1, dims.width - webcamStageBox.rect.size - margin * 2);
+              const availY = Math.max(1, dims.height - webcamStageBox.rect.size - margin * 2);
+              const nextX = Math.max(0, Math.min(1, drag.startPosX + dxCanvas / availX));
+              const nextY = Math.max(0, Math.min(1, drag.startPosY + dyCanvas / availY));
+              webcamDragRef.current = null;
+              onWebcamDrag(nextX, nextY, false);
+            }}
+            onPointerCancel={() => {
+              webcamDragRef.current = null;
+            }}
+            className="group absolute z-20 cursor-grab transition-shadow hover:ring-2 hover:ring-indigo-400 active:cursor-grabbing"
+            style={{
+              left: `${webcamStageBox.leftPct}%`,
+              top: `${webcamStageBox.topPct}%`,
+              width: `${webcamStageBox.widthPct}%`,
+              height: `${webcamStageBox.heightPct}%`,
+              borderRadius:
+                appearance.webcamShape === "circle"
+                  ? "9999px"
+                  : `${Math.round((webcamStageBox.radiusPx / Math.max(1, webcamStageBox.rect.size)) * 100)}%`,
+            }}
+          >
+            <span className="pointer-events-none absolute -top-5 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-zinc-950/90 px-1.5 py-0.5 text-[9.5px] font-semibold text-white shadow group-hover:block">
+              Drag Facecam
+            </span>
+          </div>
+        )}
+
+        {/* Interactive Non-Destructive Source Crop Overlay */}
+        {cropEditingActive && onChangeCrop && onCloseCropEditor && (
+          <StageCropOverlay
+            cardRect={cardRect}
+            srcAspect={rawW / Math.max(1, rawH)}
+            cropRect={clampCropRect(appearance.cropRect)}
+            onChangeCrop={onChangeCrop}
+            onDone={onCloseCropEditor}
+          />
+        )}
 
         {/* Sleek macOS Welcome Overlay over live GPU Canvas when no clip is loaded yet */}
         {!screenAsset && (

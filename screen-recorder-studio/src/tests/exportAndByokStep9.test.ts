@@ -25,7 +25,11 @@ import {
   rewriteAvcCodecString,
   shouldPatchAvcLevelForIos,
 } from "../export/backpressure";
-import { computeHardCutSampleIndices, runSyntheticExportSmokeTest } from "../export/exportWorker";
+import {
+  computeHardCutSampleIndices,
+  renderMasteredProjectAudio48k,
+  runSyntheticExportSmokeTest,
+} from "../export/exportWorker";
 import { exportAnimatedGif } from "../export/gifExporter";
 import { convertRgbaToNv12 } from "../export/rgbaToNv12";
 import { exportRawStemsZip } from "../export/stemsExporter";
@@ -292,5 +296,30 @@ describe("Step 9: Zero-Server Export Pipeline, AVC Patch, GIF/Stems & BYOK AI", 
       fetchImpl: mockFetch as unknown as typeof fetch,
     });
     expect(aiRes.operations[0]?.type).toBe("add_mask");
+  });
+
+  it("synthesizes click Foley audio during offline mixdown only when cursorSoundPack is enabled", async () => {
+    const project = createEmptyProject("Foley Mix Test");
+    project.cursorSamples = [
+      { tMs: 400, x: 0.75, y: 0.5, type: "down", shape: "pointer" },
+    ];
+
+    project.timeline.appearance.cursorSoundPack = "off";
+    const silent = await renderMasteredProjectAudio48k(project, 1500);
+    expect(silent).toBeNull();
+
+    project.timeline.appearance.cursorSoundPack = "mechanical";
+    const mixed = await renderMasteredProjectAudio48k(project, 1500);
+    expect(mixed).not.toBeNull();
+    expect(mixed!.sampleRate).toBe(48000);
+
+    // Expect clear transient energy in right-panned channel near 400ms (sample ~19,200)
+    const startIdx = Math.round(0.395 * 48000);
+    const endIdx = Math.round(0.46 * 48000);
+    let peakR = 0;
+    for (let i = startIdx; i < endIdx; i++) {
+      peakR = Math.max(peakR, Math.abs(mixed!.right[i] ?? 0));
+    }
+    expect(peakR).toBeGreaterThan(0.05);
   });
 });

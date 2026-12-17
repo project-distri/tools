@@ -5,6 +5,7 @@
  * seeking across the visible timeline window `[viewStartMs, viewEndMs]`.
  */
 import type { PointerEvent as ReactPointerEvent } from "react";
+import type { StudioNote } from "../../schema/project";
 
 const SCALE_CANDIDATES = [
   { intervalMs: 100, labelStepMs: 100 },
@@ -50,6 +51,8 @@ interface PlayheadRulerProps {
   viewStartMs: number;
   viewEndMs: number;
   totalDurationMs: number;
+  notes?: readonly StudioNote[];
+  onSelectNote?: (note: StudioNote) => void;
   onScrubStart: (e: ReactPointerEvent<HTMLDivElement>) => void;
 }
 
@@ -57,6 +60,8 @@ export function PlayheadRuler({
   viewStartMs,
   viewEndMs,
   totalDurationMs,
+  notes = [],
+  onSelectNote,
   onScrubStart,
 }: PlayheadRulerProps) {
   const span = Math.max(100, viewEndMs - viewStartMs);
@@ -99,6 +104,24 @@ export function PlayheadRuler({
               {formatTimeLabel(ms, intervalMs)}
             </span>
           </div>
+        );
+      })}
+      {notes.map((note) => {
+        const pct = ((note.timestampMs - viewStartMs) / span) * 100;
+        if (pct < 0 || pct > 100) return null;
+        return (
+          <button
+            key={note.id}
+            type="button"
+            title={note.markdown ? `Note: ${note.markdown.slice(0, 60)}` : "Jump to note"}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectNote?.(note);
+            }}
+            className="absolute top-0.5 z-10 h-2.5 w-2.5 -translate-x-1/2 rotate-45 rounded-[2px] border border-slate-950 bg-amber-400 shadow transition-transform hover:scale-125"
+            style={{ left: `${pct}%` }}
+          />
         );
       })}
     </div>

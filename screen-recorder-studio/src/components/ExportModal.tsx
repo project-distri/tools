@@ -218,6 +218,55 @@ export function ExportModal({
           </button>
         </div>
 
+        {/* Summary Preview Card */}
+        <div
+          className="flex items-center justify-between gap-3 rounded-xl border p-2.5"
+          style={{ background: "var(--rs-well)", borderColor: "var(--rs-border-soft)" }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className="flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/15"
+              style={{
+                background:
+                  project.timeline.appearance.backgroundType === "transparent"
+                    ? "repeating-conic-gradient(#1f2937 0% 25%, #111827 0% 50%) 50% / 10px 10px"
+                    : project.timeline.appearance.backgroundType === "image"
+                      ? `url(${project.timeline.appearance.backgroundValue}) center/cover`
+                      : project.timeline.appearance.backgroundValue,
+              }}
+            >
+              <div
+                className="h-7 w-12 rounded-[4px] border border-white/25 bg-zinc-900/90 shadow-md"
+                style={{
+                  borderRadius: Math.min(8, Math.round(project.timeline.appearance.cornerRadius * 0.3)),
+                }}
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold" style={{ color: "var(--rs-ink)" }}>
+                {project.title || "Untitled Demo"}
+              </div>
+              <div className="mt-0.5 text-[10.5px] tabular-nums" style={{ color: "var(--rs-ink-3)" }}>
+                {dims.width} × {dims.height} ({project.timeline.appearance.aspectRatio}) ·{" "}
+                {(totalDurationMs / 1000).toFixed(1)}s
+              </div>
+              <div className="mt-0.5 text-[10px]" style={{ color: "var(--rs-ink-3)" }}>
+                {project.timeline.zoomRegions.length} zoom ·{" "}
+                {project.timeline.maskRegions.length} mask ·{" "}
+                {project.timeline.captionCues.length} caption cues
+              </div>
+            </div>
+          </div>
+          {format !== "stems" && (
+            <span
+              className="shrink-0 rounded-lg px-2 py-1 text-[10.5px] font-bold tabular-nums"
+              style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
+            >
+              ~{formatBytes(estimatedBytes)}
+            </span>
+          )}
+        </div>
+
         {/* Format Picker */}
         <div className="grid grid-cols-4 gap-2">
           {(
@@ -307,20 +356,26 @@ export function ExportModal({
                   Encoder Speed
                 </div>
                 <div className="grid grid-cols-3 gap-1">
-                  {(["fast", "balanced", "quality"] as const).map((m) => (
+                  {(
+                    [
+                      ["fast", "Fast"],
+                      ["balanced", "Balanced"],
+                      ["quality", "Quality"],
+                    ] as const
+                  ).map(([id, label]) => (
                     <button
-                      key={m}
+                      key={id}
                       type="button"
                       disabled={exporting}
-                      onClick={() => setEncodingMode(m)}
-                      className="rounded-lg py-1 text-[10.5px] font-medium capitalize"
+                      onClick={() => setEncodingMode(id)}
+                      className="rounded-lg px-1 py-1 text-[10px] font-medium"
                       style={{
-                        background: encodingMode === m ? "var(--rs-accent)" : "var(--rs-surface)",
-                        color: encodingMode === m ? "#fff" : "var(--rs-ink-2)",
+                        background: encodingMode === id ? "var(--rs-accent)" : "var(--rs-surface)",
+                        color: encodingMode === id ? "#fff" : "var(--rs-ink-2)",
                         border: "1px solid var(--rs-border)",
                       }}
                     >
-                      {m.slice(0, 4)}
+                      {label}
                     </button>
                   ))}
                 </div>

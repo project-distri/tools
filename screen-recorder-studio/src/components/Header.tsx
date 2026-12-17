@@ -322,12 +322,12 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
         {workspaceTab === "studio" && (
           <button
             type="button"
-            className="rs-btn-primary hidden sm:inline-flex"
+            className="rs-btn-primary inline-flex px-2.5 sm:px-3"
             onClick={() => setExportModalOpen(true)}
             title="Export MP4, WebM, GIF, or Raw Stems ZIP"
           >
             <Download size={14} />
-            <span>Export</span>
+            <span className="hidden sm:inline">Export</span>
           </button>
         )}
       </div>

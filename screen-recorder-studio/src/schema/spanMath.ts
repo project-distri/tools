@@ -351,3 +351,72 @@ export function setClipSpeedAndPack<T extends ClipSpanLike>(
   });
   return packClipSequence(updated);
 }
+
+/**
+ * Non-destructively trims a clip's `left` (`sourceStartMs`) or `right` (`sourceEndMs`) edge
+ * clamped within `[sourceMinMs, sourceMaxMs]` and packs the clip sequence contiguously.
+ */
+export function trimClipEdgeAndPack<T extends ClipSpanLike>(
+  clips: T[],
+  clipId: string,
+  side: "left" | "right",
+  nextSourceMs: number,
+  minClipDurationMs = 200
+): T[] {
+  const ordered = sortClipRegions(clips);
+  const updated = ordered.map((clip) => {
+    if (clip.id !== clipId) return clip;
+    const spd = safeSpeed(clip);
+    const srcStart = getClipSourceStartMs(clip);
+    const srcEnd = clip.sourceEndMs ?? Math.round(srcStart + (clip.endMs - clip.startMs) * spd);
+    const srcMin = clip.sourceMinMs ?? 0;
+    const srcMax =
+      clip.sourceMaxMs ?? Math.max(srcEnd, srcStart + (clip.endMs - clip.startMs) * spd);
+    const minSrcSpan = Math.max(100, Math.round(minClipDurationMs * spd));
+
+    if (side === "left") {
+      const clampedStart = Math.round(
+        Math.max(srcMin, Math.min(srcEnd - minSrcSpan, nextSourceMs))
+      );
+      const nextDur = Math.max(minClipDurationMs, Math.round((srcEnd - clampedStart) / spd));
+      return {
+        ...clip,
+        sourceStartMs: clampedStart,
+        sourceEndMs: srcEnd,
+        endMs: clip.startMs + nextDur,
+      };
+    }
+
+    const clampedEnd = Math.round(
+      Math.min(srcMax, Math.max(srcStart + minSrcSpan, nextSourceMs))
+    );
+    const nextDur = Math.max(minClipDurationMs, Math.round((clampedEnd - srcStart) / spd));
+    return {
+      ...clip,
+      sourceStartMs: srcStart,
+      sourceEndMs: clampedEnd,
+      endMs: clip.startMs + nextDur,
+    };
+  });
+  return packClipSequence(updated);
+}
+
+/** Snaps `valueMs` to the closest target in `targetsMs` within `toleranceMs`. */
+export function snapTimelineValue(
+  valueMs: number,
+  targetsMs: readonly number[],
+  toleranceMs: number
+): { snappedMs: number; guideMs: number | null } {
+  let best = valueMs;
+  let bestDist = toleranceMs;
+  let guideMs: number | null = null;
+  for (const t of targetsMs) {
+    const d = Math.abs(t - valueMs);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = t;
+      guideMs = t;
+    }
+  }
+  return { snappedMs: best, guideMs };
+}

@@ -9,6 +9,7 @@
  * - Synchronized Canvas 2D overlay pass (`overlayCanvas`) rendering privacy masks, device window
  *   chrome, crisp `1024 px` vector cursors, and auto-shrinking webcam corner bubbles
  */
+import { resolveCroppedCardGeometry } from "../cropMath";
 import type { FootageQuad } from "../maskHomography";
 import { computeProjectedFootageQuad, footagePoint, homographyFromQuad } from "../maskHomography";
 import {
@@ -107,6 +108,9 @@ interface GpuHandles {
   sourceTexture: GPUTexture;
   sourceWidth: number;
   sourceHeight: number;
+  plainBindGroup: GPUBindGroup | null;
+  fullBindGroup: GPUBindGroup | null;
+  lastScreenToken: number | string | undefined;
 }
 
 /**
@@ -215,6 +219,9 @@ export class WebGpuCompositor implements StudioCompositorBackend {
         sourceTexture,
         sourceWidth: 2,
         sourceHeight: 2,
+        plainBindGroup: null,
+        fullBindGroup: null,
+        lastScreenToken: undefined,
       });
     } catch {
       return null;
@@ -234,7 +241,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     this.overlayCanvas.height = this.height;
   }
 
-  /** Reallocates `sourceTexture` only when the incoming video dimensions change. */
+  /** Reallocates `sourceTexture` and invalidates cached bind groups only when dimensions change. */
   private ensureSourceTexture(w: number, h: number): void {
     if (!this.handles) return;
     if (this.handles.sourceWidth === w && this.handles.sourceHeight === h) return;
@@ -249,6 +256,9 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     });
     this.handles.sourceWidth = w;
     this.handles.sourceHeight = h;
+    this.handles.plainBindGroup = null;
+    this.handles.fullBindGroup = null;
+    this.handles.lastScreenToken = undefined;
   }
 
   /**
@@ -264,32 +274,37 @@ export class WebGpuCompositor implements StudioCompositorBackend {
 
     if (input.screenSource) {
       this.ensureSourceTexture(srcW, srcH);
-      try {
-        h.device.queue.copyExternalImageToTexture(
-          { source: input.screenSource as GPUCopyExternalImageSource },
-          { texture: h.sourceTexture },
-          { width: srcW, height: srcH }
-        );
-      } catch {
-        // Video elements can temporarily throw during seek or before first decoded frame.
+      const tokenChanged =
+        input.screenFrameToken === undefined || input.screenFrameToken !== h.lastScreenToken;
+      if (tokenChanged) {
+        try {
+          h.device.queue.copyExternalImageToTexture(
+            { source: input.screenSource as GPUCopyExternalImageSource },
+            { texture: h.sourceTexture },
+            { width: srcW, height: srcH }
+          );
+          h.lastScreenToken = input.screenFrameToken;
+        } catch {
+          // Video elements can temporarily throw during seek or before first decoded frame.
+        }
       }
+    } else {
+      h.lastScreenToken = undefined;
     }
 
-    // Fit the screen card proportionally inside the stage padding box while preserving source aspect.
-    const pad = input.appearance.padding;
-    const availW = 1 - pad * 2;
-    const availH = 1 - pad * 2;
-    const srcAspect = srcW / srcH;
-    const dstAspect = this.width / this.height;
-    let cardW = availW;
-    let cardH = availH;
-    if (srcAspect > dstAspect) {
-      cardH = cardW * (dstAspect / srcAspect);
-    } else {
-      cardW = cardH * (srcAspect / dstAspect);
-    }
-    const cardX = (1 - cardW) * 0.5;
-    const cardY = (1 - cardH) * 0.5;
+    // Fit cropped footage rectangle inside stage padding and combine crop + camera zoom bounds.
+    const {
+      cardRect: { x: cardX, y: cardY, width: cardW, height: cardH },
+      uvCrop: { u0, v0, u1, v1 },
+    } = resolveCroppedCardGeometry({
+      srcWidth: srcW,
+      srcHeight: srcH,
+      dstWidth: this.width,
+      dstHeight: this.height,
+      padding: input.appearance.padding,
+      zoomBounds: input.zoomBounds,
+      cropRect: input.appearance.cropRect,
+    });
 
     const quad: FootageQuad = computeProjectedFootageQuad({
       cardRect: { x: cardX, y: cardY, width: cardW, height: cardH },
@@ -301,15 +316,6 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     // can map any output stage pixel directly back into local card [0, 1] coordinates.
     const m = homographyFromQuad(quad);
     const inv = invertMat3RowMajor(m);
-
-    // Convert SegmentBounds (card space occupied by the full source frame) into the visible
-    // normalized source crop [u0, v0]..[u1, v1] inside [0, 1] corresponding to card [0, 1].
-    const spanX = Math.max(1e-4, input.zoomBounds.bottomRight.x - input.zoomBounds.topLeft.x);
-    const spanY = Math.max(1e-4, input.zoomBounds.bottomRight.y - input.zoomBounds.topLeft.y);
-    const u0 = -input.zoomBounds.topLeft.x / spanX;
-    const v0 = -input.zoomBounds.topLeft.y / spanY;
-    const u1 = (1 - input.zoomBounds.topLeft.x) / spanX;
-    const v1 = (1 - input.zoomBounds.topLeft.y) / spanY;
 
     const cropPxW = srcW * Math.max(1e-4, u1 - u0);
     const cropPxH = srcH * Math.max(1e-4, v1 - v0);
@@ -338,7 +344,8 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     const c0 = hexToRgba01(hex0);
     const c1 = hexToRgba01(hex1);
     const bgMode =
-      input.appearance.backgroundType === "transparent"
+      input.appearance.backgroundType === "transparent" ||
+      input.appearance.backgroundType === "image"
         ? 2
         : input.appearance.backgroundType === "solid"
           ? 0
@@ -395,14 +402,19 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     h.device.queue.writeBuffer(h.uniformBuffer, 0, f32);
 
     const pipeline = useFull ? h.fullPipeline : h.plainPipeline;
-    const bindGroup = h.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: h.uniformBuffer } },
-        { binding: 1, resource: h.sourceTexture.createView() },
-        { binding: 2, resource: h.sampler },
-      ],
-    });
+    let bindGroup = useFull ? h.fullBindGroup : h.plainBindGroup;
+    if (!bindGroup) {
+      bindGroup = h.device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: h.uniformBuffer } },
+          { binding: 1, resource: h.sourceTexture.createView() },
+          { binding: 2, resource: h.sampler },
+        ],
+      });
+      if (useFull) h.fullBindGroup = bindGroup;
+      else h.plainBindGroup = bindGroup;
+    }
 
     const view = h.context.getCurrentTexture().createView();
     const encoder = h.device.createCommandEncoder();

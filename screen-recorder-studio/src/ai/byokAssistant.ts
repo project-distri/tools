@@ -245,6 +245,7 @@ export function executeByokOperations(
           startMs,
           endMs,
           mode: op.mode,
+          shape: "rect",
           intensity: 0.75,
           color: "#09090b",
           quad: [

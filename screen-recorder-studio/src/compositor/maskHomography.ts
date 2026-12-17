@@ -183,3 +183,58 @@ export function footageAt(q: FootageQuad, x: number, y: number): PointTuple {
   }
   return [u, v];
 }
+
+/**
+ * Converts `ZoomTransformTimeline` `SegmentBounds` into normalized `[u0, v0, u1, v1]` crop bounds
+ * inside the source video (`0..1` when unzoomed).
+ */
+export function zoomCropFromBounds(zoomBounds: SegmentBounds): {
+  u0: number;
+  v0: number;
+  u1: number;
+  v1: number;
+} {
+  const spanX = Math.max(1e-4, zoomBounds.bottomRight.x - zoomBounds.topLeft.x);
+  const spanY = Math.max(1e-4, zoomBounds.bottomRight.y - zoomBounds.topLeft.y);
+  return {
+    u0: -zoomBounds.topLeft.x / spanX,
+    v0: -zoomBounds.topLeft.y / spanY,
+    u1: (1 - zoomBounds.topLeft.x) / spanX,
+    v1: (1 - zoomBounds.topLeft.y) / spanY,
+  };
+}
+
+/**
+ * Unprojects a normalized `[0..1]` stage coordinate into normalized `[0..1]` source video UV,
+ * inverting outer padding/aspect framing, 3D projective tilt (`cardQuad`), and active zoom crop.
+ */
+export function stagePointToSourceUv(
+  stageX: number,
+  stageY: number,
+  cardQuad: FootageQuad,
+  zoomBounds: SegmentBounds
+): PointTuple {
+  const [cuRaw, cvRaw] = footageAt(cardQuad, stageX, stageY);
+  const cu = Math.max(0, Math.min(1, cuRaw));
+  const cv = Math.max(0, Math.min(1, cvRaw));
+  const { u0, v0, u1, v1 } = zoomCropFromBounds(zoomBounds);
+  const su = Math.max(0, Math.min(1, u0 + cu * (u1 - u0)));
+  const sv = Math.max(0, Math.min(1, v0 + cv * (v1 - v0)));
+  return [su, sv];
+}
+
+/**
+ * Projects a normalized `[0..1]` source video UV into `[0..1]` stage coordinates through active
+ * zoom crop and 3D `cardQuad` homography.
+ */
+export function sourceUvToStagePoint(
+  sourceU: number,
+  sourceV: number,
+  cardQuad: FootageQuad,
+  zoomBounds: SegmentBounds
+): PointTuple {
+  const { u0, v0, u1, v1 } = zoomCropFromBounds(zoomBounds);
+  const cu = (sourceU - u0) / Math.max(1e-4, u1 - u0);
+  const cv = (sourceV - v0) / Math.max(1e-4, v1 - v0);
+  return footagePoint(cardQuad, cu, cv);
+}

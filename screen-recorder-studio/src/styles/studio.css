@@ -238,7 +238,7 @@ body,
 
 .rs-rail-nav {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   border-radius: 13px;
@@ -248,17 +248,17 @@ body,
 }
 
 .rs-rail-nav button {
-  height: 31px;
-  padding: 0 6px;
-  border-radius: 9.5px;
+  height: 30px;
+  padding: 0 4px;
+  border-radius: 9px;
   border: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: 4px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   color: var(--rs-ink-2);
   background: transparent;
   cursor: pointer;
@@ -802,6 +802,30 @@ body,
   width: 2px;
   background: var(--rs-playhead);
   box-shadow: 0 0 12px var(--rs-playhead-glow);
+}
+
+/* Instant shortcut tooltips on compact icon dock buttons */
+[data-tip] {
+  position: relative;
+}
+[data-tip]:hover::after,
+[data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 60;
+  color: #f8fafc;
+  background: rgba(9, 9, 11, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
 }
 
 @media (prefers-reduced-motion: reduce) {

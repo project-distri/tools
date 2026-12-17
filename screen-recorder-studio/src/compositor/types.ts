@@ -24,6 +24,8 @@ export interface FrameCompositeInput {
   outputWidth: number;
   outputHeight: number;
   screenSource: CanvasImageSource | null;
+  /** Optional cache token identifying the active decoded video frame; unchanged tokens skip re-upload. */
+  screenFrameToken?: number | string;
   screenWidth: number;
   screenHeight: number;
   zoomBounds: SegmentBounds;

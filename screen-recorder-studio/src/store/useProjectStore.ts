@@ -27,6 +27,7 @@ import {
   rippleRegions,
   setClipSpeedAndPack,
   splitClipAtTime,
+  trimClipEdgeAndPack,
 } from "../schema/spanMath";
 import {
   createEditorHistoryStack,
@@ -69,6 +70,11 @@ interface ProjectStoreState extends TimelineSelection {
   /** Append recorded or companion extension pointer telemetry sorted chronologically. */
   appendCursorSamples: (samples: CursorSample[]) => void;
 
+  /** Removes all recorded or manual cursor telemetry samples from the active project. */
+  clearCursorSamples: () => void;
+  /** Removes a specific cursor click sequence matching `timestampMs` cleanly. */
+  deleteCursorClickNear: (timestampMs: number, windowMs?: number) => void;
+
   /** Commit an arbitrary timeline mutation atomically to the 3,000-entry undo stack. */
   commitTimelineEdit: (
     updater: (draft: EditorHistorySnapshot) => void,
@@ -76,8 +82,19 @@ interface ProjectStoreState extends TimelineSelection {
   ) => void;
 
   splitClipAt: (timeMs: number) => boolean;
+  trimClipEdge: (
+    clipId: string,
+    side: "left" | "right",
+    nextSourceMs: number,
+    options?: { coalesce?: boolean }
+  ) => void;
   deleteClipAndRipple: (clipId: string) => boolean;
   setClipSpeed: (clipId: string, speed: number) => boolean;
+  updateClipRegion: (
+    id: string,
+    patch: Partial<Pick<ClipRegion, "muted" | "gain" | "showSourceAudio">>,
+    options?: { coalesce?: boolean }
+  ) => void;
 
   addZoomRegion: (region?: Partial<ZoomRegion>) => ZoomRegion;
   updateZoomRegion: (
@@ -88,6 +105,11 @@ interface ProjectStoreState extends TimelineSelection {
   deleteZoomRegion: (id: string) => void;
 
   addMaskRegion: (region?: Partial<MaskRegion>) => MaskRegion;
+  updateMaskRegion: (
+    id: string,
+    patch: Partial<MaskRegion>,
+    options?: { coalesce?: boolean }
+  ) => void;
   deleteMaskRegion: (id: string) => void;
 
   addOrUpdateNote: (timestampMs: number, markdown: string, noteId?: string) => StudioNote;
@@ -291,6 +313,30 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     }));
   },
 
+  clearCursorSamples: () => {
+    set((curr) => ({
+      project: {
+        ...curr.project,
+        cursorSamples: [],
+        updatedAt: Date.now(),
+      },
+      dirty: true,
+    }));
+  },
+
+  deleteCursorClickNear: (timestampMs, windowMs = 150) => {
+    set((curr) => ({
+      project: {
+        ...curr.project,
+        cursorSamples: curr.project.cursorSamples.filter(
+          (s) => Math.abs(s.tMs - timestampMs) > windowMs
+        ),
+        updatedAt: Date.now(),
+      },
+      dirty: true,
+    }));
+  },
+
   commitTimelineEdit: (updater, options) => {
     const state = get();
     const baseSnapshot = globalThis.structuredClone(
@@ -332,6 +378,49 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       }
     });
     return split;
+  },
+
+  trimClipEdge: (clipId, side, nextSourceMs, options) => {
+    const state = get();
+    if (!state.project.timeline.clipRegions.some((c) => c.id === clipId)) return;
+    const nextClips = trimClipEdgeAndPack(
+      state.project.timeline.clipRegions,
+      clipId,
+      side,
+      nextSourceMs
+    );
+    const totalMs = Math.max(250, computeTimelineTotalMs(nextClips, 18_000));
+    const clampedZooms = state.project.timeline.zoomRegions
+      .filter((z) => z.startMs < totalMs - 150)
+      .map((z) => (z.endMs > totalMs ? { ...z, endMs: totalMs } : z));
+    const clampedMasks = state.project.timeline.maskRegions
+      .filter((m) => m.startMs < totalMs - 150)
+      .map((m) => (m.endMs > totalMs ? { ...m, endMs: totalMs } : m));
+
+    const snapshot: EditorHistorySnapshot = {
+      ...snapshotFromProject(state.project, {
+        selectedClipId: state.selectedClipId,
+        selectedZoomId: state.selectedZoomId,
+        selectedMaskId: state.selectedMaskId,
+        selectedAudioId: state.selectedAudioId,
+        selectedCaptionId: state.selectedCaptionId,
+      }),
+      clipRegions: nextClips,
+      zoomRegions: clampedZooms,
+      maskRegions: clampedMasks,
+    };
+    const recordResult = recordEditorHistorySnapshot(state.history, snapshot, {
+      coalesce: options?.coalesce,
+    });
+    const applied = applySnapshotToState(state.project, snapshot);
+    set({
+      project: applied.project,
+      ...applied.selection,
+      dirty: recordResult === "recorded" || options?.coalesce ? true : state.dirty,
+      canUndo: state.history.past.length > 0,
+      canRedo: state.history.future.length > 0,
+      historyCount: state.history.past.length,
+    });
   },
 
   deleteClipAndRipple: (clipId) => {
@@ -408,33 +497,82 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   },
 
   updateZoomRegion: (id, patch, options) => {
-    get().commitTimelineEdit(
-      (draft) => {
-        const existing = draft.zoomRegions.find((z) => z.id === id);
-        if (!existing) return;
-        const nextStart = patch.startMs ?? existing.startMs;
-        const nextEnd = patch.endMs ?? existing.endMs;
-        const others = draft.zoomRegions
-          .filter((z) => z.id !== id)
-          .map((z) => ({ start: z.startMs, end: z.endMs }));
-        const clamped = clampSpanAgainstNeighbours(
-          { start: nextStart, end: Math.max(nextStart + 150, nextEnd) },
-          others,
-          { start: existing.startMs, end: existing.endMs }
-        );
-        draft.zoomRegions = draft.zoomRegions.map((z) =>
-          z.id === id
-            ? {
-                ...z,
-                ...patch,
-                startMs: Math.round(clamped.start),
-                endMs: Math.round(Math.max(clamped.start + 150, clamped.end)),
-              }
-            : z
-        );
-      },
-      { coalesce: options?.coalesce }
+    const state = get();
+    const existing = state.project.timeline.zoomRegions.find((z) => z.id === id);
+    if (!existing) return;
+    const nextStart = patch.startMs ?? existing.startMs;
+    const nextEnd = patch.endMs ?? existing.endMs;
+    const others = state.project.timeline.zoomRegions
+      .filter((z) => z.id !== id)
+      .map((z) => ({ start: z.startMs, end: z.endMs }));
+    const clamped = clampSpanAgainstNeighbours(
+      { start: nextStart, end: Math.max(nextStart + 150, nextEnd) },
+      others,
+      { start: existing.startMs, end: existing.endMs }
     );
+    const nextZooms = state.project.timeline.zoomRegions.map((z) =>
+      z.id === id
+        ? {
+            ...z,
+            ...patch,
+            focus: patch.focus ? { ...patch.focus } : { ...z.focus },
+            startMs: Math.round(clamped.start),
+            endMs: Math.round(Math.max(clamped.start + 150, clamped.end)),
+          }
+        : z
+    );
+    const snapshot: EditorHistorySnapshot = {
+      ...snapshotFromProject(state.project, {
+        selectedClipId: state.selectedClipId,
+        selectedZoomId: state.selectedZoomId,
+        selectedMaskId: state.selectedMaskId,
+        selectedAudioId: state.selectedAudioId,
+        selectedCaptionId: state.selectedCaptionId,
+      }),
+      zoomRegions: nextZooms,
+    };
+    const recordResult = recordEditorHistorySnapshot(state.history, snapshot, {
+      coalesce: options?.coalesce,
+    });
+    const applied = applySnapshotToState(state.project, snapshot);
+    set({
+      project: applied.project,
+      ...applied.selection,
+      dirty: recordResult === "recorded" || options?.coalesce ? true : state.dirty,
+      canUndo: state.history.past.length > 0,
+      canRedo: state.history.future.length > 0,
+      historyCount: state.history.past.length,
+    });
+  },
+
+  updateClipRegion: (id, patch, options) => {
+    const state = get();
+    if (!state.project.timeline.clipRegions.some((c) => c.id === id)) return;
+    const nextClips = state.project.timeline.clipRegions.map((c) =>
+      c.id === id ? { ...c, ...patch } : c
+    );
+    const snapshot: EditorHistorySnapshot = {
+      ...snapshotFromProject(state.project, {
+        selectedClipId: state.selectedClipId,
+        selectedZoomId: state.selectedZoomId,
+        selectedMaskId: state.selectedMaskId,
+        selectedAudioId: state.selectedAudioId,
+        selectedCaptionId: state.selectedCaptionId,
+      }),
+      clipRegions: nextClips,
+    };
+    const recordResult = recordEditorHistorySnapshot(state.history, snapshot, {
+      coalesce: options?.coalesce,
+    });
+    const applied = applySnapshotToState(state.project, snapshot);
+    set({
+      project: applied.project,
+      ...applied.selection,
+      dirty: recordResult === "recorded" || options?.coalesce ? true : state.dirty,
+      canUndo: state.history.past.length > 0,
+      canRedo: state.history.future.length > 0,
+      historyCount: state.history.past.length,
+    });
   },
 
   deleteZoomRegion: (id) => {
@@ -455,6 +593,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       startMs,
       endMs,
       mode: region?.mode ?? "blur",
+      shape: region?.shape ?? "rect",
       intensity: region?.intensity ?? 0.75,
       color: region?.color ?? "#09090b",
       quad: region?.quad ?? [
@@ -469,8 +608,48 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       draft.maskRegions = [...draft.maskRegions, item].sort((a, b) => a.startMs - b.startMs);
       draft.selectedMaskId = item.id;
       draft.selectedZoomId = null;
+      draft.selectedClipId = null;
+      draft.selectedAudioId = null;
     });
     return item;
+  },
+
+  updateMaskRegion: (id, patch, options) => {
+    const state = get();
+    if (!state.project.timeline.maskRegions.some((m) => m.id === id)) return;
+    const nextMasks = state.project.timeline.maskRegions.map((m) =>
+      m.id === id
+        ? {
+            ...m,
+            ...patch,
+            quad: patch.quad
+              ? ([...patch.quad] as MaskRegion["quad"])
+              : m.quad,
+          }
+        : m
+    );
+    const snapshot: EditorHistorySnapshot = {
+      ...snapshotFromProject(state.project, {
+        selectedClipId: state.selectedClipId,
+        selectedZoomId: state.selectedZoomId,
+        selectedMaskId: state.selectedMaskId,
+        selectedAudioId: state.selectedAudioId,
+        selectedCaptionId: state.selectedCaptionId,
+      }),
+      maskRegions: nextMasks,
+    };
+    const recordResult = recordEditorHistorySnapshot(state.history, snapshot, {
+      coalesce: options?.coalesce,
+    });
+    const applied = applySnapshotToState(state.project, snapshot);
+    set({
+      project: applied.project,
+      ...applied.selection,
+      dirty: recordResult === "recorded" || options?.coalesce ? true : state.dirty,
+      canUndo: state.history.past.length > 0,
+      canRedo: state.history.future.length > 0,
+      historyCount: state.history.past.length,
+    });
   },
 
   deleteMaskRegion: (id) => {
@@ -506,32 +685,60 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   },
 
   setAspectRatio: (aspectRatio) => {
-    get().commitTimelineEdit((draft) => {
-      draft.appearance = { ...draft.appearance, aspectRatio };
-    });
+    get().patchAppearance({ aspectRatio });
   },
 
   patchAppearance: (patch, options) => {
-    get().commitTimelineEdit(
-      (draft) => {
-        draft.appearance = { ...draft.appearance, ...patch };
-      },
-      { coalesce: options?.coalesce }
-    );
+    // Fast O(1) path preserving unchanged timeline collections by reference so 60fps UI/joystick
+    // drags avoid deep-cloning clips, zooms, masks, audio, and captions on every animation frame.
+    const state = get();
+    const prevApp = state.project.timeline.appearance;
+    const nextAppearance: CanvasAppearance = {
+      ...prevApp,
+      ...patch,
+      tilt3dDeg: patch.tilt3dDeg ? { ...patch.tilt3dDeg } : prevApp.tilt3dDeg,
+    };
+    const snapshot: EditorHistorySnapshot = {
+      ...snapshotFromProject(state.project, {
+        selectedClipId: state.selectedClipId,
+        selectedZoomId: state.selectedZoomId,
+        selectedMaskId: state.selectedMaskId,
+        selectedAudioId: state.selectedAudioId,
+        selectedCaptionId: state.selectedCaptionId,
+      }),
+      appearance: nextAppearance,
+    };
+    const recordResult = recordEditorHistorySnapshot(state.history, snapshot, {
+      coalesce: options?.coalesce,
+    });
+    const applied = applySnapshotToState(state.project, snapshot);
+    set({
+      project: applied.project,
+      ...applied.selection,
+      dirty: recordResult === "recorded" || options?.coalesce ? true : state.dirty,
+      canUndo: state.history.past.length > 0,
+      canRedo: state.history.future.length > 0,
+      historyCount: state.history.past.length,
+    });
   },
 
   selectRegion: (selection) => {
-    get().commitTimelineEdit(
-      (draft) => {
-        if ("selectedClipId" in selection) draft.selectedClipId = selection.selectedClipId ?? null;
-        if ("selectedZoomId" in selection) draft.selectedZoomId = selection.selectedZoomId ?? null;
-        if ("selectedMaskId" in selection) draft.selectedMaskId = selection.selectedMaskId ?? null;
-        if ("selectedAudioId" in selection) draft.selectedAudioId = selection.selectedAudioId ?? null;
-        if ("selectedCaptionId" in selection)
-          draft.selectedCaptionId = selection.selectedCaptionId ?? null;
-      },
-      { ignoreSelectionOnly: true }
-    );
+    const state = get();
+    const snapshot = snapshotFromProject(state.project, {
+      selectedClipId: "selectedClipId" in selection ? (selection.selectedClipId ?? null) : state.selectedClipId,
+      selectedZoomId: "selectedZoomId" in selection ? (selection.selectedZoomId ?? null) : state.selectedZoomId,
+      selectedMaskId: "selectedMaskId" in selection ? (selection.selectedMaskId ?? null) : state.selectedMaskId,
+      selectedAudioId: "selectedAudioId" in selection ? (selection.selectedAudioId ?? null) : state.selectedAudioId,
+      selectedCaptionId: "selectedCaptionId" in selection ? (selection.selectedCaptionId ?? null) : state.selectedCaptionId,
+    });
+    recordEditorHistorySnapshot(state.history, snapshot, { ignoreSelectionOnly: true });
+    set({
+      selectedClipId: snapshot.selectedClipId,
+      selectedZoomId: snapshot.selectedZoomId,
+      selectedMaskId: snapshot.selectedMaskId,
+      selectedAudioId: snapshot.selectedAudioId,
+      selectedCaptionId: snapshot.selectedCaptionId,
+    });
   },
 
   undo: () => {

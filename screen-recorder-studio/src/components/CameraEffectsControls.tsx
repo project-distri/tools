@@ -5,14 +5,24 @@
  * `Transparent Cutout` / `Backdrop`), shape/size sliders, blur strength, hairline edge softness,
  * and offline model cache badge.
  */
-import { Sparkles } from "lucide-react";
+import { Camera, Sparkles, Upload } from "lucide-react";
+import { useRef } from "react";
 import type { WebcamEffectStatus } from "../camera-ai/webcamEffectProcessor";
+import { WEBCAM_ANCHOR_GRID } from "../compositor/webcamLayout";
 import type { CanvasAppearance } from "../schema/project";
-import { InspectorCard, SegmentedPill, TactileSlider } from "./ui/StudioControls";
+import {
+  InspectorCard,
+  SegmentedPill,
+  TactileSlider,
+  TactileSwitch,
+} from "./ui/StudioControls";
 
 interface CameraEffectsControlsProps {
   appearance: CanvasAppearance;
   effectStatus: WebcamEffectStatus;
+  hasWebcam?: boolean;
+  onUploadWebcam?: (file: File) => void;
+  onRequestRecord?: () => void;
   onPatchAppearance: (patch: Partial<CanvasAppearance>, opts?: { coalesce?: boolean }) => void;
 }
 
@@ -26,13 +36,83 @@ const BACKDROP_SWATCHES = [
 export function CameraEffectsControls({
   appearance,
   effectStatus,
+  hasWebcam = false,
+  onUploadWebcam,
+  onRequestRecord,
   onPatchAppearance,
 }: CameraEffectsControlsProps) {
   const mode = appearance.webcamCutoutMode;
+  const camInputRef = useRef<HTMLInputElement>(null);
+  const posX = appearance.webcamPosX ?? 1;
+  const posY = appearance.webcamPosY ?? 1;
 
   return (
     <div className="space-y-2.5">
-      <InspectorCard title="Webcam Tile &amp; Auto-Shrink">
+      <input
+        ref={camInputRef}
+        type="file"
+        accept="video/mp4,video/webm,video/quicktime,video/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file && onUploadWebcam) onUploadWebcam(file);
+          e.currentTarget.value = "";
+        }}
+      />
+
+      {!hasWebcam && (
+        <InspectorCard
+          title="No Facecam Track"
+          action={
+            <span
+              className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+              style={{ background: "var(--rs-well)", color: "var(--rs-ink-3)" }}
+            >
+              Empty
+            </span>
+          }
+        >
+          <p className="text-[11px] leading-relaxed" style={{ color: "var(--rs-ink-3)" }}>
+            Enable Camera during capture or import an MP4/WebM facecam clip to composite a synchronized Picture-in-Picture bubble.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {onUploadWebcam && (
+              <button
+                type="button"
+                onClick={() => camInputRef.current?.click()}
+                className="rs-btn-primary flex-1 justify-center py-1.5 text-[11px]"
+              >
+                <Upload size={12} />
+                <span>Import Facecam</span>
+              </button>
+            )}
+            {onRequestRecord && (
+              <button
+                type="button"
+                onClick={onRequestRecord}
+                className="rs-btn-ghost flex-1 justify-center py-1.5 text-[11px]"
+              >
+                <Camera size={12} />
+                <span>Record + Cam</span>
+              </button>
+            )}
+          </div>
+        </InspectorCard>
+      )}
+
+      <InspectorCard
+        title="Webcam Tile &amp; Anchor"
+        action={
+          hasWebcam ? (
+            <span
+              className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+              style={{ background: "var(--rs-accent-soft)", color: "var(--rs-accent-text)" }}
+            >
+              Drag on Stage
+            </span>
+          ) : undefined
+        }
+      >
         <SegmentedPill<"circle" | "squircle" | "rect">
           ariaLabel="Webcam shape"
           value={appearance.webcamShape}
@@ -44,16 +124,95 @@ export function CameraEffectsControls({
           ]}
         />
 
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <div>
+            <div className="text-[11px] font-semibold" style={{ color: "var(--rs-ink-2)" }}>
+              Anchor Position
+            </div>
+            <div className="text-[10px]" style={{ color: "var(--rs-ink-3)" }}>
+              Snap corner or drag directly
+            </div>
+          </div>
+          <div
+            className="rs-well grid grid-cols-3 gap-1 rounded-xl p-1.5"
+            role="group"
+            aria-label="Webcam anchor grid"
+          >
+            {WEBCAM_ANCHOR_GRID.map((cell) => {
+              const active =
+                Math.abs(posX - cell.x) < 0.08 && Math.abs(posY - cell.y) < 0.08;
+              return (
+                <button
+                  key={cell.id}
+                  type="button"
+                  title={cell.label}
+                  aria-label={cell.label}
+                  onClick={() =>
+                    onPatchAppearance({ webcamPosX: cell.x, webcamPosY: cell.y })
+                  }
+                  className="h-4 w-4 rounded-[5px] transition"
+                  style={{
+                    background: active ? "var(--rs-accent)" : "var(--rs-surface)",
+                    boxShadow: active
+                      ? "0 0 0 2px var(--rs-accent-soft)"
+                      : "inset 0 0 0 1px rgba(255,255,255,0.12)",
+                  }}
+                />
+              );
+            })}
+          </div>
+        </div>
+
         <TactileSlider
           label="Tile Size"
           min={0.1}
           max={0.4}
           step={0.01}
+          defaultValue={0.22}
           value={appearance.webcamSize}
           formatValue={(v) => `${Math.round(v * 100)}%`}
           onChange={(val, dragging) =>
             onPatchAppearance({ webcamSize: val }, { coalesce: dragging })
           }
+        />
+
+        <TactileSlider
+          label="Edge Margin"
+          min={0}
+          max={64}
+          step={2}
+          defaultValue={24}
+          value={appearance.webcamMarginPx ?? 24}
+          formatValue={(v) => `${Math.round(v)}px`}
+          onChange={(val, dragging) =>
+            onPatchAppearance({ webcamMarginPx: val }, { coalesce: dragging })
+          }
+        />
+
+        {appearance.webcamShape !== "circle" && (
+          <TactileSlider
+            label="Corner Curve"
+            min={0.08}
+            max={0.42}
+            step={0.02}
+            defaultValue={0.28}
+            value={appearance.webcamRoundness ?? 0.28}
+            formatValue={(v) => `${Math.round(v * 100)}%`}
+            onChange={(val, dragging) =>
+              onPatchAppearance({ webcamRoundness: val }, { coalesce: dragging })
+            }
+          />
+        )}
+
+        <TactileSwitch
+          label="Mirror Horizontally"
+          checked={appearance.webcamMirror ?? true}
+          onChange={(webcamMirror) => onPatchAppearance({ webcamMirror })}
+        />
+        <TactileSwitch
+          label="Shrink During Zooms"
+          checked={appearance.webcamReactToZoom ?? true}
+          onChange={(webcamReactToZoom) => onPatchAppearance({ webcamReactToZoom })}
         />
       </InspectorCard>
 

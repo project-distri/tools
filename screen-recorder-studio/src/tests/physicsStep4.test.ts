@@ -26,9 +26,14 @@ import {
   decimateCursorSamples,
   getCursorZoomCompensation,
 } from "../physics/cursorPipeline";
-import { computeAnalysisDimensions, HoverDetector } from "../physics/hoverAnalysis";
+import {
+  computeAnalysisDimensions,
+  detectLocalizedActivityTarget,
+  HoverDetector,
+} from "../physics/hoverAnalysis";
 import {
   buildClosedFormSpringStep,
+  resolveCameraSpringConfig,
   REST_DISPLACEMENT_THRESHOLD,
   REST_VELOCITY_THRESHOLD,
   SpringMassDamperSimulation,
@@ -299,5 +304,72 @@ describe("Step 4: Closed-Form Springs, Camera LUT, Cursor Choreography & Hover A
     }
     expect(peak).toBeGreaterThan(0.05);
     expect(peak).toBeLessThanOrEqual(SOUND_CEILING);
+  });
+
+  it("localizes compact corner UI activity without cursor samples while rejecting global cuts", () => {
+    const w = 240;
+    const h = 160;
+    const base = new Uint8Array(w * h).fill(24);
+    const cornerFlash = new Uint8Array(base);
+    // Paint compact widget popup near (cx ≈ 0.82, cy ≈ 0.18) -> x=[185..210], y=[18..38]
+    for (let y = 18; y < 38; y++) {
+      for (let x = 185; x < 210; x++) {
+        cornerFlash[y * w + x] = 220;
+      }
+    }
+
+    const localized = detectLocalizedActivityTarget(base, cornerFlash, w, h);
+    expect(localized).not.toBeNull();
+    expect(localized!.cx).toBeGreaterThan(0.68);
+    expect(localized!.cx).toBeLessThan(0.95);
+    expect(localized!.cy).toBeGreaterThan(0.05);
+    expect(localized!.cy).toBeLessThan(0.32);
+
+    // Global scene cut should be rejected cleanly
+    const fullCut = new Uint8Array(w * h).fill(220);
+    expect(detectLocalizedActivityTarget(base, fullCut, w, h)).toBeNull();
+
+    // Synthesizing auto-zoom from localized hover targets (zero cursor samples) focuses that region
+    const zones = generateAutoZoomRegions({
+      cursorSamples: [],
+      hoverPoints: [
+        {
+          timeMs: 1200,
+          cx: localized!.cx,
+          cy: localized!.cy,
+          source: "hover",
+        },
+      ],
+      totalDurationMs: 6000,
+    });
+    expect(zones).toHaveLength(1);
+    expect(zones[0]!.focus.cx).toBeCloseTo(localized!.cx, 2);
+    expect(zones[0]!.focus.cy).toBeCloseTo(localized!.cy, 2);
+  });
+
+  it("reports step-invariant zoomVelocity and panVector across LUT transitions", () => {
+    expect(resolveCameraSpringConfig("instant").tension).toBeGreaterThan(
+      resolveCameraSpringConfig("slow").tension
+    );
+    const zooms: ZoomRegion[] = [
+      {
+        id: "z_vel",
+        startMs: 500,
+        endMs: 2500,
+        depth: 2.2,
+        mode: "fixed",
+        focus: { cx: 0.8, cy: 0.25 },
+      },
+    ];
+    const tl = new ZoomTransformTimeline({
+      zoomRegions: zooms,
+      totalDurationMs: 3500,
+      spring: resolveCameraSpringConfig("snappy"),
+    });
+    const entry = tl.sample(560);
+    const settled = tl.sample(1600);
+    expect(entry.zoomVelocity).toBeGreaterThan(0.005);
+    expect(Math.abs(settled.zoomVelocity)).toBeLessThan(entry.zoomVelocity);
+    expect(settled.panVector).toBeDefined();
   });
 });

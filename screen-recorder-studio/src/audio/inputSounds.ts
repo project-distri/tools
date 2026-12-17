@@ -126,12 +126,30 @@ export function mixInputTriggersIntoStereoBuffer(
   }
 }
 
-/** Plays an instant Web Audio preview of a click/key sound pack without external audio files. */
-export function auditionInputSoundPack(pack: InputSoundPackId, volume = 0.75): void {
-  if (typeof AudioContext === "undefined") return;
-  const ctx = new AudioContext();
+let sharedInputAudioCtx: AudioContext | null = null;
+
+function getSharedInputAudioContext(): AudioContext | null {
+  if (typeof AudioContext === "undefined") return null;
+  if (!sharedInputAudioCtx || sharedInputAudioCtx.state === "closed") {
+    sharedInputAudioCtx = new AudioContext();
+  }
+  if (sharedInputAudioCtx.state === "suspended") {
+    void sharedInputAudioCtx.resume().catch(() => undefined);
+  }
+  return sharedInputAudioCtx;
+}
+
+/** Plays a single low-latency synthesized click grain during live playback or UI audition. */
+export function playInputSoundTrigger(
+  pack: InputSoundPackId,
+  volume = 0.75,
+  pan = 0,
+  seed = Date.now() & 0xfffffff
+): void {
+  const ctx = getSharedInputAudioContext();
+  if (!ctx) return;
   const sampleRate = ctx.sampleRate || DEFAULT_INPUT_SAMPLE_RATE;
-  const grain = synthesizeInputGrain(pack, Date.now() & 0xfffffff, sampleRate);
+  const grain = synthesizeInputGrain(pack, seed, sampleRate);
   const buffer = ctx.createBuffer(1, grain.length, sampleRate);
   buffer.getChannelData(0).set(grain);
 
@@ -139,10 +157,20 @@ export function auditionInputSoundPack(pack: InputSoundPackId, volume = 0.75): v
   src.buffer = buffer;
   const gain = ctx.createGain();
   gain.gain.value = Math.max(0, Math.min(1, volume));
-  src.connect(gain);
-  gain.connect(ctx.destination);
-  src.onended = () => {
-    void ctx.close().catch(() => undefined);
-  };
+  if (typeof ctx.createStereoPanner === "function" && Math.abs(pan) > 0.01) {
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = Math.max(-0.75, Math.min(0.75, pan));
+    src.connect(gain);
+    gain.connect(panner);
+    panner.connect(ctx.destination);
+  } else {
+    src.connect(gain);
+    gain.connect(ctx.destination);
+  }
   src.start();
+}
+
+/** Plays an instant Web Audio preview of a click/key sound pack without external audio files. */
+export function auditionInputSoundPack(pack: InputSoundPackId, volume = 0.75): void {
+  playInputSoundTrigger(pack, volume, 0, Date.now() & 0xfffffff);
 }
