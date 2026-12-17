@@ -1,16 +1,32 @@
+/**
+ * @module Header
+ * @description Top navigation bar rendering either a compact action strip when embedded
+ * (`?embed=1`) or the full standalone sticky header with theme toggle and tool actions.
+ */
 import { ArrowLeft, BookmarkCheck, BookmarkPlus, ExternalLink, Moon, RotateCcw, Sparkles, Sun } from 'lucide-react';
 import type { ThemeMode } from '../types/socialCard';
 
+/** Props accepted by {@link Header}. */
 interface HeaderProps {
+  /** Active light/dark UI theme. */
   theme: ThemeMode;
+  /** When `true`, omits standalone navigation chrome and relies on the parent embed host header. */
   isEmbed?: boolean;
+  /** Toggles between light and dark UI modes. */
   onToggleTheme: () => void;
+  /** Populates the editor with the prebuilt DistriDash launch example. */
   onLoadExample: () => void;
+  /** Copies a bookmarkable `#s=...` setup link (resolving parent URL when embedded). */
   onCopyBookmark: () => void;
+  /** Displays temporary `"Link Copied!"` feedback after copying the bookmark URL. */
   bookmarkCopied: boolean;
+  /** Resets all card and metadata fields back to {@link createInitialToolState}. */
   onReset: () => void;
 }
 
+/**
+ * Renders the page header and primary utility actions (`Try Example`, `Save Setup`, `Reset`, theme toggle).
+ */
 export function Header({
   theme,
   isEmbed = false,
@@ -20,6 +36,7 @@ export function Header({
   bookmarkCopied,
   onReset,
 }: HeaderProps) {
+  // In iframe embed mode, omit the sticky brand bar so the host page controls navigation and theming.
   if (isEmbed) {
     return (
       <div className="px-[4px] pt-1 pb-3">

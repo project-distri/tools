@@ -1,16 +1,33 @@
+/**
+ * @module components/Header
+ * @description Top application bar providing example loading, `#s=` bookmark copying, state reset,
+ * and theme switching. Renders a minimal compact utility bar when `isEmbed` is active.
+ */
+
 import { ArrowLeft, BookmarkCheck, BookmarkPlus, ExternalLink, Moon, RotateCcw, Sparkles, Sun } from 'lucide-react';
 import type { ThemeMode } from '../types/utm';
 
+/** Props accepted by `Header`. */
 interface HeaderProps {
+  /** Active color theme (`'light'` or `'dark'`). */
   theme: ThemeMode;
+  /** When `true`, renders only the compact action bar (omitting standalone brand chrome and theme toggle). */
   isEmbed?: boolean;
+  /** Toggles between light and dark color themes in standalone mode. */
   onToggleTheme: () => void;
+  /** Loads `createExampleToolState()` into the workspace. */
   onLoadExample: () => void;
+  /** Copies the bookmarkable `#s=` URL to the clipboard. */
   onCopyBookmark: () => void;
+  /** True briefly after `onCopyBookmark` succeeds. */
   bookmarkCopied: boolean;
+  /** Resets all inputs and selections back to `createInitialToolState()`. */
   onReset: () => void;
 }
 
+/**
+ * Sticky standalone navigation bar (or compact right-aligned embed action bar when `isEmbed` is `true`).
+ */
 export function Header({
   theme,
   isEmbed = false,

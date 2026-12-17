@@ -1,3 +1,9 @@
+/**
+ * @module lib/urlState
+ * @description Client-side state persistence (`localStorage` + UTF-8 Base64URL `#s=` URL hash)
+ * and theme management, with iframe embed bridge integration via `shared/embed`.
+ */
+
 import { createInitialToolState, DEFAULT_OPTIONS } from '../data/channels';
 import type { ThemeMode, ToolState } from '../types/utm';
 import { getInitialEmbedTheme, getInitialHashFromContext } from '../../../shared/embed';
@@ -6,7 +12,9 @@ const STORAGE_KEY = 'distridash_bulk_utm_state_v1';
 const THEME_STORAGE_KEY = 'distridash_bulk_utm_theme_v1';
 const HASH_PREFIX = '#s=';
 
+/** Encodes a UTF-8 JSON string into unpadded URL-safe Base64 (safe for Unicode emojis and accents). */
 function encodeUtf8Base64Url(input: string): string {
+  // Encode UTF-8 bytes first because `btoa` throws `InvalidCharacterError` on non-Latin1 code points.
   const bytes = new TextEncoder().encode(input);
   let binary = '';
   for (const byte of bytes) {
@@ -15,6 +23,7 @@ function encodeUtf8Base64Url(input: string): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** Decodes an unpadded URL-safe Base64 token back into a UTF-8 string. */
 function decodeUtf8Base64Url(encoded: string): string {
   const padded = encoded.replace(/-/g, '+').replace(/_/g, '/');
   const paddingNeeded = (4 - (padded.length % 4)) % 4;
@@ -27,6 +36,10 @@ function decodeUtf8Base64Url(encoded: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+/**
+ * Validates and normalizes untrusted JSON loaded from a `#s=` URL bookmark or `localStorage`,
+ * falling back per-field to defaults so stale or partial payloads never crash hydration.
+ */
 function hydrateToolState(raw: unknown): ToolState | null {
   if (!raw || typeof raw !== 'object') {
     return null;
@@ -90,6 +103,9 @@ function hydrateToolState(raw: unknown): ToolState | null {
 
 /**
  * Serializes tool state into a bookmarkable URL hash token (`#s=...`).
+ *
+ * @param state - Full current `ToolState`.
+ * @returns Hash string prefixed with `#s=`.
  */
 export function encodeStateToHash(state: ToolState): string {
   const json = JSON.stringify(state);
@@ -98,6 +114,9 @@ export function encodeStateToHash(state: ToolState): string {
 
 /**
  * Restores initial state from URL hash `#s=...` first, falling back to localStorage, then defaults.
+ * In embed mode, `getInitialHashFromContext` checks the iframe hash before reading the parent window hash.
+ *
+ * @returns Hydrated `ToolState` plus the source it was restored from.
  */
 export function loadInitialToolState(): { state: ToolState; restoredFrom: 'hash' | 'storage' | 'default' } {
   if (typeof window !== 'undefined') {
@@ -130,11 +149,14 @@ export function loadInitialToolState(): { state: ToolState; restoredFrom: 'hash'
   return { state: createInitialToolState(), restoredFrom: 'default' };
 }
 
+// Snapshot baseline defaults once so untouched sessions leave `localStorage` and the URL hash empty.
 const DEFAULT_STATE_JSON = JSON.stringify(createInitialToolState());
 
 /**
  * Persists tool state to localStorage and updates the current URL hash without creating history entries.
  * Keeps the URL clean when state matches untouched defaults.
+ *
+ * @param state - Latest `ToolState` to serialize and store.
  */
 export function persistToolState(state: ToolState): void {
   if (typeof window === 'undefined') {
@@ -157,6 +179,7 @@ export function persistToolState(state: ToolState): void {
   try {
     const nextHash = isDefault ? '' : encodeStateToHash(state);
     if (window.location.hash !== nextHash) {
+      // Use `replaceState` so typing into inputs does not flood browser Back/Forward history.
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
     }
   } catch {
@@ -164,6 +187,11 @@ export function persistToolState(state: ToolState): void {
   }
 }
 
+/**
+ * Resolves initial color theme: embed host query/attribute overrides take precedence over `localStorage`.
+ *
+ * @returns `'light'` or `'dark'`.
+ */
 export function loadInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') {
     return 'light';
@@ -183,6 +211,11 @@ export function loadInitialTheme(): ThemeMode {
   return 'light';
 }
 
+/**
+ * Persists the active color theme preference to `localStorage`.
+ *
+ * @param theme - Selected `'light'` or `'dark'` theme mode.
+ */
 export function saveTheme(theme: ThemeMode): void {
   if (typeof window === 'undefined') {
     return;

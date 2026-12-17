@@ -1,3 +1,9 @@
+/**
+ * @module App
+ * @description Root application shell coordinating persisted card/meta state,
+ * embed-host theme & height synchronization, async logo decoding, offscreen
+ * `1200×630` PNG export, and the two-column editor/preview workspace.
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CanvasPreview } from './components/CanvasPreview';
 import { CardControls, type EditorTab } from './components/CardControls';
@@ -23,6 +29,9 @@ import {
 } from './lib/storage';
 import type { SocialCardToolState, ThemeMode } from './types/socialCard';
 
+/**
+ * Top-level Social Card (`og:image`) & Meta Tag Generator application component.
+ */
 export function App() {
   const [state, setState] = useState<SocialCardToolState>(() => loadInitialToolState());
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
@@ -51,6 +60,7 @@ export function App() {
     saveTheme(theme);
   }, [theme]);
 
+  // Debounce persistence so rapid typing or color-picker drags do not thrash localStorage or history.replaceState.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       persistToolState(state);
@@ -68,6 +78,7 @@ export function App() {
 
     loadImageElement(src)
       .then((img) => {
+        // Ignore stale decode completions if the user swapped or cleared the logo mid-flight.
         if (active) {
           setUploadedImg(img);
         }
@@ -83,6 +94,7 @@ export function App() {
     };
   }, [state.card.uploadedLogoDataUrl]);
 
+  // Bail out when truncation flags match previous values to break render -> CanvasPreview effect loops.
   const handleRenderInfo = useCallback(
     (next: { headlineTruncated: boolean; subtextTruncated: boolean }) => {
       setRenderInfo((prev) =>
@@ -95,6 +107,7 @@ export function App() {
     []
   );
 
+  // Render onto a dedicated offscreen 1200x630 canvas so stage safe-zone guides never leak into exported PNGs.
   const handleDownloadPng = async () => {
     const exportCanvas = document.createElement('canvas');
     exportCanvas.width = OG_WIDTH;

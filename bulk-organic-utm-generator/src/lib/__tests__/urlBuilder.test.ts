@@ -1,3 +1,9 @@
+/**
+ * @module lib/__tests__/urlBuilder.test
+ * @description Unit tests covering destination URL validation, query/`#hash` preservation,
+ * `existingUtmPolicy` handling, deduplicated bulk link generation, and row overrides.
+ */
+
 import { describe, expect, it } from 'vitest';
 import { createInitialToolState } from '../../data/channels';
 import { buildUtmUrl, generateAllLinks, inspectDestinationUrl } from '../urlBuilder';

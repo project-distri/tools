@@ -1,3 +1,8 @@
+/**
+ * @module __tests__/urlBuilder
+ * Unit tests for `sanitizeUtmTag` and `buildQrTargetUrl` protocol prefixing, UTM replacement,
+ * query/hash preservation, and unsafe scheme rejection.
+ */
 import { describe, expect, it } from 'vitest';
 import { buildQrTargetUrl, sanitizeUtmTag } from '../urlBuilder';
 

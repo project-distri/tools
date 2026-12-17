@@ -1,3 +1,8 @@
+/**
+ * @module metaTags.test
+ * @description Unit tests verifying HTML attribute escaping, crawler URL/handle warnings,
+ * HTML `<head>` meta tag output, and Next.js App Router `Metadata` code generation.
+ */
 import { describe, expect, it } from 'vitest';
 import { createExampleToolState, createInitialToolState } from '../../data/presets';
 import {

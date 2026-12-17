@@ -1,3 +1,8 @@
+/**
+ * @module MetaTagOutput
+ * @description Live meta tag code output panel with HTML `<head>` / Next.js App Router
+ * format switching, crawler validation banners, and one-click clipboard copy.
+ */
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Check, Code2, Copy } from 'lucide-react';
 import { copyTextToClipboard } from '../lib/export';
@@ -8,12 +13,19 @@ import {
 } from '../lib/metaTags';
 import type { CardConfig, MetaConfig, MetaFormat } from '../types/socialCard';
 
+/** Props accepted by {@link MetaTagOutput}. */
 interface MetaTagOutputProps {
+  /** Card copy and brand settings used for `og:title`, `og:description`, and `og:site_name` fallbacks. */
   card: CardConfig;
+  /** Publishing URLs, site name, alt text, and X handle configuration. */
   meta: MetaConfig;
+  /** Navigates the left-hand editor to the `'meta'` tab when URLs have not been customized yet. */
   onEditMetaUrls: () => void;
 }
 
+/**
+ * Displays crawler warnings and ready-to-paste Open Graph / X Card snippets in HTML or Next.js format.
+ */
 export function MetaTagOutput({ card, meta, onEditMetaUrls }: MetaTagOutputProps) {
   const [format, setFormat] = useState<MetaFormat>('html');
   const [copied, setCopied] = useState(false);

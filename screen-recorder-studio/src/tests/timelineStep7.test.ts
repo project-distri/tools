@@ -1,3 +1,8 @@
+/**
+ * @module tests/timelineStep7
+ * Unit tests verifying 99.5th-percentile waveform peak normalization, timeline axis
+ * formatting/scaling, clip speed stepping, and Markdown chapter exports.
+ */
 import { beforeEach, describe, expect, it } from "vitest";
 import { computeNormalizedPeaks } from "../audio/waveformWorker";
 import { formatNotesAsMarkdownChapters } from "../components/NotesDrawer";

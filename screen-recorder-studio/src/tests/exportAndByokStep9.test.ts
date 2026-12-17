@@ -1,3 +1,8 @@
+/**
+ * @module tests/exportAndByokStep9
+ * Unit tests covering WebCodecs bitrate/AVC level planning, multi-stem ZIP packaging,
+ * and structured BYOK / Zero-Key timeline command parsing and execution.
+ */
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import {

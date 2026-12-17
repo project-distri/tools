@@ -1,3 +1,8 @@
+/**
+ * @module tests/pwaUtils
+ * Unit tests covering Progressive Web App standalone detection, browser install hints,
+ * byte formatting, and Service Worker asset cache classification.
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

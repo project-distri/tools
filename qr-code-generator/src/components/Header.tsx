@@ -1,3 +1,11 @@
+/**
+ * @module components/Header
+ * Top Navigation & Quick-Action Studio Toolbar (`Try Example`, `Save Setup`, `Reset`, `Theme`).
+ *
+ * Architectural Role:
+ * - Adapts seamlessly between full standalone header chrome (with `/tools` back-link, branding,
+ *   and dark/light theme toggle) and a compact right-aligned action strip when `isEmbed` is active.
+ */
 import { ArrowLeft, BookmarkCheck, BookmarkPlus, ExternalLink, Moon, RotateCcw, Sparkles, Sun } from 'lucide-react';
 import type { ThemeMode } from '../types/qr';
 
@@ -11,6 +19,9 @@ interface HeaderProps {
   onReset: () => void;
 }
 
+/**
+ * Studio header bar rendering standalone brand navigation or compact embedded utility buttons.
+ */
 export function Header({
   theme,
   isEmbed = false,

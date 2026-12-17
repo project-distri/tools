@@ -1,18 +1,37 @@
+/**
+ * @module canvasRenderer
+ * @description Deterministic HTML5 Canvas 2D rendering pipeline for `1200×630`
+ * Open Graph / X social share cards across 5 templates (`minimal`, `split`, `framed`,
+ * `terminal`, `editorial`), 3 background modes, 4 backdrop overlays, and smart text wrapping.
+ */
 import type { CardConfig, FontStyle, LogoRadius, LogoSize } from '../types/socialCard';
 import { isDarkColor, parseHexRgb } from './contrast';
 
+/** Standard Open Graph canvas width in pixels. */
 export const OG_WIDTH = 1200;
+
+/** Standard Open Graph canvas height in pixels (`1.904:1` aspect ratio). */
 export const OG_HEIGHT = 630;
+
+/** Outer safe-margin inset (`56px`) keeping critical copy clear of feed crop edges. */
 export const SAFE_MARGIN = 56;
 
+/** Line-wrapped text layout output and overflow status returned by {@link wrapTextLines}. */
 export interface WrappedTextResult {
+  /** Final wrapped lines (at most `maxLines`), with a trailing `…` on overflow. */
   lines: string[];
+  /** True when the input exceeded `maxLines` and was clamped with an ellipsis. */
   truncated: boolean;
 }
 
 /**
  * Pure, testable word-wrapping helper for HTML5 Canvas text blocks.
  * Respects explicit newlines and breaks overly long unspaced words cleanly.
+ *
+ * @param measureWidth - Callback returning rendered pixel width for a candidate string.
+ * @param rawText - Unwrapped input copy (CRLF is normalized to LF).
+ * @param maxWidth - Maximum line width in canvas pixels.
+ * @param maxLines - Maximum allowed lines before clamping with a trailing ellipsis (`…`).
  */
 export function wrapTextLines(
   measureWidth: (text: string) => number,
@@ -33,6 +52,7 @@ export function wrapTextLines(
     let current = '';
     for (const char of token) {
       const candidate = current + char;
+      // Always accept at least one glyph per line (`current.length === 0`) so ultra-narrow widths never stall.
       if (measureWidth(candidate) <= maxWidth || current.length === 0) {
         current = candidate;
       } else {
@@ -77,6 +97,7 @@ export function wrapTextLines(
     const clamped = lines.slice(0, maxLines);
     const lastIdx = clamped.length - 1;
     let last = clamped[lastIdx] ?? '';
+    // Preserve at least 1 leading character before appending the ellipsis.
     while (last.length > 1 && measureWidth(`${last}…`) > maxWidth) {
       last = last.slice(0, -1).trimEnd();
     }
@@ -87,6 +108,7 @@ export function wrapTextLines(
   return { lines, truncated };
 }
 
+// Mirrors UI font stacks in `src/index.css` with web-safe fallbacks so Canvas never blocks on font loading.
 function getFontFamily(style: FontStyle): string {
   switch (style) {
     case 'serif':
@@ -99,6 +121,7 @@ function getFontFamily(style: FontStyle): string {
   }
 }
 
+// Falls back to translucent white if a user-provided color string cannot be parsed.
 function hexWithAlpha(hex: string, alpha: number): string {
   const rgb = parseHexRgb(hex);
   if (!rgb) {
@@ -115,6 +138,7 @@ function drawRoundedRectPath(
   h: number,
   radius: number
 ): void {
+  // Clamp corner radius to half the shorter edge so Canvas `arcTo` stays well-formed on pill shapes (`radius=999`).
   const r = Math.min(radius, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -142,6 +166,7 @@ function drawBackground(ctx: CanvasRenderingContext2D, card: CardConfig): void {
     ctx.fillStyle = card.bgColor1;
     ctx.fillRect(0, 0, OG_WIDTH, OG_HEIGHT);
   } else if (card.backgroundMode === 'radial') {
+    // Paint solid base first so regions outside the off-center radial falloff match `bgColor1`.
     ctx.fillStyle = card.bgColor1;
     ctx.fillRect(0, 0, OG_WIDTH, OG_HEIGHT);
     const grad = ctx.createRadialGradient(
@@ -204,6 +229,7 @@ function drawPattern(ctx: CanvasRenderingContext2D, card: CardConfig): void {
     ctx.lineWidth = 1;
     const step = 60;
     ctx.beginPath();
+    // Snap `1px` lines onto `.5` pixel centers so Canvas renders crisp hairlines without anti-alias blur.
     for (let x = 0; x <= OG_WIDTH; x += step) {
       ctx.moveTo(x + 0.5, 0);
       ctx.lineTo(x + 0.5, OG_HEIGHT);
@@ -284,6 +310,7 @@ function drawLogo(
     return false;
   }
 
+  // Guard `naturalWidth > 0` so failed or still-decoding images never trigger `InvalidStateError`.
   if (card.logoMode === 'uploaded' && uploadedImg && uploadedImg.naturalWidth > 0) {
     ctx.save();
     const cornerR = getLogoCornerRadius(card.logoRadius, size);
@@ -297,6 +324,7 @@ function drawLogo(
     drawRoundedRectPath(ctx, x, y, size, size, cornerR);
     ctx.clip();
 
+    // Inset dark logos slightly inside the frosted plate so edges never touch the clipped border.
     const innerPad = card.logoBackdrop ? size * 0.12 : 0;
     const avail = size - innerPad * 2;
     const scale = Math.min(avail / uploadedImg.naturalWidth, avail / uploadedImg.naturalHeight);
@@ -347,6 +375,7 @@ function drawPill(
 
   ctx.fillStyle = isDarkBg ? '#ffffff' : textColor;
   ctx.textBaseline = 'middle';
+  // Pass maxWidth so very long single-line badges compress cleanly instead of overflowing the pill border.
   ctx.fillText(label, x + padX, y + pillH / 2 + 1, pillW - padX * 2);
   ctx.restore();
 
@@ -368,6 +397,7 @@ function drawTextBlock(
     ctx.fillText(line, x, y);
     y += lineHeight;
   }
+  // Reset alignment so centered templates (`editorial`) do not bleed into subsequent left-aligned draws.
   ctx.textAlign = 'left';
   return y;
 }
@@ -392,14 +422,21 @@ function drawSafeGuidesOverlay(ctx: CanvasRenderingContext2D, isDarkBg: boolean)
   ctx.restore();
 }
 
+/** Truncation flags reported back to the editor so overflow warnings can be displayed. */
 export interface RenderCardResult {
+  /** True when the rendered headline exceeded the template's max line budget. */
   headlineTruncated: boolean;
+  /** True when the rendered description exceeded the template's max line budget. */
   subtextTruncated: boolean;
 }
 
 /**
- * Renders the 1200x630 social card onto an HTML5 Canvas 2D context.
- * When all text fields are blank and showSampleWhenEmpty is true, renders clean placeholder text.
+ * Renders the complete `1200×630` social card onto an HTML5 Canvas 2D context.
+ *
+ * Layer order: clear canvas -> background fill + ambient accent sheen -> backdrop pattern ->
+ * selected template layout (`framed` | `split` | `terminal` | `editorial` | `minimal`) ->
+ * optional `56px` safe-margin overlay. When all text inputs are blank and `showSampleWhenEmpty`
+ * is true (default), renders muted placeholder copy for visual orientation.
  */
 export function renderSocialCardToCanvas(
   ctx: CanvasRenderingContext2D,
@@ -438,6 +475,7 @@ export function renderSocialCardToCanvas(
   let subtextTruncated = false;
 
   if (card.template === 'framed') {
+    // Inset glass/paper container framed inside a 44px margin with an accent-tinted border.
     const pad = 44;
     const frameX = pad;
     const frameY = pad;
@@ -504,6 +542,7 @@ export function renderSocialCardToCanvas(
       ctx.fillText(effectiveFooter.trim(), innerLeft, frameY + frameH - 36);
     }
   } else if (card.template === 'split') {
+    // Two-column composition: left editorial copy paired with a decorative right-hand brand mockup card.
     const leftX = SAFE_MARGIN + 8;
     const leftWidth = 650;
     const rightCardX = 760;
@@ -600,6 +639,7 @@ export function renderSocialCardToCanvas(
       ctx.restore();
     });
   } else if (card.template === 'terminal') {
+    // Developer-oriented layout with a 14px left accent rail and CLI-prefixed badge (`>`) & footer (`$`).
     ctx.fillStyle = card.accentColor;
     ctx.fillRect(0, 0, 14, OG_HEIGHT);
 
@@ -648,6 +688,7 @@ export function renderSocialCardToCanvas(
       ctx.fillText(`$ ${effectiveFooter.trim()}`, contentX, OG_HEIGHT - SAFE_MARGIN);
     }
   } else if (card.template === 'editorial') {
+    // Symmetrically centered layout anchored along `OG_WIDTH / 2`.
     const centerX = OG_WIDTH / 2;
     const maxW = OG_WIDTH - SAFE_MARGIN * 2 - 60;
 

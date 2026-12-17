@@ -1,3 +1,8 @@
+/**
+ * @module tests/spanAndProject
+ * Unit tests covering Zod project normalization, contiguous span clamping (`clampSpanAgainstNeighbours`),
+ * gap closing, region coalescing, and clip reordering.
+ */
 import { describe, expect, it } from "vitest";
 import {
   createEmptyProject,

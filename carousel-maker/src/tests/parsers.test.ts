@@ -1,3 +1,8 @@
+/**
+ * @module tests/parsers
+ * Unit tests for bidirectional Markdown outline parsing/serialization, RFC-4180 CSV row parsing,
+ * and carousel word counting.
+ */
 import { describe, expect, it } from 'vitest';
 import {
   countDeckWords,

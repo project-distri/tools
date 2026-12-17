@@ -52,6 +52,7 @@ async function renderQrToCanvas(
   const canvas = document.createElement('canvas');
   canvas.width = sizePx;
   canvas.height = sizePx;
+  // Request read-back-friendly backing store because verify buffer extraction calls getImageData
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
     throw new Error('Canvas 2D context unavailable');
@@ -101,6 +102,7 @@ export async function renderQrToRgbaForVerification(
   snapshot: QrMatrixSnapshot
 ): Promise<Uint8ClampedArray> {
   const canvas = await renderQrToCanvas(encodedUrl, style, sizePx, snapshot);
+  // Request read-back-friendly backing store because verify buffer extraction calls getImageData
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
     throw new Error('Canvas 2D context unavailable for verification');
@@ -118,6 +120,7 @@ async function renderQrBlob(
     const canvas = await renderQrToCanvas(encodedUrl, style, sizePx);
 
     if (extension === 'svg') {
+      // Photo QR uses pixel-blended halftone art, so wrap the high-res raster inside an SVG viewport
       const pngUrl = canvas.toDataURL('image/png');
       const svgMarkup = buildEmbeddedPhotoQrSvgString(pngUrl, sizePx);
       return new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
@@ -278,6 +281,7 @@ export async function downloadFramedCardPng(options: {
     }
 
     // Right QR Card
+    // Full-bleed Photo QR extends artwork to the outer edge, so omit the extra card plate padding
     const cardPad = style.renderMode === 'photo' && style.photoBleedMargin ? 0 : 28;
     const plateSize = qrSize + cardPad * 2;
     const rx = out.width - padX - plateSize;
@@ -316,6 +320,7 @@ export async function downloadFramedCardPng(options: {
     ctx.font = '700 44px Inter, system-ui, sans-serif';
     ctx.fillText(host, out.width / 2, 174, out.width - 140);
 
+    // Full-bleed Photo QR extends artwork to the outer edge, so omit the extra card plate padding
     const cardPad = style.renderMode === 'photo' && style.photoBleedMargin ? 0 : 28;
     const plateSize = qrSize + cardPad * 2;
     const rx = (out.width - plateSize) / 2;
@@ -359,10 +364,14 @@ export async function downloadFramedCardPng(options: {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  // Delay revocation slightly so Chromium/Safari finish initiating the async download stream
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1200);
   return true;
 }
 
+/**
+ * Renders the active Classic or Photo QR code to a `Blob` (`svg` or `png`) and triggers a browser download.
+ */
 export async function downloadQrFile(
   encodedUrl: string,
   style: QrStyleConfig,
@@ -386,6 +395,11 @@ export async function downloadQrFile(
   return true;
 }
 
+/**
+ * Copies the rendered QR code as `image/png` to the system clipboard.
+ * Passes an unresolved PNG `Promise<Blob>` directly into `ClipboardItem` so Safari preserves
+ * user-gesture activation across asynchronous canvas rendering.
+ */
 export async function copyQrPngToClipboard(
   encodedUrl: string,
   style: QrStyleConfig,
@@ -409,6 +423,10 @@ export async function copyQrPngToClipboard(
   }
 }
 
+/**
+ * Copies plain text (encoded URL or `#s=` bookmark link) to the clipboard, falling back to an
+ * offscreen `readonly` textarea + `document.execCommand('copy')` on non-secure origins or older browsers.
+ */
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (!text) {
     return false;

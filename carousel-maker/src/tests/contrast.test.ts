@@ -1,3 +1,8 @@
+/**
+ * @module tests/contrast
+ * Unit tests for WCAG 2.2 contrast ratios, `autoFixBrandContrast` remediation, and curated
+ * theme/template accessibility compliance across `EDITORIAL_THEMES` and `CAROUSEL_TEMPLATES`.
+ */
 import { describe, expect, it } from 'vitest';
 import {
   auditBrandContrast,

@@ -1,3 +1,8 @@
+/**
+ * @module tests/audioAndCaptionsStep8
+ * Unit tests covering BS.1770 loudness leveling, WSOLA time-stretching, voice DSP filters,
+ * music ducking, local caption synthesis/SRT-VTT export, word ripple deletion, and Pocket TTS.
+ */
 import { describe, expect, it } from "vitest";
 import {
   deleteWordAndRippleTimeline,

@@ -1,3 +1,13 @@
+/**
+ * @module data/presets
+ * Curated Presets, Style Option Tables & Initial/Example Studio State Factories.
+ *
+ * Architectural Role:
+ * - Centralizes built-in procedural Photo QR scene palettes (`PHOTO_ART_BACKDROPS`),
+ *   one-click UTM surface attribution presets (`UTM_SURFACE_PRESETS`), Classic Vector color
+ *   themes (`QR_COLOR_PRESETS`), module/corner geometry tables, and clean cold-start vs
+ *   example state factories consumed by `App.tsx`, `QrControls.tsx`, and `storage.ts`.
+ */
 import type { CornerDotType, CornerSquareType, DotType } from 'qr-code-styling';
 import type {
   ColorPreset,
@@ -6,6 +16,10 @@ import type {
   UtmSurfacePreset,
 } from '../types/qr';
 
+/**
+ * Curated offline procedural artwork scenes available in Photo / Art QR mode (`renderMode: 'photo'`),
+ * paired with contrast-matched default dark/light module tints.
+ */
 export const PHOTO_ART_BACKDROPS: PhotoArtBackdropPreset[] = [
   {
     id: 'nordic-aurora',
@@ -49,6 +63,10 @@ export const PHOTO_ART_BACKDROPS: PhotoArtBackdropPreset[] = [
   },
 ];
 
+/**
+ * Quick-fill UTM attribution templates for common offline/video distribution surfaces
+ * (`Conference Slide`, `Print Flyer / Sticker`, `YouTube / Video`, `Booth / Packaging`).
+ */
 export const UTM_SURFACE_PRESETS: UtmSurfacePreset[] = [
   {
     id: 'conference',
@@ -80,6 +98,7 @@ export const UTM_SURFACE_PRESETS: UtmSurfacePreset[] = [
   },
 ];
 
+/** Curated Classic Vector color themes covering light paper, brand gradients, and dark-card surfaces. */
 export const QR_COLOR_PRESETS: ColorPreset[] = [
   {
     id: 'classic-ink',
@@ -147,6 +166,7 @@ export const QR_COLOR_PRESETS: ColorPreset[] = [
   },
 ];
 
+/** Supported Classic Vector data-module geometries mapped directly to `qr-code-styling` `DotType`. */
 export const DOT_STYLE_OPTIONS: Array<{ id: DotType; label: string }> = [
   { id: 'rounded', label: 'Rounded' },
   { id: 'dots', label: 'Dots' },
@@ -155,6 +175,7 @@ export const DOT_STYLE_OPTIONS: Array<{ id: DotType; label: string }> = [
   { id: 'extra-rounded', label: 'Soft' },
 ];
 
+/** Paired 7x7 finder outer-frame and 3x3 inner-eye presets shared across Classic and Photo QR modes. */
 export const CORNER_STYLE_OPTIONS: Array<{
   id: string;
   label: string;
@@ -166,8 +187,13 @@ export const CORNER_STYLE_OPTIONS: Array<{
   { id: 'dot', label: 'Circle', square: 'dot', dot: 'dot' },
 ];
 
+/** Fallback preview payload encoded before the user enters a valid destination URL. */
 export const SAMPLE_PREVIEW_URL = 'https://yourdomain.com';
 
+/**
+ * Builds the clean cold-start `QrToolState` with blank URL/UTM inputs and safe defaults
+ * (`ecLevel: 'auto'`, `marginPreset: 'standard'`, and opt-in Photo QR toggles disabled).
+ */
 export function createInitialToolState(): QrToolState {
   return {
     destinationUrl: '',
@@ -199,6 +225,7 @@ export function createInitialToolState(): QrToolState {
       halftoneShape: 'rounded',
       photoDarkTint: '#09090b',
       photoLightTint: '#ffffff',
+      // Keep full-bleed margin & micro-dots opt-in so default Photo QR maximizes camera lock headroom
       photoBleedMargin: false,
       photoClearDots: false,
     },
@@ -214,6 +241,10 @@ export function createInitialToolState(): QrToolState {
   };
 }
 
+/**
+ * Builds a realistic populated launch-slide preset used by the header `Try Example` action
+ * (demonstrating UTM tagging, `#signup` hash preservation, gradient modules, and sample center emblem).
+ */
 export function createExampleToolState(): QrToolState {
   return {
     destinationUrl: 'https://distridash.com/demo#signup',

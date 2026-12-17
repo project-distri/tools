@@ -24,6 +24,10 @@ interface ScanStressPanelProps {
   onApplyFix: (fix: FixActionKind) => void;
 }
 
+/**
+ * Collapsible 6-axis `jsQR` stress-test readout showing ISO/IEC 18004 matrix version/EC stats,
+ * letter grade (`A`–`Risk`), one-click automated fixes, and dense-grid print sizing warnings.
+ */
 export function ScanStressPanel({
   matrix,
   report,

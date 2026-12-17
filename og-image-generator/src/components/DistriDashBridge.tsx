@@ -1,5 +1,13 @@
+/**
+ * @module DistriDashBridge
+ * @description Promotional bridge card linking social card CTR optimization to
+ * DistriDash's organic post-to-MRR attribution analytics.
+ */
 import { ArrowRight } from 'lucide-react';
 
+/**
+ * Renders an informational aside linking out to DistriDash with UTM attribution tags.
+ */
 export function DistriDashBridge() {
   return (
     <aside className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs sm:p-5 dark:border-zinc-800 dark:bg-zinc-900/60">

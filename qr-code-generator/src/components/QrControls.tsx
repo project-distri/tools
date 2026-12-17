@@ -40,6 +40,7 @@ import type {
   UtmSurfacePreset,
 } from '../types/qr';
 
+/** Active studio configuration tab (`'link'` for URL & UTMs, `'style'` for Classic/Photo QR design). */
 export type QrEditorTab = 'link' | 'style';
 
 interface QrControlsProps {
@@ -74,6 +75,10 @@ const HALFTONE_SHAPES: Array<{ id: HalftoneDotShape; label: string }> = [
   { id: 'square', label: 'Squares' },
 ];
 
+/**
+ * Left-rail tabbed editor panel controlling destination URLs, UTM tagging, Classic Vector vs
+ * Photo / Art QR styling, Reed-Solomon ECC levels, center logos, and SVG/PNG downloads.
+ */
 export function QrControls({
   activeTab,
   destinationUrl,
@@ -523,6 +528,7 @@ export function QrControls({
                     accept="image/png,image/jpeg,image/webp,image/svg+xml"
                     onChange={(e: ChangeEvent<HTMLInputElement>) => {
                       void handlePhotoFile(e.target.files?.[0]);
+                      // Clear file input value so selecting the same edited file again re-fires onChange
                       e.target.value = '';
                     }}
                     className="hidden"
@@ -657,6 +663,7 @@ export function QrControls({
                             onStyleChange({
                               ...style,
                               halftoneShape: shape.id,
+                              // Micro-dots force circular arcs; exit micro-dot mode when switching to rounded/square
                               photoClearDots: shape.id === 'dot' ? style.photoClearDots : false,
                             })
                           }
@@ -1102,6 +1109,7 @@ export function QrControls({
                 accept="image/png,image/jpeg,image/webp,image/svg+xml"
                 onChange={(e: ChangeEvent<HTMLInputElement>) => {
                   void handleLogoFile(e.target.files?.[0]);
+                  // Clear file input value so re-uploading the same filename still triggers onChange
                   e.target.value = '';
                 }}
                 className="hidden"

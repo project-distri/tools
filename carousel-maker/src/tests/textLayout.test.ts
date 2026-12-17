@@ -1,3 +1,8 @@
+/**
+ * @module tests/textLayout
+ * Unit tests for inline `**bold**` emphasis parsing, multi-span line wrapping, and adaptive
+ * typography container auto-fitting.
+ */
 import { describe, expect, it } from 'vitest';
 import {
   fitStyledTextBlock,

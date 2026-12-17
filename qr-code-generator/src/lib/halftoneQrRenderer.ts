@@ -246,6 +246,7 @@ function drawModuleSubcell(
   }
 }
 
+/** Inputs required to paint a center-probed Photo / Art QR symbol onto a Canvas 2D context. */
 export interface PhotoQrRenderInputs {
   encodedData: string;
   style: QrStyleConfig;

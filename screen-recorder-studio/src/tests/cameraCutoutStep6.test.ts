@@ -1,3 +1,8 @@
+/**
+ * @module tests/cameraCutoutStep6
+ * Unit tests for webcam segmentation mask refinement, color-guided CPU matting, foreground
+ * edge unmixing, and WGSL guided-filter / mask-composite shader structure checks.
+ */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyColorGuidedFilter,

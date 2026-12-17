@@ -1,3 +1,16 @@
+/**
+ * @module lib/logoLoader
+ * Client-Side Center Logo & Photo QR Backdrop File Validator, SVG Normalizer, and Image Decoder.
+ *
+ * Architectural Role:
+ * - Enforces MIME allowlists (`PNG`, `JPG`, `WebP`, `SVG`) and file-size ceilings (`<= 5 MB` for
+ *   center logos, `<= 12 MB` for Photo QR backdrops) completely in browser memory.
+ * - Normalizes uploaded SVGs to guarantee explicit numeric `width`/`height` attributes so HTML5
+ *   Canvas rasterization never produces blank `0×0` draws.
+ * - Downscales oversized uploaded photos (`> 1024px`) to WebP (`0.88`) so real-time halftone
+ *   Canvas blending and 6-axis verification stay responsive.
+ */
+
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -7,7 +20,12 @@ const ALLOWED_IMAGE_TYPES = new Set([
 
 const MAX_LOGO_BYTES = 5 * 1024 * 1024; // 5MB
 
+/**
+ * Generates an inline SVG data URL for the built-in sample center emblem tinted to `accentHex`.
+ * Falls back to `#4f46e5` if `accentHex` fails strict `#RGB`/`#RRGGBB` validation.
+ */
 export function createSampleCenterLogoDataUrl(accentHex: string): string {
+  // Guard against injecting arbitrary markup into the SVG template attribute
   const safeHex = /^#[0-9a-fA-F]{3,6}$/.test(accentHex) ? accentHex : '#4f46e5';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"><rect width="160" height="160" rx="36" fill="${safeHex}"/><path d="M44 98 L70 64 L94 84 L116 54" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -15,6 +33,7 @@ export function createSampleCenterLogoDataUrl(accentHex: string): string {
 
 /**
  * Ensures SVG files include explicit numeric width/height attributes for reliable Canvas export.
+ * Extracts intrinsic dimensions from `viewBox` when present, defaulting to `256×256` otherwise.
  */
 export function normalizeSvgMarkup(svgText: string): string {
   const hasWidth = /<svg\b[^>]*\bwidth\s*=/i.test(svgText);
@@ -45,6 +64,10 @@ export function normalizeSvgMarkup(svgText: string): string {
   });
 }
 
+/**
+ * Validates a user-selected center logo `File` (`PNG/JPG/WebP/SVG`, `<= 5 MB`) and converts it
+ * into a Canvas-safe Data URL, normalizing SVG dimensions when needed.
+ */
 export async function readLogoFileToDataUrl(file: File): Promise<string> {
   if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
     throw new Error('Upload a PNG, JPG, WebP, or SVG logo.');
@@ -56,6 +79,7 @@ export async function readLogoFileToDataUrl(file: File): Promise<string> {
   if (file.type === 'image/svg+xml') {
     const text = await file.text();
     const normalized = normalizeSvgMarkup(text);
+    // Encode as UTF-8 URI component rather than raw string to preserve `#` hex colors in `<image>`/`<img>`
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized)}`;
   }
 
@@ -75,6 +99,7 @@ export async function readLogoFileToDataUrl(file: File): Promise<string> {
 
 /**
  * Decodes any DataURL/URL string safely into an HTMLImageElement for HTML5 Canvas composition.
+ * Resolves to `null` (never rejects) when empty, non-browser, or decode errors occur.
  */
 export function loadImageElement(src: string): Promise<HTMLImageElement | null> {
   if (!src || typeof Image === 'undefined') {
@@ -125,6 +150,7 @@ export async function readPhotoFileToDataUrl(file: File): Promise<string> {
     return rawDataUrl;
   }
 
+  // Downscale multi-megapixel camera photos once on upload so interactive slider scrubs stay 60fps
   const scale = maxSide / Math.max(img.naturalWidth, img.naturalHeight);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));

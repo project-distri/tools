@@ -1,15 +1,29 @@
+/**
+ * @module CanvasPreview
+ * @description Live preview stage switching between the native `1200×630` HTML5 Canvas
+ * (with toggleable 56px safe-zone guides) and realistic X Post, Slack unfurl, and
+ * LinkedIn feed card mockups rendered from the same canvas snapshot.
+ */
 import { useEffect, useState, type RefObject } from 'react';
 import { Download, Eye, Globe, Sparkles } from 'lucide-react';
 import { OG_HEIGHT, OG_WIDTH, renderSocialCardToCanvas } from '../lib/canvasRenderer';
 import type { CardConfig, MetaConfig, PreviewSurface } from '../types/socialCard';
 
+/** Props accepted by {@link CanvasPreview}. */
 interface CanvasPreviewProps {
+  /** Active card styling and text configuration. */
   card: CardConfig;
+  /** Site/URL metadata displayed inside X, Slack, and LinkedIn mockups. */
   meta: MetaConfig;
+  /** Decoded custom brand logo image, or `null` when unused or loading. */
   uploadedImg: HTMLImageElement | null;
+  /** Ref attached to the mounted `1200×630` `<canvas>` element. */
   canvasRef: RefObject<HTMLCanvasElement | null>;
+  /** Callback receiving headline/subtext line-clamping flags after each draw pass. */
   onRenderInfo: (info: { headlineTruncated: boolean; subtextTruncated: boolean }) => void;
+  /** Triggered when clicking the preview toolbar `Download PNG` button. */
   onDownloadPng: () => void;
+  /** Triggered by the empty-state banner CTA to populate the DistriDash launch example. */
   onLoadExample: () => void;
 }
 
@@ -20,6 +34,7 @@ const SURFACE_TABS: Array<{ id: PreviewSurface; label: string }> = [
   { id: 'linkedin', label: 'LinkedIn' },
 ];
 
+// Parses the hostname (without `www.`) from `pageUrl`, falling back to `footerBrand` when incomplete.
 function extractDisplayDomain(pageUrl: string, fallback: string): string {
   try {
     const parsed = new URL(pageUrl.trim());
@@ -29,6 +44,10 @@ function extractDisplayDomain(pageUrl: string, fallback: string): string {
   }
 }
 
+/**
+ * Renders the right-column preview stage containing the `1200×630` Canvas and
+ * social platform card mockups (`canvas` | `x` | `slack` | `linkedin`).
+ */
 export function CanvasPreview({
   card,
   meta,
@@ -55,11 +74,13 @@ export function CanvasPreview({
     if (!ctx) return;
 
     const result = renderSocialCardToCanvas(ctx, card, uploadedImg, {
+      // Never bake safe-margin guide overlays into social mockup snapshots.
       showSafeGuides: surface === 'canvas' && showSafeGuides,
       showSampleWhenEmpty: true,
     });
     onRenderInfo(result);
 
+    // Snapshot to PNG Data URL whenever a feed mockup tab (`x`, `slack`, `linkedin`) is active.
     if (surface !== 'canvas') {
       setMockupDataUrl(canvas.toDataURL('image/png'));
     }
@@ -118,7 +139,7 @@ export function CanvasPreview({
 
       {/* Studio Backdrop Stage */}
       <div className="bg-[radial-gradient(#e4e4e7_1px,transparent_1px)] bg-[length:16px_16px] bg-zinc-50/70 p-4 sm:p-6 dark:bg-[radial-gradient(#27272a_1px,transparent_1px)] dark:bg-zinc-950/70">
-        {/* Native Canvas */}
+        {/* Native Canvas: kept mounted (hidden rather than unmounted) on feed tabs so `toDataURL` can snapshot updates live */}
         <div
           className={
             surface === 'canvas'

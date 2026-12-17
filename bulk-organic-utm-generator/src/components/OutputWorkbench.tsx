@@ -1,3 +1,10 @@
+/**
+ * @module components/OutputWorkbench
+ * @description Right-rail live output toolbar, channel group filter bar, empty-state prompts,
+ * split-button multi-format Copy All menu (`urls`, `markdown`, `tsv`), CSV export trigger,
+ * and list of interactive `LinkRow` cards.
+ */
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -19,23 +26,34 @@ import type {
 } from '../types/utm';
 import { LinkRow } from './LinkRow';
 
+/** Props accepted by `OutputWorkbench`. */
 interface OutputWorkbenchProps {
+  /** Ordered generated UTM links produced by `generateAllLinks`. */
   links: GeneratedUtmLink[];
+  /** Destination URL inspection status controlling the empty-URL prompt. */
   parsedUrl: ParsedUrlResult;
+  /** Sanitized campaign slug passed as the default filename prefix for CSV downloads. */
   sanitizedCampaign: string;
+  /** Active per-row overrides keyed by generated link `id`. */
   rowOverrides: Record<string, RowOverride>;
+  /** Transient focus ring highlight triggered by the left-rail Generate CTA. */
   highlightFlash: boolean;
   onUpdateOverride: (id: string, next: RowOverride | null) => void;
   onLoadExample: () => void;
   onSelectStarterChannels: () => void;
 }
 
+/** Labels and helper hints rendered inside the Copy All format dropdown. */
 const COPY_FORMAT_LABELS: Record<CopyFormat, { label: string; hint: string }> = {
   urls: { label: 'Plain URLs (one per line)', hint: 'Ready for notes or schedulers' },
   markdown: { label: 'Markdown List', hint: 'Ready for Notion / Linear docs' },
   tsv: { label: 'Spreadsheet TSV', hint: 'Paste directly into Google Sheets / Excel' },
 };
 
+/**
+ * Live output workbench rendering filtered generated links, Copy All format switcher,
+ * RFC-4180 CSV export, and guided empty states.
+ */
 export function OutputWorkbench({
   links,
   parsedUrl,
@@ -52,6 +70,7 @@ export function OutputWorkbench({
   const [copiedAll, setCopiedAll] = useState(false);
   const formatMenuRef = useRef<HTMLDivElement>(null);
 
+  // Dismiss the Copy All dropdown on outside pointer clicks or Escape without leaking listeners.
   useEffect(() => {
     if (!showFormatMenu) return;
 
@@ -83,6 +102,7 @@ export function OutputWorkbench({
     return Array.from(groups);
   }, [links]);
 
+  // Auto-fall back to `'all'` when the currently selected filter tab no longer has any links.
   const effectiveFilter =
     activeFilter !== 'all' && !availableGroups.includes(activeFilter) ? 'all' : activeFilter;
 

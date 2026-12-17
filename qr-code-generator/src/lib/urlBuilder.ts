@@ -1,3 +1,14 @@
+/**
+ * @module lib/urlBuilder
+ * Destination URL Validator, Protocol Auto-Prefixer & Query/Hash-Preserving UTM Tag Builder.
+ *
+ * Architectural Role:
+ * - Produces the exact canonical URL string baked into the static QR matrix (zero redirect server).
+ * - Rejects unsafe schemes (`javascript:`, `data:`, `vbscript:`, `file:`, `mailto:`, `tel:`, `blob:`)
+ *   and incomplete hostnames, auto-prefixes `http://` for local dev targets vs `https://` for public
+ *   domains, preserves non-UTM query parameters and `#hash` fragments, and strips diacritics/symbols
+ *   from UTM tags via `sanitizeUtmTag`.
+ */
 import type { UtmConfig } from '../types/qr';
 
 const DISALLOWED_SCHEMES_RE = /^(javascript|data|vbscript|file|mailto|tel|blob):/i;
@@ -11,6 +22,7 @@ const MANAGED_UTM_KEYS = new Set([
   'utm_term',
 ]);
 
+/** Structured validation and URL composition telemetry consumed by `App.tsx` and `QrControls.tsx`. */
 export interface UrlBuildResult {
   isValid: boolean;
   error: string | null;
@@ -23,6 +35,7 @@ export interface UrlBuildResult {
 
 /**
  * Normalizes a UTM field value into clean lowercase URL-safe characters.
+ * Strips combining diacritics (`NFKD`), collapses invalid characters into hyphens, and preserves `_` / `-`.
  */
 export function sanitizeUtmTag(raw: string): string {
   const trimmed = raw.trim();
@@ -40,7 +53,8 @@ export function sanitizeUtmTag(raw: string): string {
 
 /**
  * Validates and constructs the static destination URL encoded inside the QR matrix.
- * Preserves existing non-managed query parameters and trailing #hash anchors.
+ * Preserves existing non-managed query parameters and trailing `#hash` anchors; when `utm.enabled`
+ * is `true`, replaces any stale `utm_*` keys cleanly with sanitized studio values.
  */
 export function buildQrTargetUrl(rawUrl: string, utm: UtmConfig): UrlBuildResult {
   const trimmed = rawUrl.trim();
@@ -73,6 +87,7 @@ export function buildQrTargetUrl(rawUrl: string, utm: UtmConfig): UrlBuildResult
   let hasAutoProtocol = false;
 
   if (!hasExplicitScheme) {
+    // Use plain HTTP for local loopbacks so developers testing local servers don't get broken TLS scans
     const proto = LOCALHOST_HOST_RE.test(trimmed) ? 'http://' : 'https://';
     candidate = `${proto}${trimmed}`;
     hasAutoProtocol = true;
@@ -107,6 +122,7 @@ export function buildQrTargetUrl(rawUrl: string, utm: UtmConfig): UrlBuildResult
 
   const host = parsed.hostname;
   const isLocal = host === 'localhost' || host === '127.0.0.1' || host.startsWith('[');
+  // Require at least one dot on non-local hosts so bare partial words don't trigger premature QR updates
   if (!host || (!isLocal && !host.includes('.'))) {
     return {
       isValid: false,
@@ -123,6 +139,7 @@ export function buildQrTargetUrl(rawUrl: string, utm: UtmConfig): UrlBuildResult
   const preservedQueryKeys: string[] = [];
 
   for (const [key, value] of parsed.searchParams.entries()) {
+    // Only strip stale utm_* params when UTM builder is active; keep user's original URL intact otherwise
     if (utm.enabled && MANAGED_UTM_KEYS.has(key.toLowerCase())) {
       continue;
     }

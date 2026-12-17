@@ -41,6 +41,10 @@ const CONTEXT_TABS: Array<{ id: PreviewContext; label: string }> = [
   { id: 'flyer', label: 'Print Card' },
 ];
 
+/**
+ * Right-column live preview stage rendering Classic Vector SVGs or HiDPI Photo QR canvases
+ * across `QR Code`, `Slide Deck`, and `Print Card` mockups alongside the 6-axis verifier.
+ */
 export function QrPreviewStage({
   encodedUrl,
   hasCustomUrl,
@@ -83,6 +87,7 @@ export function QrPreviewStage({
     if (isPhoto) {
       const canvas = photoCanvasRef.current;
       if (!canvas) return;
+      // Cap devicePixelRatio at 2x so Retina previews stay crisp without excessive canvas memory churn
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const targetPx = Math.round(renderSize * dpr);
       if (canvas.width !== targetPx || canvas.height !== targetPx) {
@@ -106,6 +111,7 @@ export function QrPreviewStage({
 
     const container = qrContainerRef.current;
     if (!container) return;
+    // qr-code-styling appends a fresh SVG node on each call, so clear prior nodes first
     container.innerHTML = '';
     const options = buildQrStylingOptions(displayData, style, renderSize, 'svg');
     const instance = new QRCodeStyling(options);

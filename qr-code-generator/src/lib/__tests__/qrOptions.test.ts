@@ -1,3 +1,7 @@
+/**
+ * @module __tests__/qrOptions
+ * Unit tests for `buildQrStylingOptions` center-logo error correction boosting and gradient mapping.
+ */
 import { describe, expect, it } from 'vitest';
 import { createInitialToolState } from '../../data/presets';
 import { buildQrStylingOptions } from '../qrOptions';

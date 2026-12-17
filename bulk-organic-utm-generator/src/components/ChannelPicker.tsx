@@ -1,3 +1,10 @@
+/**
+ * @module components/ChannelPicker
+ * @description Step 2 channel selection panel supporting preset toggle chips, group-level
+ * All/Clear bulk actions, bulk subreddit parsing, custom X placements, arbitrary custom
+ * UTM rows, and a 1-click Generate scroll/focus trigger.
+ */
+
 import { useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2, Zap } from 'lucide-react';
 import { CHANNEL_PRESETS, GROUP_META } from '../data/channels';
@@ -10,13 +17,21 @@ import type {
   SanitizeOptions,
 } from '../types/utm';
 
+/** Props accepted by `ChannelPicker`. */
 interface ChannelPickerProps {
+  /** Active preset IDs from `CHANNEL_PRESETS`. */
   selectedPresetIds: string[];
+  /** Custom subreddits added by the user. */
   customSubreddits: CustomSubreddit[];
+  /** Custom X placements added by the user. */
   customXPlacements: CustomXPlacement[];
+  /** Arbitrary custom channel rows added under "More Organic & Custom Channels". */
   customRows: CustomChannelRow[];
+  /** Active sanitization options (used when slugifying custom X placements). */
   options: SanitizeOptions;
+  /** Total link rows currently emitted by `generateAllLinks`. */
   totalGeneratedCount: number;
+  /** Whether the destination URL passes `inspectDestinationUrl` validation. */
   isUrlValid: boolean;
   onTogglePreset: (id: string) => void;
   onSetGroupSelection: (group: Exclude<ChannelGroupId, 'custom'>, selectAll: boolean) => void;
@@ -36,6 +51,10 @@ interface ChannelPickerProps {
   onClearAllChannels: () => void;
 }
 
+/**
+ * Step 2 panel for selecting organic distribution presets and adding custom subreddits,
+ * X placements, or custom UTM channel rows.
+ */
 export function ChannelPicker({
   selectedPresetIds,
   customSubreddits,
@@ -240,6 +259,8 @@ export function ChannelPicker({
                 if (subFeedback) setSubFeedback(null);
               }}
               onPaste={(e) => {
+                // Single-line `<input>` collapses pasted newlines in browsers; convert newline-separated
+                // subreddit lists into comma-delimited entries before `parseSubredditTokens` runs on submit.
                 const pasted = e.clipboardData.getData('text');
                 if (/[\r\n]/.test(pasted)) {
                   e.preventDefault();

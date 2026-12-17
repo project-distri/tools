@@ -1,16 +1,34 @@
+/**
+ * @module metaTags
+ * @description Open Graph, X (`summary_large_image`), and Next.js App Router `Metadata`
+ * validation and code generation helpers with strict attribute/string escaping.
+ */
 import type { CardConfig, MetaConfig } from '../types/socialCard';
 
+/** Recommended headline budget before X and Google SERP titles begin truncating. */
 export const RECOMMENDED_TITLE_LENGTH = 60;
+
+/** Recommended meta description budget before feed unfurls clamp copy. */
 export const RECOMMENDED_DESC_LENGTH = 155;
 
+/** Computed metadata values and crawler-readiness warnings produced by {@link inspectMetaTags}. */
 export interface MetaValidationResult {
+  /** Human-readable warnings for relative URLs, localhost links, or oversized title/description copy. */
   warnings: string[];
+  /** Creator handle guaranteed to begin with `@`, or `''` when unset. */
   normalizedHandle: string;
+  /** Trimmed card headline or `'Your Page Title'` fallback. */
   effectiveTitle: string;
+  /** Trimmed card description copy (may be empty). */
   effectiveDescription: string;
+  /** Accessible `og:image:alt` text falling back to `effectiveTitle`. */
   effectiveAlt: string;
 }
 
+/**
+ * Escapes HTML special characters (`&`, `"`, `<`, `>`) for safe double-quoted
+ * HTML attribute and `<title>` interpolation.
+ */
 export function escapeHtmlAttr(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -19,10 +37,14 @@ export function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
+// Escapes backslashes and single quotes for single-quoted TypeScript string literals.
 function escapeTsString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+/**
+ * Normalizes an X / Twitter handle so non-empty values always start with `@`.
+ */
 export function normalizeTwitterHandle(handle: string): string {
   const trimmed = handle.trim();
   if (!trimmed) {
@@ -32,7 +54,8 @@ export function normalizeTwitterHandle(handle: string): string {
 }
 
 /**
- * Validates Open Graph & X Card metadata against crawler requirements.
+ * Validates Open Graph & X Card metadata against common social crawler pitfalls
+ * (relative `og:image` paths, localhost URLs, and character-length truncation).
  */
 export function inspectMetaTags(card: CardConfig, meta: MetaConfig): MetaValidationResult {
   const warnings: string[] = [];
@@ -77,7 +100,9 @@ export function inspectMetaTags(card: CardConfig, meta: MetaConfig): MetaValidat
 }
 
 /**
- * Generates ready-to-paste HTML <head> Open Graph & X Card meta tags.
+ * Generates ready-to-paste HTML `<head>` Open Graph (`1200×630`) and X `summary_large_image` tags.
+ * Description tags are omitted when `card.subtext` is blank, and `twitter:creator` is included
+ * only when a handle is provided.
  */
 export function generateHtmlMetaTags(card: CardConfig, meta: MetaConfig): string {
   const { normalizedHandle, effectiveTitle, effectiveDescription, effectiveAlt } = inspectMetaTags(
@@ -122,7 +147,8 @@ export function generateHtmlMetaTags(card: CardConfig, meta: MetaConfig): string
 }
 
 /**
- * Generates ready-to-paste Next.js App Router metadata object (layout.tsx / page.tsx).
+ * Generates a ready-to-paste Next.js App Router `Metadata` export (`layout.tsx` / `page.tsx`)
+ * matching the same escaped fallback rules as {@link generateHtmlMetaTags}.
  */
 export function generateNextJsMetadata(card: CardConfig, meta: MetaConfig): string {
   const { normalizedHandle, effectiveTitle, effectiveDescription, effectiveAlt } = inspectMetaTags(

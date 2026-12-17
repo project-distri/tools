@@ -1,3 +1,10 @@
+/**
+ * @module components/UrlCampaignCard
+ * @description Step 1 configuration card handling destination URL entry with live query/hash
+ * inspection badges, GA4-sanitized `utm_campaign` / `utm_term` inputs, and collapsible
+ * Advanced Formatting Options.
+ */
+
 import { useState, type RefObject } from 'react';
 import {
   AlertTriangle,
@@ -12,12 +19,19 @@ import {
 import { GA4_MAX_PARAM_LENGTH, sanitizeUtmValue } from '../lib/sanitize';
 import type { ParsedUrlResult, SanitizeOptions } from '../types/utm';
 
+/** Props accepted by `UrlCampaignCard`. */
 interface UrlCampaignCardProps {
+  /** Controlled raw destination URL string. */
   destinationUrl: string;
+  /** Controlled raw campaign input prior to sanitization. */
   campaign: string;
+  /** Controlled optional default `utm_term` applied to rows without row-level overrides. */
   globalTerm: string;
+  /** Global sanitization, source/medium, collision policy, and variant expansion options. */
   options: SanitizeOptions;
+  /** Live inspection metadata produced by `inspectDestinationUrl`. */
   parsedUrl: ParsedUrlResult;
+  /** Ref attached to the destination URL input so "Generate" can focus invalid/empty URLs. */
   urlInputRef: RefObject<HTMLInputElement | null>;
   onDestinationUrlChange: (value: string) => void;
   onCampaignChange: (value: string) => void;
@@ -25,6 +39,10 @@ interface UrlCampaignCardProps {
   onOptionsChange: (next: SanitizeOptions) => void;
 }
 
+/**
+ * Step 1 input panel for configuring the destination URL, global `utm_campaign` / `utm_term`,
+ * and advanced formatting/collision behavior.
+ */
 export function UrlCampaignCard({
   destinationUrl,
   campaign,
@@ -39,6 +57,7 @@ export function UrlCampaignCard({
 }: UrlCampaignCardProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
+  // Mirror `generateAllLinks` sanitization locally for immediate field-level preview and >100 char warning.
   const sanitizedCampaign = sanitizeUtmValue(campaign, {
     separator: options.separator,
     lowercase: options.lowercase,

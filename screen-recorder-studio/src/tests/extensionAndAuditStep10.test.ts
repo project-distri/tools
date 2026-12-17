@@ -1,3 +1,8 @@
+/**
+ * @module tests/extensionAndAuditStep10
+ * Unit tests validating MV3 companion extension origin allowlists, cursor/DOM mask bridge
+ * parsing, and offline bundle / E2E asset presence checks.
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

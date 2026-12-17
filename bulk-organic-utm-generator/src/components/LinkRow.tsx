@@ -1,15 +1,30 @@
+/**
+ * @module components/LinkRow
+ * @description Single generated UTM link card displaying group badge, UTM breakdown chips,
+ * syntax-tinted clickable URL preview (`originAndPath`, `preservedQuery`, `utmQuery`, `hash`),
+ * GA4 length warnings, and inline `utm_content` / `utm_term` override controls.
+ */
+
 import { useState } from 'react';
 import { AlertTriangle, Check, Copy, ExternalLink, Pencil, RotateCcw } from 'lucide-react';
 import { GROUP_META } from '../data/channels';
 import { copyTextToClipboard } from '../lib/export';
 import type { GeneratedUtmLink, RowOverride } from '../types/utm';
 
+/** Props accepted by `LinkRow`. */
 interface LinkRowProps {
+  /** Resolved UTM link row to display. */
   link: GeneratedUtmLink;
+  /** Optional raw override object stored for `link.id` (preserves un-sanitized cursor text while typing). */
   override?: RowOverride;
+  /** Updates or clears (`null`) the row-level parameter override. */
   onUpdateOverride: (id: string, next: RowOverride | null) => void;
 }
 
+/**
+ * Interactive result card for one generated UTM link with click-to-copy URL box,
+ * external test link, GA4 parameter warnings, and inline override editor.
+ */
 export function LinkRow({ link, override, onUpdateOverride }: LinkRowProps) {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -161,6 +176,7 @@ export function LinkRow({ link, override, onUpdateOverride }: LinkRowProps) {
               id={`override-content-${link.id}`}
               name="overrideUtmContent"
               type="text"
+              // Bind inputs to raw `override` values while editing so trailing spaces/punctuation remain editable until sanitized in the generated URL.
               value={override?.utmContent ?? link.utmContent}
               onChange={(e) =>
                 onUpdateOverride(link.id, {

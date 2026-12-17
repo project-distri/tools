@@ -1,5 +1,14 @@
+/**
+ * @module components/DistriDashBridge
+ * @description Promotional bridge card linking from the free UTM generator to DistriDash attribution.
+ */
+
 import { ArrowRight } from 'lucide-react';
 
+/**
+ * Secondary callout card beneath the output workbench explaining how DistriDash extends
+ * UTM click tracking to user signups and revenue attribution.
+ */
 export function DistriDashBridge() {
   return (
     <aside className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs sm:p-5 dark:border-zinc-800 dark:bg-zinc-900/60">

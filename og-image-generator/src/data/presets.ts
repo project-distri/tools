@@ -1,5 +1,11 @@
+/**
+ * @module presets
+ * @description Built-in template definitions, 8 curated color palettes, and factory
+ * functions for blank initial state and realistic example card state.
+ */
 import type { CardTemplate, ColorPalettePreset, SocialCardToolState } from '../types/socialCard';
 
+/** Metadata for the 5 canvas layout templates rendered in the Style tab selector. */
 export const TEMPLATE_OPTIONS: Array<{ id: CardTemplate; name: string; hint: string }> = [
   { id: 'minimal', name: 'Minimal', hint: 'Clean hero' },
   { id: 'split', name: 'Split', hint: 'Two-column' },
@@ -8,6 +14,7 @@ export const TEMPLATE_OPTIONS: Array<{ id: CardTemplate; name: string; hint: str
   { id: 'editorial', name: 'Editorial', hint: 'Centered' },
 ];
 
+/** Eight curated dark and light color themes tuned for legible headline contrast. */
 export const COLOR_PALETTES: ColorPalettePreset[] = [
   {
     id: 'midnight-indigo',
@@ -83,6 +90,11 @@ export const COLOR_PALETTES: ColorPalettePreset[] = [
   },
 ];
 
+/**
+ * Creates a clean default tool state with empty text inputs.
+ * Empty copy lets the canvas show non-intrusive placeholder text without
+ * polluting form inputs or generated meta tags before the user types.
+ */
 export function createInitialToolState(): SocialCardToolState {
   return {
     card: {
@@ -115,6 +127,10 @@ export function createInitialToolState(): SocialCardToolState {
   };
 }
 
+/**
+ * Creates a pre-populated DistriDash launch card example for one-click exploration
+ * of the `split` template, grid pattern, and full meta tag output.
+ */
 export function createExampleToolState(): SocialCardToolState {
   return {
     card: {

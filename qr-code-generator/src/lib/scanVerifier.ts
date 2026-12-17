@@ -20,6 +20,7 @@ import type { QrStyleConfig } from '../types/qr';
 import { evaluateQrScannability } from './contrast';
 import type { QrMatrixSnapshot } from './matrixAnalyzer';
 
+/** Identifier for each of the 6 verification axes executed by `runScanStressVerification`. */
 export type StressAxisId =
   | 'clean-distance'
   | 'optics-blur'
@@ -28,6 +29,7 @@ export type StressAxisId =
   | 'oblique-tilt'
   | 'structural-margin';
 
+/** Machine-actionable remediation identifier applied by `App.tsx` when the user clicks a Quick Fix pill. */
 export type FixActionKind =
   | 'boost-contrast'
   | 'restore-margin'
@@ -35,11 +37,13 @@ export type FixActionKind =
   | 'boost-ec-high'
   | 'sharpen-halftone';
 
+/** Actionable one-click remediation button surfaced by `ScanStressPanel` when score headroom drops. */
 export interface VerificationFixAction {
   id: FixActionKind;
   label: string;
 }
 
+/** Per-axis pass/fail telemetry and earned score contribution. */
 export interface StressAxisResult {
   id: StressAxisId;
   label: string;
@@ -49,6 +53,7 @@ export interface StressAxisResult {
   earned: number;
 }
 
+/** Aggregate 0–100 scanability stress report produced by `runScanStressVerification`. */
 export interface ScanStressReport {
   score: number;
   grade: 'A' | 'B' | 'C' | 'Risk';

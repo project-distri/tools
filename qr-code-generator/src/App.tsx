@@ -43,6 +43,10 @@ import {
 import { buildQrTargetUrl } from './lib/urlBuilder';
 import type { QrToolState, ThemeMode } from './types/qr';
 
+/**
+ * Root studio component orchestrating URL/UTM resolution, ISO matrix inspection, async
+ * photo/logo decoding, debounced 6-axis verification, and framed or standalone exports.
+ */
 export function App() {
   const [state, setState] = useState<QrToolState>(() => loadInitialToolState());
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
@@ -71,6 +75,7 @@ export function App() {
     saveTheme(theme);
   }, [theme]);
 
+  // Debounce localStorage + URL #s= hash writes so rapid typing/sliders don't thrash history.replaceState
   useEffect(() => {
     const timer = window.setTimeout(() => {
       persistToolState(state);
@@ -136,12 +141,13 @@ export function App() {
     [targetData, resolvedEc]
   );
 
-  // Debounced closed-loop 6-axis jsQR verification after style/URL settles
+  // Debounced closed-loop 6-axis jsQR verification after style/URL settles (240ms keeps slider drags fluid)
   useEffect(() => {
     let cancelled = false;
     setIsVerifying(true);
     const timer = window.setTimeout(async () => {
       try {
+        // Verify at 512px before downsampling inside scanVerifier so fine halftone dots rasterize accurately
         const sizePx = 512;
         const rgba = await renderQrToRgbaForVerification(
           targetData,

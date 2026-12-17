@@ -1,3 +1,8 @@
+/**
+ * @module tests/shellStore
+ * Unit tests covering `?embed=1` mode detection, `useShellStore` tab/modal transitions,
+ * and DistriDash brand attribution invariants.
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

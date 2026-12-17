@@ -1,3 +1,10 @@
+/**
+ * @module lib/urlBuilder
+ * @description Destination URL validation via native `URL`, non-UTM query and `#hash`
+ * preservation, `existingUtmPolicy` resolution, and bulk link generation across presets,
+ * custom subreddits, custom X placements, and custom rows.
+ */
+
 import { CHANNEL_PRESETS, GROUP_META } from '../data/channels';
 import type {
   ChannelGroupId,
@@ -10,9 +17,12 @@ import type {
 } from '../types/utm';
 import { GA4_MAX_PARAM_LENGTH, sanitizeUtmValue } from './sanitize';
 
+// Reject non-web/executable schemes before auto-prefixing `https://` so inputs like `javascript:alert(1)` fail safely.
 const DISALLOWED_SCHEMES_RE = /^(javascript|data|vbscript|file|mailto|tel|blob):/i;
 const EXPLICIT_SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//;
+// Bare local development hosts default to `http://` instead of `https://` when no scheme is supplied.
 const LOCALHOST_HOST_RE = /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i;
+// Only the 5 canonical UTM parameters are managed/replaced; auxiliary tags such as `utm_id` are preserved verbatim.
 const MANAGED_UTM_KEYS = new Set([
   'utm_source',
   'utm_medium',
@@ -21,12 +31,16 @@ const MANAGED_UTM_KEYS = new Set([
   'utm_term',
 ]);
 
+/** Case-insensitively checks whether a query parameter belongs to the 5 managed UTM tags. */
 function isManagedUtmKey(key: string): boolean {
   return MANAGED_UTM_KEYS.has(key.toLowerCase());
 }
 
 /**
  * Parses and validates a founder's destination URL while preserving query params and hash fragments.
+ *
+ * @param rawUrl - Raw destination string typed or pasted by the user.
+ * @returns Structured inspection metadata including validation errors, normalized URL, and detected query/hash parts.
  */
 export function inspectDestinationUrl(rawUrl: string): ParsedUrlResult {
   const trimmed = rawUrl.trim();
@@ -96,6 +110,8 @@ export function inspectDestinationUrl(rawUrl: string): ParsedUrlResult {
     };
   }
 
+  // Require a dot in public hostnames so bare single words (e.g., "distridash") fail early,
+  // while permitting dotless local hosts (`localhost`, `127.0.0.1`, bracketed IPv6).
   const host = parsed.hostname;
   const isLocal = host === 'localhost' || host === '127.0.0.1' || host.startsWith('[');
   if (!host || (!isLocal && !host.includes('.'))) {
@@ -138,6 +154,11 @@ export function inspectDestinationUrl(rawUrl: string): ParsedUrlResult {
 
 /**
  * Builds a single UTM-tagged URL while preserving non-UTM query parameters and the trailing #hash.
+ *
+ * @param parsed - Validated URL inspection result from `inspectDestinationUrl`.
+ * @param utm - Sanitized UTM values proposed for this channel row.
+ * @param policy - Collision strategy (`'overwrite'` replaces existing managed keys; `'preserve'` keeps them).
+ * @returns Full `rawUrl`, syntax-highlightable `segments`, and final `effectiveUtm` values.
  */
 export function buildUtmUrl(
   parsed: ParsedUrlResult,
@@ -151,6 +172,7 @@ export function buildUtmUrl(
   const preservedEntries: Array<[string, string]> = [];
   const existingUtmMap = new Map<string, string>();
 
+  // Partition existing query params into preserved non-UTM pairs vs managed `utm_*` collisions.
   for (const [key, value] of url.searchParams.entries()) {
     if (isManagedUtmKey(key)) {
       if (policy === 'preserve' && !existingUtmMap.has(key.toLowerCase())) {
@@ -161,6 +183,7 @@ export function buildUtmUrl(
     }
   }
 
+  // Serialize preserved and UTM query strings separately so UI segment coloring matches `rawUrl` byte-for-byte.
   const preservedParams = new URLSearchParams();
   for (const [key, value] of preservedEntries) {
     preservedParams.append(key, value);
@@ -197,6 +220,7 @@ export function buildUtmUrl(
   if (effectiveTerm) utmParams.set('utm_term', effectiveTerm);
 
   const utmStr = utmParams.toString();
+  // Prefix UTM parameters with `&` when preserved query parameters already opened `?`, otherwise `?`.
   const utmPrefix = preservedQuery ? '&' : '?';
   const utmQuery = utmStr ? `${utmPrefix}${utmStr}` : '';
 
@@ -220,6 +244,7 @@ export function buildUtmUrl(
   };
 }
 
+/** Normalized intermediate channel candidate prior to override resolution and URL assembly. */
 interface CandidateChannelItem {
   id: string;
   group: ChannelGroupId;
@@ -232,6 +257,10 @@ interface CandidateChannelItem {
 
 /**
  * Generates the ordered, deduplicated list of standardized organic UTM links for the current state.
+ *
+ * @param state - Full serializable `ToolState` from the UI.
+ * @param parsedUrl - Result of `inspectDestinationUrl(state.destinationUrl)`.
+ * @returns Ordered `GeneratedUtmLink` list (empty when `parsedUrl.isValid` is `false`).
  */
 export function generateAllLinks(state: ToolState, parsedUrl: ParsedUrlResult): GeneratedUtmLink[] {
   if (!parsedUrl.isValid) {
@@ -375,6 +404,7 @@ export function generateAllLinks(state: ToolState, parsedUrl: ParsedUrlResult): 
 
   return candidates.map((item) => {
     const override = state.rowOverrides[item.id];
+    // Check `!== undefined` rather than truthiness so an explicit empty override clears a default/global tag.
     const hasContentOverride = override?.utmContent !== undefined;
     const hasTermOverride = override?.utmTerm !== undefined;
 
@@ -402,6 +432,7 @@ export function generateAllLinks(state: ToolState, parsedUrl: ParsedUrlResult): 
       state.options.existingUtmPolicy
     );
 
+    // Warn on the final post-policy `effectiveUtm` values (which may come from preserved URL params).
     const warnings: string[] = [];
     const paramChecks: Array<[string, string]> = [
       ['utm_source', effectiveUtm.utmSource],

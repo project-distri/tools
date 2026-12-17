@@ -1,3 +1,8 @@
+/**
+ * @module tests/platformsAndStore
+ * Unit tests for 2026 platform dimensions/safe zones, PDF size budgets, UTM CTA URL generation,
+ * `?preset=` spoke booting, and undoable Zustand deck state transitions.
+ */
 import { describe, expect, it } from 'vitest';
 import { estimatePdfSizeMb } from '../engine/exporter';
 import { buildTrackedCtaUrl, formatDisplayCtaUrl, generateQrMatrix } from '../engine/qrHelper';

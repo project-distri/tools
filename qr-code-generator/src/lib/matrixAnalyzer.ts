@@ -26,6 +26,7 @@ export type MatrixDensityTier = 'crisp' | 'balanced' | 'dense';
 /** Sacred cell classification mirroring ISO/IEC 18004 structural anatomy. */
 export type ModuleRole = 'finder' | 'separator' | 'timing' | 'alignment' | 'format' | 'data';
 
+/** Complete structural, capacity, and print-sizing snapshot of an ISO/IEC 18004 QR matrix. */
 export interface QrMatrixSnapshot {
   version: number;
   moduleCount: number;

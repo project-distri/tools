@@ -1,3 +1,8 @@
+/**
+ * @module tests/storageSpoolAndOpfs
+ * Unit tests covering OPFS reference-counted stream storage, crash-spool lifecycle,
+ * and project deletion cleanup.
+ */
 import { describe, expect, it } from "vitest";
 import { createEmptyProject } from "../schema/project";
 import {

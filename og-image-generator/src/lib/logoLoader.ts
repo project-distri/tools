@@ -1,3 +1,9 @@
+/**
+ * @module logoLoader
+ * @description Client-side brand logo ingestion, SVG intrinsic-dimension normalization,
+ * and taint-free Data URL decoding for HTML5 Canvas rendering.
+ */
+
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -5,11 +11,15 @@ const ALLOWED_IMAGE_TYPES = new Set([
   'image/svg+xml',
 ]);
 
+// Caps decoded uploads to keep FileReader memory and localStorage persistence bounded.
 const MAX_LOGO_BYTES = 5 * 1024 * 1024; // 5MB
 
 /**
- * Ensures uploaded SVG markup includes explicit numeric width/height attributes
- * so HTML5 Canvas drawImage() never renders 0x0 in any browser.
+ * Ensures uploaded SVG markup includes explicit numeric `width` and `height` attributes
+ * on the root `<svg>` element so `CanvasRenderingContext2D.drawImage()` never reads
+ * `naturalWidth === 0` or draws `0×0` in Chromium/Firefox.
+ *
+ * Infers dimensions from a 4-part `viewBox` when available and falls back to `256×256`.
  */
 export function normalizeSvgMarkup(svgText: string): string {
   const hasWidth = /<svg\b[^>]*\bwidth\s*=/i.test(svgText);
@@ -41,7 +51,13 @@ export function normalizeSvgMarkup(svgText: string): string {
 }
 
 /**
- * Reads a user-selected image file completely client-side into a safe Data URL.
+ * Reads a user-selected image `File` completely client-side into a self-contained Data URL.
+ *
+ * SVGs are normalized and serialized as UTF-8 `data:image/svg+xml;charset=utf-8,...` rather
+ * than `blob:` URLs so the logo remains serializable across sessions and keeps the HTML5
+ * Canvas origin-clean (avoiding `SecurityError` on `toDataURL()` / `toBlob()`).
+ *
+ * @throws {Error} When the MIME type is unsupported or the file exceeds `5 MB`.
  */
 export async function readLogoFileToDataUrl(file: File): Promise<string> {
   if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
@@ -72,7 +88,7 @@ export async function readLogoFileToDataUrl(file: File): Promise<string> {
 }
 
 /**
- * Loads an HTMLImageElement from a data URL for Canvas drawing.
+ * Decodes a Data URL into an `HTMLImageElement` ready for synchronous Canvas drawing.
  */
 export function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {

@@ -1,3 +1,9 @@
+/**
+ * @module App
+ * @description Root application shell orchestrating persisted `ToolState`, theme synchronization,
+ * derived URL inspection/link generation, bookmark link sharing, and two-column configuration/output layout.
+ */
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChannelPicker } from './components/ChannelPicker';
 import { DistriDashBridge } from './components/DistriDashBridge';
@@ -33,6 +39,11 @@ import type {
   ToolState,
 } from './types/utm';
 
+/**
+ * Root React component for the Bulk Organic UTM Generator.
+ * Coordinates client-side state hydration, debounced persistence (`localStorage` + `#s=` hash),
+ * embed iframe resize/theme hooks, and channel selection handlers.
+ */
 export function App() {
   const [state, setState] = useState<ToolState>(() => loadInitialToolState().state);
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
@@ -44,6 +55,7 @@ export function App() {
   const urlInputRef = useRef<HTMLInputElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
 
+  // Sync theme updates and container height changes when hosted inside the DistriDash embed iframe.
   useEffect(() => subscribeToParentTheme(setTheme), []);
   useEffect(() => observeEmbedHeight(shellRef.current), []);
 
@@ -57,6 +69,7 @@ export function App() {
     saveTheme(theme);
   }, [theme]);
 
+  // Debounce serialization (150 ms) to avoid synchronous Base64URL + replaceState work on every keystroke.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       persistToolState(state);
@@ -122,6 +135,7 @@ export function App() {
   };
 
   const handleAddCustomSubreddits = (tokens: Array<{ slug: string; display: string }>) => {
+    // Activate matching curated Reddit presets instead of creating duplicate custom subreddit chips.
     const presetSubMap = new Map(
       CHANNEL_PRESETS.filter((p) => p.group === 'reddit').map((p) => [
         p.utmContent.replace(/^r_/, ''),
@@ -264,6 +278,7 @@ export function App() {
     setState((prev) => {
       const updated = { ...prev.rowOverrides };
       if (next === null) {
+        // Removing the key restores fallback behavior (preset/global term & default content).
         delete updated[id];
       } else {
         updated[id] = next;
@@ -295,6 +310,7 @@ export function App() {
 
   const handleCopyBookmark = async () => {
     const hash = encodeStateToHash(state);
+    // In embed mode, resolve the parent page URL so shared bookmarks point to the host route rather than `/embed/...`.
     const fullBookmarkUrl = `${getEmbedBookmarkBaseUrl()}${hash}`;
     const ok = await copyTextToClipboard(fullBookmarkUrl);
     if (ok) {
@@ -304,6 +320,7 @@ export function App() {
   };
 
   const handleGenerateClick = () => {
+    // Steer the user straight to the URL input when validation fails; otherwise scroll to and flash the live output.
     if (!parsedUrl.isValid) {
       urlInputRef.current?.focus();
       urlInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });

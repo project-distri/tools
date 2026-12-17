@@ -1,5 +1,13 @@
+/**
+ * @module components/DistriDashBridge
+ * Attribution Bridge Card linking static offline QR workflows to DistriDash click-to-MRR tracking.
+ */
 import { ArrowRight } from 'lucide-react';
 
+/**
+ * Renders the bottom-right bridge banner explaining how static QR codes can pair with
+ * DistriDash attribution links when teams want scan-to-Stripe conversion visibility.
+ */
 export function DistriDashBridge() {
   return (
     <aside className="rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-xs sm:p-5 dark:border-zinc-800 dark:bg-zinc-900/60">

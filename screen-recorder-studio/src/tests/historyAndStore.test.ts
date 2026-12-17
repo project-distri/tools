@@ -1,3 +1,8 @@
+/**
+ * @module tests/historyAndStore
+ * Unit tests verifying the 3,000-entry structural-sharing undo/redo stack, drag coalescing,
+ * and `useProjectStore` state mutations.
+ */
 import { beforeEach, describe, expect, it } from "vitest";
 import { createEmptyProject } from "../schema/project";
 import {

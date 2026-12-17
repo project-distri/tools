@@ -1,3 +1,9 @@
+/**
+ * @module lib/__tests__/export.test
+ * @description Unit tests covering RFC-4180 CSV escaping, formula-injection neutralization,
+ * CSV table serialization, and bulk clipboard formatting (`urls`, `markdown`, `tsv`).
+ */
+
 import { describe, expect, it } from 'vitest';
 import type { GeneratedUtmLink } from '../../types/utm';
 import { buildCsvContent, escapeCsvCell, formatCopyAll } from '../export';

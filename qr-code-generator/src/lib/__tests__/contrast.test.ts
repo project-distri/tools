@@ -1,3 +1,7 @@
+/**
+ * @module __tests__/contrast
+ * Unit tests for `evaluateQrScannability` contrast ratio validation and polarity inversion detection.
+ */
 import { describe, expect, it } from 'vitest';
 import { evaluateQrScannability } from '../contrast';
 

@@ -1,3 +1,9 @@
+/**
+ * @module lib/__tests__/sanitize.test
+ * @description Unit tests covering GA4 parameter sanitization, bulk subreddit token parsing,
+ * custom X placement slugification, and 100-character length checks.
+ */
+
 import { describe, expect, it } from 'vitest';
 import {
   isGa4LengthSafe,

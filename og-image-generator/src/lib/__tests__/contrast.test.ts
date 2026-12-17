@@ -1,3 +1,8 @@
+/**
+ * @module contrast.test
+ * @description Unit tests verifying hex RGB parsing, WCAG 2.1 contrast ratios,
+ * two-stop gradient readability evaluation, and dark/light background detection.
+ */
 import { describe, expect, it } from 'vitest';
 import { evaluateCardContrast, getContrastRatio, isDarkColor, parseHexRgb } from '../contrast';
 

@@ -1,3 +1,8 @@
+/**
+ * @module tests/compositorStep5
+ * Unit tests verifying 3x3 inverse projective mask homographies, CSS gradient stop parsing,
+ * stage dimension resolution, and adaptive compositor layer filtering gates.
+ */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   computeProjectedFootageQuad,

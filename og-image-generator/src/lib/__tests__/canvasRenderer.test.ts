@@ -1,3 +1,8 @@
+/**
+ * @module canvasRenderer.test
+ * @description Unit tests verifying `wrapTextLines` newline handling, character splitting
+ * on oversized tokens, `maxLines` ellipsis clamping, and blank input handling.
+ */
 import { describe, expect, it } from 'vitest';
 import { wrapTextLines } from '../canvasRenderer';
 

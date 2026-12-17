@@ -1,3 +1,7 @@
+/**
+ * @module __tests__/logoLoader
+ * Unit tests for `normalizeSvgMarkup` dimension extraction from `viewBox` attributes.
+ */
 import { describe, expect, it } from 'vitest';
 import { normalizeSvgMarkup } from '../logoLoader';
 

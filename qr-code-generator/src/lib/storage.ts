@@ -1,3 +1,15 @@
+/**
+ * @module lib/storage
+ * URL `#s=` Bookmark Codec, LocalStorage Draft Persistence & Embed-Aware Theme Resolution.
+ *
+ * Architectural Role:
+ * - Hydrates initial `QrToolState` in strict precedence order:
+ *   1. `#s=<base64url>` hash bookmark (from current window or same-origin embed parent)
+ *   2. `localStorage` draft (`distridash_static_qr_state_v1`)
+ *   3. Clean cold-start defaults (`createInitialToolState()`)
+ * - Merges persisted fields onto `createInitialToolState()` via `hydrateState` so legacy saved
+ *   drafts pick up newly added fields (e.g. `photoBleedMargin`, `photoClearDots`, `cardCopy`) safely.
+ */
 import { createInitialToolState } from '../data/presets';
 import type { QrToolState, ThemeMode } from '../types/qr';
 import { getInitialEmbedTheme, getInitialHashFromContext } from '../../../shared/embed';
@@ -7,6 +19,7 @@ const THEME_STORAGE_KEY = 'distridash_static_qr_theme_v1';
 const HASH_PREFIX = '#s=';
 const DEFAULT_STATE_JSON = JSON.stringify(createInitialToolState());
 
+/** Encodes arbitrary UTF-8 strings into unpadded Base64URL (`btoa` alone fails on multi-byte code points). */
 function encodeUtf8Base64Url(input: string): string {
   const bytes = new TextEncoder().encode(input);
   let binary = '';
@@ -16,6 +29,7 @@ function encodeUtf8Base64Url(input: string): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** Reverses `encodeUtf8Base64Url` cleanly, restoring missing `=` padding before `atob`. */
 function decodeUtf8Base64Url(encoded: string): string {
   const padded = encoded.replace(/-/g, '+').replace(/_/g, '/');
   const paddingNeeded = (4 - (padded.length % 4)) % 4;
@@ -28,6 +42,7 @@ function decodeUtf8Base64Url(encoded: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+/** Validates untrusted JSON and overlays known fields onto current defaults to preserve schema evolution. */
 function hydrateState(raw: unknown): QrToolState | null {
   if (!raw || typeof raw !== 'object') {
     return null;
@@ -66,6 +81,11 @@ function hydrateState(raw: unknown): QrToolState | null {
   };
 }
 
+/**
+ * Serializes `state` into a compact `#s=<base64url>` bookmark fragment.
+ * Strips uploaded logo/photo Data URLs larger than `2048` chars (downgrading oversized uploaded
+ * logos to `'sample'`) so bookmark URLs stay safely under browser/HTTP fragment limits.
+ */
 export function encodeStateToHash(state: QrToolState): string {
   const hashSafeState: QrToolState = {
     ...state,
@@ -88,6 +108,10 @@ export function encodeStateToHash(state: QrToolState): string {
   return `${HASH_PREFIX}${encodeUtf8Base64Url(JSON.stringify(hashSafeState))}`;
 }
 
+/**
+ * Resolves initial tool state on boot from URL `#s=` bookmark -> `localStorage` -> default state.
+ * Safe in SSR/Node environments where `window` is undefined.
+ */
 export function loadInitialToolState(): QrToolState {
   if (typeof window !== 'undefined') {
     const hash = getInitialHashFromContext();
@@ -119,6 +143,10 @@ export function loadInitialToolState(): QrToolState {
   return createInitialToolState();
 }
 
+/**
+ * Persists non-default studio state to `localStorage` (preserving full uploaded logo/photo blobs)
+ * and updates the URL `#s=` fragment via `history.replaceState` without adding browser history entries.
+ */
 export function persistToolState(state: QrToolState): void {
   if (typeof window === 'undefined') {
     return;
@@ -140,6 +168,7 @@ export function persistToolState(state: QrToolState): void {
   try {
     const nextHash = isDefault ? '' : encodeStateToHash(state);
     if (window.location.hash !== nextHash) {
+      // Use replaceState so every debounced keystroke doesn't pollute the Back button stack
       window.history.replaceState(
         null,
         '',
@@ -151,6 +180,7 @@ export function persistToolState(state: QrToolState): void {
   }
 }
 
+/** Resolves initial theme (`'light' | 'dark'`) from embed context first, then `localStorage`. */
 export function loadInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') {
     return 'light';
@@ -170,6 +200,7 @@ export function loadInitialTheme(): ThemeMode {
   return 'light';
 }
 
+/** Saves the active `'light' | 'dark'` theme preference to `localStorage` when available. */
 export function saveTheme(theme: ThemeMode): void {
   if (typeof window === 'undefined') {
     return;

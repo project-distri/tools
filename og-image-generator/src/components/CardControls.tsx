@@ -1,3 +1,9 @@
+/**
+ * @module CardControls
+ * @description Tabbed left-hand editor panel (`Content`, `Style`, `Meta URLs`) with
+ * local logo upload/dropzone, template & palette pickers, WCAG contrast warning badge,
+ * and persistent `1200×630` PNG export bar.
+ */
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
   AlertTriangle,
@@ -24,20 +30,32 @@ import type {
   PatternOverlay,
 } from '../types/socialCard';
 
+/** Active section tab in {@link CardControls}. */
 export type EditorTab = 'content' | 'style' | 'meta';
 
+/** Props accepted by {@link CardControls}. */
 interface CardControlsProps {
+  /** Currently selected editor tab (`'content'`, `'style'`, or `'meta'`). */
   activeTab: EditorTab;
+  /** Active card styling and text configuration. */
   card: CardConfig;
+  /** Active publishing URLs, site name, X handle, and export filename slug. */
   meta: MetaConfig;
+  /** True when the rendered headline overflowed the active template's max line limit. */
   headlineTruncated: boolean;
+  /** True when the rendered description overflowed the active template's max line limit. */
   subtextTruncated: boolean;
+  /** Switches between `'content'`, `'style'`, and `'meta'` tabs. */
   onTabChange: (tab: EditorTab) => void;
+  /** Emits updated {@link CardConfig} state. */
   onCardChange: (next: CardConfig) => void;
+  /** Emits updated {@link MetaConfig} state. */
   onMetaChange: (next: MetaConfig) => void;
+  /** Triggers offscreen `1200×630` PNG rendering and browser download. */
   onDownloadPng: () => void;
 }
 
+// Inline wireframe SVG preview representing each canvas template's spatial layout.
 function TemplateThumbnail({ template }: { template: CardTemplate }) {
   if (template === 'split') {
     return (
@@ -91,6 +109,9 @@ function TemplateThumbnail({ template }: { template: CardTemplate }) {
   );
 }
 
+/**
+ * Renders the tabbed card copy, visual styling, logo upload, and meta URL controls.
+ */
 export function CardControls({
   activeTab,
   card,
@@ -106,6 +127,7 @@ export function CardControls({
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Check both background stops whenever fill mode uses a two-color gradient or radial falloff.
   const contrast = evaluateCardContrast(
     card.bgColor1,
     card.bgColor2,
@@ -130,6 +152,7 @@ export function CardControls({
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     void handleLogoFile(e.target.files?.[0]);
+    // Reset input value so picking the exact same file again after clearing still fires `onChange`.
     e.target.value = '';
   };
 
@@ -302,6 +325,7 @@ export function CardControls({
                       key={mode}
                       type="button"
                       onClick={() => {
+                        // Prompt immediately for a file when switching to `uploaded` with no cached Data URL yet.
                         if (mode === 'uploaded' && !card.uploadedLogoDataUrl) {
                           fileInputRef.current?.click();
                           return;

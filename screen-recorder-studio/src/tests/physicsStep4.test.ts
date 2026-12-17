@@ -1,3 +1,8 @@
+/**
+ * @module tests/physicsStep4
+ * Unit tests verifying spring-mass-damper camera integration, click-based auto-zoom
+ * region synthesis, and deterministic input click sound mixing/ceiling limiting.
+ */
 import { describe, expect, it } from "vitest";
 import {
   addUnderCeiling,

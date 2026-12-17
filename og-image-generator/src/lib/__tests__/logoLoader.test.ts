@@ -1,3 +1,8 @@
+/**
+ * @module logoLoader.test
+ * @description Unit tests verifying SVG intrinsic `width`/`height` normalization from
+ * `viewBox`, `256×256` fallback injection, and preservation of explicit dimensions.
+ */
 import { describe, expect, it } from 'vitest';
 import { normalizeSvgMarkup } from '../logoLoader';
 

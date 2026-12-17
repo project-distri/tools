@@ -1,3 +1,7 @@
+/**
+ * @module tests/capturePipeline
+ * Unit tests covering zero-sink audio mixer configuration and bounded track chunk spooling.
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AUDIO_COMPRESSOR_CONFIG,

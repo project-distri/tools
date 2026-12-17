@@ -1,5 +1,16 @@
+/**
+ * @module data/channels
+ * @description Curated organic channel presets, group visual metadata, default formatting
+ * options, and initial/example `ToolState` factories.
+ */
+
 import type { ChannelGroupId, ChannelPreset, SanitizeOptions, ToolState } from '../types/utm';
 
+/**
+ * Curated catalog of 22 organic channel presets across 5 groups (`reddit`, `x`, `hackernews`,
+ * `email`, `more`). Presets marked `defaultSelected: true` (7 starter placements) are enabled
+ * on first load via `createInitialToolState`.
+ */
 export const CHANNEL_PRESETS: ChannelPreset[] = [
   // Reddit Subreddits
   {
@@ -195,6 +206,7 @@ export const CHANNEL_PRESETS: ChannelPreset[] = [
   },
 ];
 
+/** Display labels and Tailwind light/dark styling metadata keyed by `ChannelGroupId`. */
 export const GROUP_META: Record<
   ChannelGroupId,
   {
@@ -248,6 +260,7 @@ export const GROUP_META: Record<
   },
 };
 
+/** Default sanitization, channel tagging, and collision-handling options for fresh sessions. */
 export const DEFAULT_OPTIONS: SanitizeOptions = {
   separator: '-',
   lowercase: true,
@@ -257,6 +270,10 @@ export const DEFAULT_OPTIONS: SanitizeOptions = {
   includeRedditCommentVariant: false,
 };
 
+/**
+ * Builds a clean default `ToolState` with empty URL/campaign fields and the 7 starter
+ * `CHANNEL_PRESETS` (`defaultSelected: true`) enabled.
+ */
 export function createInitialToolState(): ToolState {
   return {
     destinationUrl: '',
@@ -271,6 +288,10 @@ export function createInitialToolState(): ToolState {
   };
 }
 
+/**
+ * Builds a pre-filled demo `ToolState` showcasing query/hash preservation, campaign
+ * sanitization (`"V2 Launch Week!"`), 8 starter presets, and a custom `r/nextjs` subreddit.
+ */
 export function createExampleToolState(): ToolState {
   return {
     destinationUrl: 'https://distridash.com/?ref=launch#pricing',

@@ -1,5 +1,15 @@
 /**
- * Downloads an HTML5 Canvas as a 1200x630 PNG file completely client-side.
+ * @module export
+ * @description Client-side PNG download and clipboard export helpers with graceful
+ * fallbacks for non-secure contexts and sandboxed iframe embeds.
+ */
+
+/**
+ * Exports an HTML5 `<canvas>` as a sanitized `*.png` download completely client-side.
+ *
+ * @param canvas - Rendered `1200×630` canvas element.
+ * @param filenameSlug - User-provided filename slug (with or without `.png`); defaults to `'og-image'`.
+ * @returns `true` if PNG blob encoding succeeded and download was triggered.
  */
 export async function downloadCanvasAsPng(
   canvas: HTMLCanvasElement,
@@ -12,6 +22,7 @@ export async function downloadCanvasAsPng(
     return false;
   }
 
+  // Strip user-typed `.png` suffix and unsafe path characters before building download name.
   const cleanedName = filenameSlug
     .trim()
     .replace(/\.png$/i, '')
@@ -31,7 +42,9 @@ export async function downloadCanvasAsPng(
 }
 
 /**
- * Copies text to clipboard with execCommand fallback.
+ * Copies plain text to the system clipboard using the async Clipboard API when available,
+ * falling back to an offscreen `<textarea>` + `document.execCommand('copy')` when blocked
+ * by HTTP origins or restrictive iframe permissions.
  */
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (!text) {
