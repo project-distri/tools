@@ -1,0 +1,232 @@
+/**
+ * Pure PWA environment detection, browser API capability inspection,
+ * storage persistence helpers, and Service Worker cache utilities.
+ *
+ * Design Rule: Installing the PWA never gates features—every capability
+ * works in a normal browser tab. PWA enhances windowing focus (reduces
+ * background-tab throttling), offline shell persistence, and storage durability.
+ */
+
+export interface BrowserCapabilities {
+  displayMedia: boolean;
+  webCodecs: boolean;
+  webGpu: boolean;
+  opfs: boolean;
+  documentPip: boolean;
+  fileSystemSavePicker: boolean;
+  mediaStreamProcessor: boolean;
+  serviceWorker: boolean;
+}
+
+export interface StorageEstimateInfo {
+  supported: boolean;
+  persisted: boolean;
+  usageBytes: number;
+  quotaBytes: number;
+}
+
+export interface SwCacheStats {
+  shellEntries: number;
+  modelEntries: number;
+  modelBytes: number;
+}
+
+export type InstallPlatformHint =
+  | "standalone"
+  | "chromium-prompt-ready"
+  | "chromium-manual"
+  | "safari-mac"
+  | "safari-ios"
+  | "firefox"
+  | "other";
+
+const MODEL_ASSET_RE = /\.(wasm|onnx|bin|safetensors|tflite|gguf)(\?.*)?$/i;
+const DEV_BYPASS_RE = /(\/@vite\/|\/@react-refresh|\/src\/|\/node_modules\/)/;
+
+/** Mirror of `public/sw.js` classification logic for deterministic unit testing. */
+export function classifyCacheAsset(
+  urlInput: string,
+  appOrigin: string,
+  navigation = false
+): "bypass" | "model-cache-first" | "shell-navigate" | "shell-swr" | "external-passthrough" {
+  let url: URL;
+  try {
+    url = new URL(urlInput, appOrigin);
+  } catch {
+    return "bypass";
+  }
+
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "bypass";
+  if (DEV_BYPASS_RE.test(url.pathname)) return "bypass";
+
+  if (
+    MODEL_ASSET_RE.test(url.pathname) ||
+    url.pathname.includes("/models/") ||
+    url.hostname.endsWith("huggingface.co")
+  ) {
+    return "model-cache-first";
+  }
+
+  if (url.origin !== appOrigin) return "external-passthrough";
+  if (navigation) return "shell-navigate";
+  return "shell-swr";
+}
+
+/** Detects if currently launched as an installed standalone/WCO PWA window. */
+export function isStandalonePwa(win: Window | undefined = typeof window !== "undefined" ? window : undefined): boolean {
+  if (!win) return false;
+  try {
+    const standaloneQuery =
+      typeof win.matchMedia === "function" &&
+      (win.matchMedia("(display-mode: standalone)").matches ||
+        win.matchMedia("(display-mode: window-controls-overlay)").matches);
+    const iosStandalone = Boolean(win.navigator?.standalone);
+    return Boolean(standaloneQuery || iosStandalone);
+  } catch {
+    return false;
+  }
+}
+
+/** Inspects live browser media, WebGPU, OPFS, PiP, and WebCodecs support cleanly. */
+export function getBrowserCapabilities(): BrowserCapabilities {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return {
+      displayMedia: false,
+      webCodecs: false,
+      webGpu: false,
+      opfs: false,
+      documentPip: false,
+      fileSystemSavePicker: false,
+      mediaStreamProcessor: false,
+      serviceWorker: false,
+    };
+  }
+
+  const g = globalThis as Record<string, unknown>;
+  const nav = navigator as unknown as Record<string, unknown>;
+  const mediaDevices = navigator.mediaDevices as unknown as Record<string, unknown> | undefined;
+  const storage = navigator.storage as unknown as Record<string, unknown> | undefined;
+
+  return {
+    displayMedia: typeof mediaDevices?.getDisplayMedia === "function",
+    webCodecs: typeof g.VideoEncoder === "function" && typeof g.VideoDecoder === "function",
+    webGpu: typeof nav.gpu === "object" && nav.gpu !== null,
+    opfs: typeof storage?.getDirectory === "function",
+    documentPip: typeof g.documentPictureInPicture === "object" && g.documentPictureInPicture !== null,
+    fileSystemSavePicker: typeof g.showSaveFilePicker === "function",
+    mediaStreamProcessor: typeof g.MediaStreamTrackProcessor === "function",
+    serviceWorker: "serviceWorker" in navigator,
+  };
+}
+
+/** Identifies the best platform-appropriate install guidance when prompt isn't fired yet. */
+export function detectInstallHint(hasDeferredPrompt: boolean, standalone: boolean): InstallPlatformHint {
+  if (standalone) return "standalone";
+  if (hasDeferredPrompt) return "chromium-prompt-ready";
+
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const isIOS = /iPad|iPhone|iPod/i.test(ua);
+  const isFirefox = /Firefox\//i.test(ua);
+  const isSafari = /Safari\//i.test(ua) && !/Chrome\/|Chromium\/|Edg\//i.test(ua);
+  const isChromium = /Chrome\/|Chromium\/|Edg\//i.test(ua);
+
+  if (isIOS && isSafari) return "safari-ios";
+  if (isSafari) return "safari-mac";
+  if (isFirefox) return "firefox";
+  if (isChromium) return "chromium-manual";
+  return "other";
+}
+
+/** Reads current storage quota + persisted status safely. */
+export async function getStorageStatus(): Promise<StorageEstimateInfo> {
+  if (typeof navigator === "undefined" || !navigator.storage) {
+    return { supported: false, persisted: false, usageBytes: 0, quotaBytes: 0 };
+  }
+
+  try {
+    const [persisted, estimate] = await Promise.all([
+      typeof navigator.storage.persisted === "function"
+        ? navigator.storage.persisted()
+        : Promise.resolve(false),
+      typeof navigator.storage.estimate === "function"
+        ? navigator.storage.estimate()
+        : Promise.resolve({ usage: 0, quota: 0 }),
+    ]);
+
+    return {
+      supported: true,
+      persisted: Boolean(persisted),
+      usageBytes: Number(estimate.usage ?? 0),
+      quotaBytes: Number(estimate.quota ?? 0),
+    };
+  } catch {
+    return { supported: false, persisted: false, usageBytes: 0, quotaBytes: 0 };
+  }
+}
+
+/** Requests durable storage protection (`navigator.storage.persist()`) so long recordings resist eviction. */
+export async function requestPersistentStorage(): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.storage?.persist) {
+    return false;
+  }
+  try {
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
+/** Registers `./sw.js` in production builds and keeps Vite HMR clean in dev mode. */
+export async function registerStudioServiceWorker(isDev: boolean): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    return null;
+  }
+
+  try {
+    if (isDev) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+      return null;
+    }
+    return await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+  } catch {
+    return null;
+  }
+}
+
+/** Sends a typed message to the active Service Worker with timeout safety. */
+async function sendSwRpc<T>(payload: { type: string }, timeoutMs = 1500): Promise<T | null> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
+  const controller = navigator.serviceWorker.controller;
+  if (!controller || typeof MessageChannel === "undefined") return null;
+
+  return new Promise<T | null>((resolve) => {
+    const channel = new MessageChannel();
+    const timer = window.setTimeout(() => resolve(null), timeoutMs);
+    channel.port1.onmessage = (event) => {
+      window.clearTimeout(timer);
+      resolve((event.data as T) ?? null);
+    };
+    controller.postMessage(payload, [channel.port2]);
+  });
+}
+
+export function getSwCacheStats(): Promise<SwCacheStats | null> {
+  return sendSwRpc<SwCacheStats>({ type: "GET_CACHE_STATS" });
+}
+
+export function clearSwModelCache(): Promise<{ cleared: boolean } | null> {
+  return sendSwRpc<{ cleared: boolean }>({ type: "CLEAR_MODEL_CACHE" });
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  return `${value >= 10 || idx < 2 ? value.toFixed(0) : value.toFixed(1)} ${units[idx]}`;
+}

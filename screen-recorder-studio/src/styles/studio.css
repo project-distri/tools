@@ -1,0 +1,813 @@
+/* ==========================================================================
+ * DistriDash Screen Studio Tactile Component System
+ * Built on Screenshot Beautifier's Left Control Rail + Dotted Workbench Studio
+ * architecture: flush rail trays over `--rs-paper`, tactile wells & stone sliders,
+ * crisp 1px rules, CSS-3D perspective cards, and zero-flicker GPU canvas stage.
+ * ========================================================================== */
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--rs-paper);
+  color: var(--rs-ink);
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  scrollbar-width: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+:focus-visible {
+  outline: none;
+}
+
+@supports (corner-shape: squircle) {
+  .rs-squircle {
+    corner-shape: squircle;
+  }
+}
+
+/* ---------- Dotted Studio Stage & Paper Canvas ----------------------------- */
+.rs-studio-stage {
+  position: relative;
+  background-color: var(--rs-stage);
+  background-image: radial-gradient(var(--rs-dots) 1.2px, transparent 1.3px);
+  background-size: 18px 18px;
+  border-radius: 22px;
+  border: 1px solid var(--rs-border);
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  touch-action: none;
+}
+
+.rs-studio-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 44%,
+    rgba(255, 255, 255, 0.45) 0%,
+    transparent 72%
+  );
+}
+
+:root[data-theme="dark"] .rs-studio-stage::before {
+  background: radial-gradient(
+    ellipse at 50% 44%,
+    rgba(255, 255, 255, 0.035) 0%,
+    transparent 70%
+  );
+}
+
+.rs-stage-dots {
+  position: relative;
+  background-color: var(--rs-stage);
+  background-image: radial-gradient(var(--rs-dots) 1.2px, transparent 1.3px);
+  background-size: 18px 18px;
+}
+
+.rs-surface {
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-border);
+  box-shadow: var(--rs-shadow-tray);
+}
+
+.rs-panel {
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-border);
+  box-shadow: var(--rs-shadow-tray);
+}
+
+.rs-tray {
+  background: var(--rs-surface);
+  border-radius: 16px;
+  box-shadow: var(--rs-shadow-tray);
+  border: 1px solid color-mix(in srgb, var(--rs-border) 72%, transparent);
+  padding: 13px 14px;
+}
+
+.rs-well {
+  background: var(--rs-well);
+  box-shadow: var(--rs-shadow-well);
+  border: 1px solid color-mix(in srgb, var(--rs-border) 60%, transparent);
+}
+
+/* ---------- Top Studio Header Bar (Matches Screenshot Beautifier 60px) --- */
+.rs-header-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  height: 60px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 16px;
+  background: color-mix(in srgb, var(--rs-paper) 92%, var(--rs-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--rs-border) 70%, transparent);
+}
+
+.rs-brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  box-shadow: var(--rs-shadow-candy);
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  flex: none;
+}
+
+.rs-tab-strip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--rs-well);
+  box-shadow: var(--rs-shadow-well);
+  isolation: isolate;
+}
+
+.rs-tab-pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 11px;
+  background: var(--rs-surface);
+  box-shadow:
+    0 1px 2px rgba(9, 9, 11, 0.12),
+    inset 0 -1.5px 0 rgba(9, 9, 11, 0.06);
+  transition:
+    transform 190ms var(--rs-ease-out),
+    width 190ms var(--rs-ease-out);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.rs-tab-pill.no-anim,
+.rs-seg .rs-seg-pill.no-anim {
+  transition: none;
+}
+
+.rs-tab-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 11px;
+  border: 0;
+  background: transparent;
+  color: var(--rs-ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.rs-tab-btn:hover:not([aria-selected="true"]) {
+  color: var(--rs-ink);
+  background: color-mix(in srgb, var(--rs-well-hover) 55%, transparent);
+}
+
+.rs-tab-btn[aria-selected="true"] {
+  color: var(--rs-ink);
+}
+
+.rs-tab-btn[aria-selected="true"] svg {
+  color: var(--rs-accent-text);
+}
+
+/* ---------- Flush Left Control Rail (Matches Screenshot Beautifier) ------ */
+.rs-left-rail {
+  display: flex;
+  flex-direction: column;
+  width: 336px;
+  flex-shrink: 0;
+  min-height: 0;
+  background: var(--rs-paper);
+  border-right: 1px solid color-mix(in srgb, var(--rs-border) 78%, transparent);
+}
+
+@media (max-width: 1279px) {
+  .rs-left-rail {
+    width: 308px;
+  }
+}
+
+.rs-left-rail-tabs {
+  padding: 12px 14px 8px;
+  flex: none;
+}
+
+.rs-left-rail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rs-left-rail-footer {
+  flex: none;
+  padding: 10px 14px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--rs-border) 78%, transparent);
+  background: color-mix(in srgb, var(--rs-paper) 92%, var(--rs-surface));
+}
+
+.rs-rail-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 13px;
+  background: var(--rs-well);
+  box-shadow: var(--rs-shadow-well);
+  border: 1px solid color-mix(in srgb, var(--rs-border) 55%, transparent);
+}
+
+.rs-rail-nav button {
+  height: 31px;
+  padding: 0 6px;
+  border-radius: 9.5px;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--rs-ink-2);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.rs-rail-nav button:hover:not(.on) {
+  color: var(--rs-ink);
+  background: color-mix(in srgb, var(--rs-well-hover) 55%, transparent);
+}
+
+.rs-rail-nav button.on {
+  background: var(--rs-surface);
+  color: var(--rs-ink);
+  box-shadow: var(--rs-shadow-raised);
+}
+
+.rs-rail-nav button.on svg {
+  color: var(--rs-accent-text);
+}
+
+/* ---------- Inspector Sliding Pill Segmented Control -------------------- */
+.rs-seg {
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  background: var(--rs-well);
+  box-shadow: var(--rs-shadow-well);
+  position: relative;
+  isolation: isolate;
+}
+
+.rs-seg .rs-seg-pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 8px;
+  background: var(--rs-surface);
+  box-shadow: var(--rs-shadow-raised);
+  transition:
+    transform 180ms var(--rs-ease-out),
+    width 180ms var(--rs-ease-out);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.rs-seg button {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--rs-ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  position: relative;
+  z-index: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+
+.rs-seg button:hover:not(:disabled) {
+  color: var(--rs-ink);
+}
+
+.rs-seg button.on {
+  color: var(--rs-ink);
+}
+
+/* ---------- Tactile CandySlider Fields (Exact Match) -------------------- */
+.rs-field {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 46px;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  user-select: none;
+}
+
+.rs-field-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--rs-ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rs-val {
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--rs-ink);
+  background: transparent;
+  cursor: text;
+  transition: background 120ms ease;
+}
+
+.rs-val:hover {
+  background: var(--rs-well);
+}
+
+.rs-slider {
+  position: relative;
+  height: 24px;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+  border-radius: 12px;
+}
+
+.rs-slider:focus-visible {
+  box-shadow: var(--rs-focus-ring);
+}
+
+.rs-slider .track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 9px;
+  height: 6px;
+  border-radius: 6px;
+  background: var(--rs-well);
+  box-shadow: var(--rs-shadow-well);
+}
+
+.rs-slider .fill {
+  position: absolute;
+  left: 0;
+  top: 9px;
+  height: 6px;
+  border-radius: 6px;
+  background: var(--rs-grad-fill);
+}
+
+.rs-slider .knob {
+  position: absolute;
+  top: 2px;
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
+  border-radius: 50%;
+  background: var(--rs-grad-knob);
+  box-shadow: var(--rs-shadow-knob);
+  transition: scale 120ms var(--rs-ease-pop);
+}
+
+.rs-slider:hover .knob,
+.rs-slider.active .knob {
+  scale: 1.08;
+}
+
+.rs-slider.active .knob {
+  transition: none;
+}
+
+.rs-slider .knob::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  width: 2px;
+  height: 8px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: #a5b4fc;
+}
+
+/* ---------- Animated Switch Pill -------------------------------------- */
+.rs-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--rs-well);
+  box-shadow: var(--rs-shadow-well);
+  border: 1px solid var(--rs-border);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 160ms var(--rs-ease-out), border-color 160ms ease;
+}
+
+.rs-switch[aria-checked="true"] {
+  background: var(--rs-accent);
+  border-color: var(--rs-accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.rs-switch .knob {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--rs-grad-knob);
+  box-shadow: var(--rs-shadow-knob);
+  transition: transform 160ms var(--rs-ease-pop);
+}
+
+.rs-switch[aria-checked="true"] .knob {
+  transform: translateX(16px);
+}
+
+/* Styled Native Select */
+.rs-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--rs-well);
+  color: var(--rs-ink);
+  border: 1px solid var(--rs-border);
+  border-radius: 9px;
+  padding: 5px 24px 5px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--rs-ink-3) 50%),
+    linear-gradient(135deg, var(--rs-ink-3) 50%, transparent 50%);
+  background-position:
+    calc(100% - 13px) 50%,
+    calc(100% - 8px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.rs-select option {
+  background: var(--rs-surface);
+  color: var(--rs-ink);
+}
+
+/* ---------- Tactile Buttons & Chips ------------------------------------- */
+.rs-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  background-color: var(--rs-accent);
+  background-image: var(--rs-grad-candy);
+  color: #ffffff;
+  border: 0;
+  border-radius: 10px;
+  padding: 0 14px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--rs-shadow-candy);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    transform 100ms var(--rs-ease-pop),
+    box-shadow 140ms var(--rs-ease-out);
+}
+
+.rs-btn-primary:hover:not(:disabled) {
+  background-image: var(--rs-grad-candy-hover);
+}
+
+.rs-btn-primary:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow: var(--rs-shadow-candy-pressed);
+  padding-bottom: 0;
+}
+
+.rs-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  background: var(--rs-surface);
+  color: var(--rs-ink);
+  border: 1px solid color-mix(in srgb, var(--rs-border) 80%, transparent);
+  border-radius: 10px;
+  padding: 0 11px;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--rs-shadow-raised);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    transform 100ms var(--rs-ease-pop),
+    box-shadow 140ms ease,
+    background-color 140ms ease;
+}
+
+.rs-btn-ghost:hover:not(:disabled) {
+  box-shadow: var(--rs-shadow-raised-hover);
+}
+
+.rs-btn-ghost:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: var(--rs-shadow-pressed);
+}
+
+.rs-chip {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-border);
+  box-shadow: var(--rs-shadow-raised);
+  color: var(--rs-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: box-shadow 140ms ease, background 140ms ease;
+}
+
+.rs-chip:hover {
+  box-shadow: var(--rs-shadow-raised-hover);
+}
+
+.rs-icon-btn {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--rs-ink-2);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.rs-icon-btn:hover:not(:disabled) {
+  background: var(--rs-well);
+  color: var(--rs-ink);
+}
+
+.rs-icon-btn[aria-pressed="true"] {
+  background: var(--rs-ink);
+  color: var(--rs-on-ink);
+  box-shadow: var(--rs-shadow-raised);
+}
+
+/* ---------- Capture Monitor & Floating Quick Dock ---------------------- */
+.rs-rec-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 18%, rgba(99, 102, 241, 0.16), transparent 64%),
+    linear-gradient(155deg, #161822 0%, #0a0b10 62%, #11131e 100%);
+  border-radius: 22px;
+  box-shadow:
+    0 36px 80px -22px rgba(0, 0, 0, 0.65),
+    0 12px 28px -10px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.rs-rec-frame::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #38bdf8 0%, #1e293b 70%);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+  z-index: 15;
+}
+
+.rs-rec-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  background: rgba(14, 15, 22, 0.72);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 12px rgba(0, 0, 0, 0.28);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.rs-big-rec-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 24px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--rs-grad-candy);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow:
+    var(--rs-shadow-candy),
+    0 0 0 4px color-mix(in srgb, var(--rs-accent) 18%, transparent);
+  cursor: pointer;
+  transition: transform 140ms var(--rs-ease-pop), box-shadow 140ms ease;
+}
+
+.rs-big-rec-btn:hover:not(:disabled) {
+  background-image: var(--rs-grad-candy-hover);
+  box-shadow:
+    var(--rs-shadow-candy),
+    0 0 0 6px color-mix(in srgb, var(--rs-accent) 24%, transparent);
+}
+
+.rs-big-rec-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: var(--rs-shadow-candy-pressed);
+}
+
+.rs-launch-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 16px;
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-border-strong);
+  box-shadow: var(--rs-shadow-float);
+}
+
+.rs-launch-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--rs-border-strong);
+  flex-shrink: 0;
+}
+
+/* ---------- Studio Floating Transport Dock (Matches `.sc-dock`) --------- */
+.rs-stage-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--rs-surface) 97%, transparent);
+  border: 1px solid var(--rs-border-strong);
+  box-shadow: var(--rs-shadow-float);
+}
+
+.rs-tl-lane {
+  position: relative;
+  height: 24px;
+  border-radius: 8px;
+  background: var(--rs-well);
+  box-shadow: var(--rs-shadow-well);
+}
+
+.rs-candy-pill {
+  --_c: var(--rs-accent);
+  position: relative;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in oklab, var(--_c) 70%, white 30%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--_c) 92%, white 8%),
+    color-mix(in oklab, var(--_c) 88%, black 12%)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 2px 6px color-mix(in oklab, var(--_c) 24%, transparent);
+  color: #ffffff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.22);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rs-tl-clip {
+  position: relative;
+  height: 50px;
+  border-radius: 11px;
+  border: 1px solid rgba(129, 140, 248, 0.5);
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.9) 0%, rgba(79, 70, 229, 0.95) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 4px 12px -2px rgba(79, 70, 229, 0.32);
+  overflow: hidden;
+  color: #ffffff;
+}
+
+.rs-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--rs-ink-2);
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-border);
+  box-shadow: inset 0 -1.5px 0 var(--rs-border-strong), 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.rs-playhead-head {
+  width: 14px;
+  height: 16px;
+  background: var(--rs-playhead);
+  border-radius: 4px;
+  clip-path: polygon(0% 0%, 100% 0%, 100% 66%, 50% 100%, 0% 66%);
+  filter: drop-shadow(0 2px 6px var(--rs-playhead-glow));
+}
+
+.rs-playhead-line {
+  width: 2px;
+  background: var(--rs-playhead);
+  box-shadow: 0 0 12px var(--rs-playhead-glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rs-tab-pill,
+  .rs-seg .rs-seg-pill,
+  .rs-switch .knob {
+    transition: none;
+  }
+}

@@ -41,6 +41,13 @@
       "tag": "Social & Revenue",
       "description": "Create build-in-public revenue, growth-curve, and channel attribution milestone cards in 2x PNG with companion launch post templates.",
       "ctaLabel": "Create Milestone Card"
+    },
+    {
+      "slug": "screen-recorder-studio",
+      "title": "Screen Recorder & Demo Studio",
+      "tag": "Video & Demos",
+      "description": "Record your screen, webcam, and audio 100% locally in your browser or offline PWA—with spring auto-zoom, rounded gradients, privacy blur, AI captions, and fast MP4/GIF export.",
+      "ctaLabel": "Open Video Studio"
     }
   ]
 }

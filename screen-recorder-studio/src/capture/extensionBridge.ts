@@ -1,0 +1,132 @@
+/**
+ * @module capture/extensionBridge
+ *
+ * Optional integration bridge receiving origin-validated `postMessage` / `BroadcastChannel`
+ * telemetry bundles from `companion-extension/`. Zero external dependency: Screen Studio
+ * works completely on its own when the extension is absent.
+ */
+import { z } from "zod";
+import {
+  createProjectId,
+  CursorSampleSchema,
+  type CursorSample,
+  type MaskRegion,
+} from "../schema/project";
+
+export const COMPANION_EXTENSION_CHANNEL = "distridash-companion-telemetry";
+export const COMPANION_INSTALLED_ATTR = "data-distridash-extension-installed";
+export const COMPANION_READY_EVENT = "distridash-extension-ready";
+
+export const CompanionMaskRectSchema = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  w: z.number().min(0.01).max(1),
+  h: z.number().min(0.01).max(1),
+});
+
+export const CompanionTelemetryBundleSchema = z.object({
+  source: z.literal("distridash-companion-extension"),
+  version: z.literal(1),
+  type: z.literal("telemetry-bundle"),
+  payload: z.object({
+    cursorSamples: z.array(CursorSampleSchema).max(100_000).default([]),
+    maskRects: z.array(CompanionMaskRectSchema).max(200).default([]),
+    sentAt: z.number().int().nonnegative(),
+  }),
+});
+
+export type CompanionMaskRect = z.infer<typeof CompanionMaskRectSchema>;
+export type CompanionTelemetryBundle = z.infer<typeof CompanionTelemetryBundleSchema>;
+
+export function isCompanionExtensionInstalled(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.documentElement.getAttribute(COMPANION_INSTALLED_ATTR) === "true";
+}
+
+export function isAllowedCompanionOrigin(origin: string, currentOrigin: string): boolean {
+  if (!origin) return false;
+  if (origin === currentOrigin) return true;
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.hostname === "distridash.com" ||
+      parsed.hostname.endsWith(".distridash.com") ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function parseCompanionTelemetryMessage(
+  rawData: unknown,
+  origin?: string,
+  expectedOrigin?: string
+): CompanionTelemetryBundle | null {
+  if (origin && expectedOrigin && !isAllowedCompanionOrigin(origin, expectedOrigin)) {
+    return null;
+  }
+  const parsed = CompanionTelemetryBundleSchema.safeParse(rawData);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Converts normalized blurred DOM rectangles `[x, y, w, h]` captured by the Chrome extension
+ * into editable 4-corner `MaskRegion[]` covering the clip duration.
+ */
+export function convertExtensionMasksToMaskRegions(
+  rects: CompanionMaskRect[],
+  durationMs: number
+): MaskRegion[] {
+  const safeEnd = Math.max(1000, Math.round(durationMs));
+  return rects.map((r) => ({
+    id: createProjectId("mask"),
+    startMs: 0,
+    endMs: safeEnd,
+    mode: "blur",
+    intensity: 0.78,
+    color: "#09090b",
+    quad: [
+      { x: r.x, y: r.y },
+      { x: Math.min(1, r.x + r.w), y: r.y },
+      { x: Math.min(1, r.x + r.w), y: Math.min(1, r.y + r.h) },
+      { x: r.x, y: Math.min(1, r.y + r.h) },
+    ],
+  }));
+}
+
+/**
+ * Subscribes to origin-verified telemetry packets streamed from the optional MV3 Companion
+ * Chrome Extension over `window.postMessage` and `BroadcastChannel`.
+ */
+export function subscribeCompanionTelemetry(
+  onBundle: (data: { cursorSamples: CursorSample[]; masks: MaskRegion[] }, durationMs: number) => void,
+  getDurationMs: () => number
+): () => void {
+  if (typeof window === "undefined") return () => undefined;
+
+  const handlePacket = (raw: unknown, origin?: string) => {
+    const parsed = parseCompanionTelemetryMessage(raw, origin, window.location.origin);
+    if (!parsed) return;
+    const dur = getDurationMs();
+    const masks = convertExtensionMasksToMaskRegions(parsed.payload.maskRects, dur);
+    onBundle({ cursorSamples: parsed.payload.cursorSamples, masks }, dur);
+  };
+
+  const onMessage = (ev: MessageEvent) => handlePacket(ev.data, ev.origin);
+  window.addEventListener("message", onMessage);
+
+  let bc: BroadcastChannel | null = null;
+  try {
+    bc = new BroadcastChannel(COMPANION_EXTENSION_CHANNEL);
+    bc.onmessage = (ev) => handlePacket(ev.data, window.location.origin);
+  } catch {
+    bc = null;
+  }
+
+  return () => {
+    window.removeEventListener("message", onMessage);
+    bc?.close();
+  };
+}

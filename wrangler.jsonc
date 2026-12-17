@@ -32,6 +32,10 @@
       "zone_name": "distridash.com"
     },
     {
+      "pattern": "distridash.com/tools/screen-recorder-studio*",
+      "zone_name": "distridash.com"
+    },
+    {
       "pattern": "distridash.com/embed/*",
       "zone_name": "distridash.com"
     }

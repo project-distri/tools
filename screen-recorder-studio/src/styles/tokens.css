@@ -1,0 +1,181 @@
+/* ==========================================================================
+ * DistriDash Screen Studio Design Tokens
+ * Exact Crisp Zinc + Indigo (Light) and Obsidian Zinc (Dark) surface & shadow
+ * system harmonized with DistriDash Screenshot Beautifier.
+ * ========================================================================== */
+
+:root:root {
+  color-scheme: light;
+
+  /* Surfaces & Neutrals (Light: Crisp Zinc & Indigo) */
+  --rs-paper: #fafafa;
+  --rs-bg: #fafafa;
+  --rs-stage: #f1f2f5;
+  --rs-surface: #ffffff;
+  --rs-surface-1: #fafafa;
+  --rs-surface-2: #f4f4f5;
+  --rs-surface-3: #e4e4e7;
+  --rs-well: #f4f4f5;
+  --rs-well-hover: #e4e4e7;
+
+  /* Hairlines & Rules */
+  --rs-border: #e4e4e7;
+  --rs-border-soft: #ededf0;
+  --rs-border-strong: #d4d4d8;
+  --rs-dots: rgba(113, 113, 122, 0.16);
+
+  /* Typography Ink */
+  --rs-ink: #09090b;
+  --rs-ink-2: #52525b;
+  --rs-ink-3: #71717a;
+  --rs-ink-4: #a1a1aa;
+  --rs-on-ink: #ffffff;
+
+  /* DistriDash Indigo Accent & Candy Gradients */
+  --rs-accent: #4f46e5;
+  --rs-accent-hover: #4338ca;
+  --rs-accent-soft: #eef2ff;
+  --rs-accent-border: rgba(79, 70, 229, 0.3);
+  --rs-accent-text: #4338ca;
+  --rs-grad-candy: linear-gradient(180deg, #6366f1 0%, #4f46e5 55%, #4338ca 100%);
+  --rs-grad-candy-hover: linear-gradient(180deg, #818cf8 0%, #6366f1 55%, #4f46e5 100%);
+  --rs-grad-knob: linear-gradient(180deg, #ffffff 0%, #f4f4f5 100%);
+  --rs-grad-fill: linear-gradient(90deg, #818cf8 0%, #4f46e5 100%);
+
+  /* Timeline Semantic Candy Tokens */
+  --rs-playhead: #4f46e5;
+  --rs-playhead-glow: rgba(79, 70, 229, 0.45);
+  --rs-clip: #6366f1;
+  --rs-zoom: #0ea5e9;
+  --rs-mask: #f59e0b;
+  --rs-audio-track: #ec4899;
+  --rs-caption-track: #10b981;
+  --rs-candy-glow: 14%;
+
+  --rs-danger: #dc2626;
+  --rs-danger-soft: #fee2e2;
+  --rs-success: #047857;
+  --rs-success-soft: #d1fae5;
+  --rs-warn: #b45309;
+  --rs-warn-soft: #fef3c7;
+
+  /* Tactile Elevations & Motion (Light) */
+  --rs-shadow-tray:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(9, 9, 11, 0.04),
+    0 8px 24px -12px rgba(9, 9, 11, 0.08);
+  --rs-shadow-raised:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(9, 9, 11, 0.06);
+  --rs-shadow-raised-hover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 10px -3px rgba(9, 9, 11, 0.12);
+  --rs-shadow-pressed: inset 0 1px 2px rgba(9, 9, 11, 0.1);
+  --rs-shadow-well: inset 0 1px 2px rgba(9, 9, 11, 0.05);
+  --rs-shadow-float:
+    0 4px 12px rgba(9, 9, 11, 0.08),
+    0 18px 40px -12px rgba(9, 9, 11, 0.18);
+  --rs-shadow-candy:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 12px -4px rgba(79, 70, 229, 0.45);
+  --rs-shadow-candy-pressed:
+    inset 0 2px 4px rgba(30, 27, 75, 0.25),
+    0 2px 6px -3px rgba(79, 70, 229, 0.4);
+  --rs-shadow-knob:
+    0 0 0 1px rgba(9, 9, 11, 0.08),
+    0 2px 5px rgba(9, 9, 11, 0.18);
+  --rs-shadow-card-sm:
+    0 2px 6px rgba(9, 9, 11, 0.1),
+    0 1px 2px rgba(9, 9, 11, 0.06);
+  --rs-focus-ring: 0 0 0 2px var(--rs-paper), 0 0 0 4px var(--rs-accent);
+
+  --rs-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --rs-ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+:root[data-theme="dark"]:root {
+  color-scheme: dark;
+
+  /* Surfaces & Neutrals (Dark: Obsidian Zinc matching Screenshot Beautifier) */
+  --rs-paper: #09090b;
+  --rs-bg: #09090b;
+  --rs-stage: #0f0f13;
+  --rs-surface: #131316;
+  --rs-surface-1: #131316;
+  --rs-surface-2: #1c1c21;
+  --rs-surface-3: #27272a;
+  --rs-well: #1c1c21;
+  --rs-well-hover: #27272a;
+
+  /* Hairlines & Rules */
+  --rs-border: #27272a;
+  --rs-border-soft: rgba(39, 39, 42, 0.72);
+  --rs-border-strong: #3f3f46;
+  --rs-dots: rgba(255, 255, 255, 0.08);
+
+  /* Typography Ink */
+  --rs-ink: #fafafa;
+  --rs-ink-2: #a1a1aa;
+  --rs-ink-3: #71717a;
+  --rs-ink-4: #52525b;
+  --rs-on-ink: #09090b;
+
+  /* DistriDash Indigo Accent & Candy Gradients */
+  --rs-accent: #6366f1;
+  --rs-accent-hover: #818cf8;
+  --rs-accent-soft: rgba(99, 102, 241, 0.16);
+  --rs-accent-border: rgba(129, 140, 248, 0.42);
+  --rs-accent-text: #a5b4fc;
+  --rs-grad-candy: linear-gradient(180deg, #6366f1 0%, #4f46e5 55%, #4338ca 100%);
+  --rs-grad-candy-hover: linear-gradient(180deg, #818cf8 0%, #6366f1 55%, #4f46e5 100%);
+  --rs-grad-knob: linear-gradient(180deg, #fafafa 0%, #e4e4e7 100%);
+  --rs-grad-fill: linear-gradient(90deg, #818cf8 0%, #6366f1 100%);
+
+  /* Timeline Semantic Candy Tokens */
+  --rs-playhead: #818cf8;
+  --rs-playhead-glow: rgba(129, 140, 248, 0.6);
+  --rs-clip: #6366f1;
+  --rs-zoom: #38bdf8;
+  --rs-mask: #fbbf24;
+  --rs-audio-track: #f472b6;
+  --rs-caption-track: #34d399;
+  --rs-candy-glow: 24%;
+
+  --rs-danger: #f87171;
+  --rs-danger-soft: rgba(248, 113, 113, 0.14);
+  --rs-success: #10b981;
+  --rs-success-soft: rgba(16, 185, 129, 0.14);
+  --rs-warn: #f59e0b;
+  --rs-warn-soft: rgba(245, 158, 11, 0.14);
+
+  /* Tactile Elevations & Motion (Dark) */
+  --rs-shadow-tray:
+    inset 0 1px 0 rgba(255, 255, 255, 0.055),
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 12px 30px -14px rgba(0, 0, 0, 0.65);
+  --rs-shadow-raised:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+  --rs-shadow-raised-hover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 10px -2px rgba(0, 0, 0, 0.45);
+  --rs-shadow-pressed: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+  --rs-shadow-well: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  --rs-shadow-float:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    0 18px 44px -12px rgba(0, 0, 0, 0.65);
+  --rs-shadow-candy:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 14px -4px rgba(99, 102, 241, 0.52);
+  --rs-shadow-candy-pressed:
+    inset 0 2px 4px rgba(30, 27, 75, 0.45),
+    0 2px 6px -3px rgba(99, 102, 241, 0.35);
+  --rs-shadow-knob:
+    0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 2px 6px rgba(0, 0, 0, 0.5);
+  --rs-shadow-card-sm:
+    0 2px 8px rgba(0, 0, 0, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.3);
+  --rs-focus-ring: 0 0 0 2px var(--rs-paper), 0 0 0 4px var(--rs-accent);
+}
