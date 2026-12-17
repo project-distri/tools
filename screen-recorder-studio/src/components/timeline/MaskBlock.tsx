@@ -6,7 +6,7 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { EyeOff } from "lucide-react";
 import type { MaskRegion } from "../../schema/project";
-import { snapTimelineValue } from "../../schema/spanMath";
+import { computeVisibleTimelineBoxPct, snapTimelineValue } from "../../schema/spanMath";
 
 interface MaskBlockProps {
   region: MaskRegion;
@@ -45,9 +45,8 @@ export function MaskBlock({
   } | null>(null);
 
   const span = Math.max(100, viewEndMs - viewStartMs);
-  const leftPct = ((region.startMs - viewStartMs) / span) * 100;
-  const widthPct = ((region.endMs - region.startMs) / span) * 100;
-  if (leftPct + widthPct < 0 || leftPct > 100) return null;
+  const box = computeVisibleTimelineBoxPct(region.startMs, region.endMs, viewStartMs, viewEndMs, 2);
+  if (!box) return null;
 
   const beginDrag = (e: ReactPointerEvent, kind: "move" | "left" | "right") => {
     e.stopPropagation();
@@ -130,8 +129,8 @@ export function MaskBlock({
       onPointerCancel={handleEnd}
       className="rs-candy-pill group absolute top-1.5 bottom-1.5 cursor-grab select-none active:cursor-grabbing"
       style={{
-        left: `${Math.max(0, leftPct)}%`,
-        width: `${Math.max(2, Math.min(100 - Math.max(0, leftPct), widthPct))}%`,
+        left: `${box.leftPct}%`,
+        width: `${box.widthPct}%`,
         outline: selected ? "2px solid var(--rs-ink)" : "none",
         ["--_c" as string]: "var(--rs-mask)",
       }}

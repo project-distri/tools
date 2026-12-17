@@ -41,6 +41,24 @@ type DragState =
       cornerIndex: 0 | 1 | 2 | 3;
     };
 
+function isConvexClockwiseQuad(pts: readonly [Point2D, Point2D, Point2D, Point2D]): boolean {
+  const minEdgeSq = 0.018 * 0.018;
+  for (let i = 0; i < 4; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % 4]!;
+    const c = pts[(i + 2) % 4]!;
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    if (abx * abx + aby * aby < minEdgeSq) return false;
+    const bcx = c.x - b.x;
+    const bcy = c.y - b.y;
+    // Screen coordinates have +Y downward: clockwise winding requires strictly positive 2D cross product.
+    const cross = abx * bcy - aby * bcx;
+    if (cross <= 1e-4) return false;
+  }
+  return true;
+}
+
 export function MaskGimbalOverlay({
   masks,
   selectedMaskId,
@@ -85,28 +103,43 @@ export function MaskGimbalOverlay({
   const handlePointerMove = (e: ReactPointerEvent) => {
     const drag = dragRef.current;
     if (!drag) return;
-    const mask = visibleMasks.find((m) => m.id === drag.maskId);
+    const mask = masks.find((m) => m.id === drag.maskId);
     if (!mask) return;
     const [sx, sy] = clientToSourceUv(e);
 
     if (drag.kind === "move") {
-      const dx = sx - drag.startUv[0];
-      const dy = sy - drag.startUv[1];
+      let minX = 1;
+      let maxX = 0;
+      let minY = 1;
+      let maxY = 0;
+      for (const p of drag.originQuad) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y);
+        maxY = Math.max(maxY, p.y);
+      }
+      const dx = Math.max(-minX, Math.min(1 - maxX, sx - drag.startUv[0]));
+      const dy = Math.max(-minY, Math.min(1 - maxY, sy - drag.startUv[1]));
       const next = drag.originQuad.map((p) => ({
-        x: Math.max(0, Math.min(1, p.x + dx)),
-        y: Math.max(0, Math.min(1, p.y + dy)),
+        x: p.x + dx,
+        y: p.y + dy,
       })) as unknown as [Point2D, Point2D, Point2D, Point2D];
       onUpdateMaskQuad(mask.id, next, true);
     } else {
-      const next = [...mask.quad] as [Point2D, Point2D, Point2D, Point2D];
-      next[drag.cornerIndex] = { x: sx, y: sy };
-      onUpdateMaskQuad(mask.id, next, true);
+      const next = mask.quad.map((p) => ({ ...p })) as [Point2D, Point2D, Point2D, Point2D];
+      next[drag.cornerIndex] = {
+        x: Math.max(0, Math.min(1, sx)),
+        y: Math.max(0, Math.min(1, sy)),
+      };
+      if (isConvexClockwiseQuad(next)) {
+        onUpdateMaskQuad(mask.id, next, true);
+      }
     }
   };
 
   const handlePointerUp = () => {
     if (!dragRef.current) return;
-    const mask = visibleMasks.find((m) => m.id === dragRef.current!.maskId);
+    const mask = masks.find((m) => m.id === dragRef.current!.maskId);
     if (mask) {
       onUpdateMaskQuad(mask.id, mask.quad, false);
     }

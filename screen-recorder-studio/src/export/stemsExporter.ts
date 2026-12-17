@@ -30,10 +30,16 @@ function safeFilename(name: string, fallback: string): string {
  */
 export async function exportRawStemsZip(
   project: StudioProject,
-  onProgress?: (fraction: number, status: string) => void
+  onProgress?: (fraction: number, status: string) => void,
+  options?: { isCancelled?: () => boolean }
 ): Promise<StemsExportResult> {
   const entries: Zippable = {};
   const includedFiles: string[] = [];
+  const usedPaths = new Set<string>();
+
+  if (options?.isCancelled?.()) {
+    throw new Error("Export cancelled");
+  }
 
   onProgress?.(0.1, "Serializing project timeline metadata...");
   const jsonName = "project.studio.json";
@@ -60,6 +66,9 @@ export async function exportRawStemsZip(
 
   const totalAssets = project.assets.length;
   for (let i = 0; i < totalAssets; i++) {
+    if (options?.isCancelled?.()) {
+      throw new Error("Export cancelled");
+    }
     const asset = project.assets[i]!;
     onProgress?.(
       0.2 + 0.65 * (i / Math.max(1, totalAssets)),
@@ -69,22 +78,31 @@ export async function exportRawStemsZip(
     if (!blob) continue;
 
     const ab = await blob.arrayBuffer();
-    const stemPath = `stems/${asset.kind}-${safeFilename(asset.name, `${asset.id}.bin`)}`;
+    const idPrefix = safeFilename(asset.id, String(i + 1));
+    let stemPath = `stems/${asset.kind}-${idPrefix}-${safeFilename(asset.name, "stem.bin")}`;
+    let dup = 2;
+    while (usedPaths.has(stemPath)) {
+      stemPath = `stems/${asset.kind}-${idPrefix}-${dup++}-${safeFilename(asset.name, "stem.bin")}`;
+    }
+    usedPaths.add(stemPath);
     // Level 0 avoids burning CPU compressing already compressed WebM/MP4/PNG payloads.
     entries[stemPath] = [new Uint8Array(ab), { level: 0 }];
     includedFiles.push(stemPath);
   }
 
+  if (options?.isCancelled?.()) {
+    throw new Error("Export cancelled");
+  }
+
   onProgress?.(0.9, "Writing ZIP central directory...");
   const zipped = zipSync(entries);
-  const copy = new Uint8Array(zipped.byteLength);
-  copy.set(zipped);
+  const ownedBytes = zipped.slice();
 
   onProgress?.(1, `Raw stems bundle ready (${includedFiles.length} files)`);
 
   return {
-    blob: new Blob([copy], { type: "application/zip" }),
-    bytes: copy,
+    blob: new Blob([ownedBytes], { type: "application/zip" }),
+    bytes: ownedBytes,
     fileCount: includedFiles.length,
     includedFiles,
   };

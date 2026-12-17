@@ -38,6 +38,7 @@ export function useEditorShortcuts(options: {
     if (!options.enabled) return undefined;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -49,10 +50,30 @@ export function useEditorShortcuts(options: {
         return;
       }
 
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const role = target?.getAttribute?.("role")?.toLowerCase() ?? "";
+      if (
+        role === "slider" ||
+        role === "spinbutton" ||
+        role === "switch" ||
+        role === "textbox" ||
+        role === "combobox"
+      ) {
+        return;
+      }
 
       const key = e.key.toLowerCase();
+      if (
+        (e.code === "Space" || e.key === " " || e.key === "Enter") &&
+        target &&
+        Boolean(target.closest?.("button, a[href], summary, [role='button'], [role='menuitem'], [role='tab']"))
+      ) {
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
       if (e.code === "Space" || e.key === " " || key === "k") {
+        if (e.repeat) return;
         e.preventDefault();
         options.onTogglePlay();
         return;
@@ -68,36 +89,43 @@ export function useEditorShortcuts(options: {
         return;
       }
       if (key === "s") {
+        if (e.repeat) return;
         e.preventDefault();
         options.onSplitAtPlayhead();
         return;
       }
       if (key === "z" && options.onAddZoomAtPlayhead) {
+        if (e.repeat) return;
         e.preventDefault();
         options.onAddZoomAtPlayhead();
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
+        if (e.repeat) return;
         e.preventDefault();
         options.onRippleDeleteSelected();
         return;
       }
       if (key in QUICK_ZOOM_DEPTHS) {
+        if (e.repeat) return;
         e.preventDefault();
         options.onQuickZoomDepth(QUICK_ZOOM_DEPTHS[key]!);
         return;
       }
       if (key === "n") {
+        if (e.repeat) return;
         e.preventDefault();
         options.onToggleNotes();
         return;
       }
       if (e.key === "?" && options.onToggleShortcutsHelp) {
+        if (e.repeat) return;
         e.preventDefault();
         options.onToggleShortcutsHelp();
         return;
       }
       if (e.key === "Escape" && options.onEscape) {
+        if (e.repeat) return;
         options.onEscape();
         return;
       }

@@ -55,6 +55,7 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
   const [orphans, setOrphans] = useState<RecoveredRecordingSpool[]>([]);
   const [importingPct, setImportingPct] = useState<number | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
 
   const refreshLibrary = useCallback(async () => {
     const [list, orphanList] = await Promise.all([
@@ -124,57 +125,97 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
   };
 
   const handleCreateBlank = async () => {
-    const fresh = newEmptyProject("New Demo Project");
-    await saveProjectToStorage(fresh);
-    await refreshLibrary();
-    setWorkspaceTab("studio");
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      const fresh = newEmptyProject("New Demo Project");
+      await saveProjectToStorage(fresh);
+      await refreshLibrary();
+      setWorkspaceTab("studio");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Failed to create blank project.", "warning");
+    } finally {
+      setBusyAction(false);
+    }
   };
 
   const handleOpenProject = async (id: string) => {
-    const loaded = await loadSavedProject(id);
-    if (!loaded) {
-      pushToast("Could not load project from IndexedDB.", "warning");
-      return;
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      const loaded = await loadSavedProject(id);
+      if (!loaded) {
+        pushToast("Could not load project from IndexedDB.", "warning");
+        return;
+      }
+      loadProject(loaded, { markSaved: true });
+      setWorkspaceTab("studio");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Could not open project.", "warning");
+    } finally {
+      setBusyAction(false);
     }
-    loadProject(loaded, { markSaved: true });
-    setWorkspaceTab("studio");
   };
 
   const handleDeleteProject = async (id: string) => {
-    const deletingActive = useProjectStore.getState().project.id === id;
-    if (deletingActive) {
-      // Detach active store synchronously so previews release deleted OPFS handles and autosave won't resurrect.
-      newEmptyProject("Product Launch Demo");
-    }
-    await deleteSavedProjectAndCleanup(id);
-    const [remaining, orphanList] = await Promise.all([
-      listSavedProjectSummaries().catch(() => []),
-      scanOrphanedCrashSpools(),
-    ]);
-    if (deletingActive && remaining.length > 0) {
-      const nextProj = await loadSavedProject(remaining[0]!.id).catch(() => null);
-      if (nextProj) {
-        loadProject(nextProj, { markSaved: true });
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      const deletingActive = useProjectStore.getState().project.id === id;
+      if (deletingActive) {
+        // Detach active store synchronously so previews release deleted OPFS handles and autosave won't resurrect.
+        newEmptyProject("Product Launch Demo");
       }
+      await deleteSavedProjectAndCleanup(id);
+      const [remaining, orphanList] = await Promise.all([
+        listSavedProjectSummaries().catch(() => []),
+        scanOrphanedCrashSpools(),
+      ]);
+      if (deletingActive && remaining.length > 0) {
+        const nextProj = await loadSavedProject(remaining[0]!.id).catch(() => null);
+        if (nextProj) {
+          loadProject(nextProj, { markSaved: true });
+        }
+      }
+      setProjects(remaining);
+      setOrphans(orphanList);
+      await pwa.refreshStats();
+      pushToast("Deleted local project and freed media chunks.", "info");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Failed to delete project.", "warning");
+    } finally {
+      setBusyAction(false);
     }
-    setProjects(remaining);
-    setOrphans(orphanList);
-    await pwa.refreshStats();
-    pushToast("Deleted local project and freed media chunks.", "info");
   };
 
   const handleRecoverSpool = async (spool: RecoveredRecordingSpool) => {
-    const promoted = await promoteSpoolToProject(spool);
-    loadProject(promoted, { markSaved: true });
-    await refreshLibrary();
-    pushToast("Recovered recording into a new Studio project!", "success");
-    setWorkspaceTab("studio");
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      const promoted = await promoteSpoolToProject(spool);
+      loadProject(promoted, { markSaved: true });
+      await refreshLibrary();
+      pushToast("Recovered recording into a new Studio project!", "success");
+      setWorkspaceTab("studio");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Failed to recover recording spool.", "warning");
+    } finally {
+      setBusyAction(false);
+    }
   };
 
   const handleDiscardSpool = async (sessionId: string) => {
-    await deleteRecoveredRecordingSpool(sessionId);
-    await Promise.all([refreshLibrary(), pwa.refreshStats()]);
-    pushToast("Discarded orphaned recording spool.", "info");
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      await deleteRecoveredRecordingSpool(sessionId);
+      await Promise.all([refreshLibrary(), pwa.refreshStats()]);
+      pushToast("Discarded orphaned recording spool.", "info");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Failed to discard spool.", "warning");
+    } finally {
+      setBusyAction(false);
+    }
   };
 
   return (
@@ -203,7 +244,7 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <button type="button" className="rs-btn-ghost" onClick={handleCreateBlank}>
+                <button type="button" className="rs-btn-ghost" disabled={busyAction} onClick={handleCreateBlank}>
                   <FolderPlus size={13} />
                   <span>New Project</span>
                 </button>
@@ -323,6 +364,7 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                       <div className="flex items-center justify-between gap-2 pt-1">
                         <button
                           type="button"
+                          disabled={busyAction}
                           onClick={() => void handleOpenProject(proj.id)}
                           className={
                             isCurrent
@@ -334,6 +376,7 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                         </button>
                         <button
                           type="button"
+                          disabled={busyAction}
                           onClick={() => void handleDeleteProject(proj.id)}
                           className="rs-icon-btn h-7 w-7"
                           title="Delete project & reclaim OPFS storage"

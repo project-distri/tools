@@ -353,9 +353,11 @@ export class ZoomTransformTimeline {
     stepMs?: number;
     edgeSnapRatio?: number;
   }) {
-    this.stepMs = Math.max(2, options.stepMs ?? ZOOM_LUT_STEP_MS);
+    const rawStep = options.stepMs ?? ZOOM_LUT_STEP_MS;
+    this.stepMs = Math.max(2, Number.isFinite(rawStep) ? rawStep : ZOOM_LUT_STEP_MS);
     const springConfig = options.spring ?? CAMERA_SPRING_PRESETS.smooth;
-    const edgeSnapRatio = options.edgeSnapRatio ?? DEFAULT_EDGE_SNAP_RATIO;
+    const rawEdgeSnap = options.edgeSnapRatio ?? DEFAULT_EDGE_SNAP_RATIO;
+    const edgeSnapRatio = Number.isFinite(rawEdgeSnap) ? rawEdgeSnap : DEFAULT_EDGE_SNAP_RATIO;
 
     const sortedZooms = options.zoomRegions
       .filter((z) => Number.isFinite(z.startMs) && Number.isFinite(z.endMs) && z.endMs > z.startMs)
@@ -366,13 +368,18 @@ export class ZoomTransformTimeline {
     const cursorSamples = options.cursorSamples ?? [];
     for (const seg of sortedZooms) {
       if (seg.mode === "auto") {
-        clustersById.set(seg.id, buildTimeWeightedClusters(cursorSamples, seg.startMs, seg.endMs, seg.depth));
+        const safeDepth = Number.isFinite(seg.depth) ? Math.max(1, seg.depth) : 1.8;
+        clustersById.set(seg.id, buildTimeWeightedClusters(cursorSamples, seg.startMs, seg.endMs, safeDepth));
       }
     }
 
-    const totalMs = Math.max(
-      options.totalDurationMs,
-      sortedZooms.reduce((m, z) => Math.max(m, z.endMs), 0)
+    const rawTotal = Number.isFinite(options.totalDurationMs) ? Math.max(0, options.totalDurationMs) : 0;
+    const totalMs = Math.min(
+      6 * 3600_000, // Hard 6-hour safety bound against Infinity/absurd LUT allocation OOM
+      Math.max(
+        rawTotal,
+        sortedZooms.reduce((m, z) => Math.max(m, z.endMs), 0)
+      )
     );
     // Simulate 600 ms past totalMs so any closing zoom-out spring settles back to 1.0x cleanly.
     const totalSteps = Math.max(2, Math.ceil((totalMs + 600) / this.stepMs) + 1);
@@ -416,10 +423,14 @@ export class ZoomTransformTimeline {
             focus = calculateFollowCenter(match.centerX, match.centerY, edgeSnapRatio);
           }
         }
+        const safeDepth = Number.isFinite(activeSeg.depth) ? activeSeg.depth : 1;
         return {
           active: true,
-          amount: Math.max(1, activeSeg.depth),
-          center: { x: clampUnit(focus.x), y: clampUnit(focus.y) },
+          amount: Math.max(1, safeDepth),
+          center: {
+            x: Number.isFinite(focus.x) ? clampUnit(focus.x) : 0.5,
+            y: Number.isFinite(focus.y) ? clampUnit(focus.y) : 0.5,
+          },
         };
       }
 
@@ -500,7 +511,8 @@ export class ZoomTransformTimeline {
       };
     }
 
-    const pos = Math.max(0, timelineMs) / this.stepMs;
+    const safeTimeMs = Number.isFinite(timelineMs) ? Math.max(0, timelineMs) : 0;
+    const pos = safeTimeMs / this.stepMs;
     const idx = Math.min(last, Math.floor(pos));
     const next = Math.min(last, idx + 1);
     const frac = Math.max(0, Math.min(1, pos - idx));

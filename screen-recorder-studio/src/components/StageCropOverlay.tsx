@@ -93,18 +93,37 @@ export function StageCropOverlay({
 
     if (activeLock) {
       const uvRatio = activeLock / Math.max(0.1, srcAspect);
-      const w = right - left;
-      const desiredH = w / uvRatio;
-      if (handle.includes("n") && !handle.includes("s")) {
-        top = Math.max(0, bottom - desiredH);
+      const minW = Math.max(0.08, 0.08 * uvRatio);
+      const minH = minW / uvRatio;
+      const isVerticalEdgeOnly =
+        (handle === "n" || handle === "s") && !handle.includes("w") && !handle.includes("e");
+
+      if (isVerticalEdgeOnly) {
+        const maxHByBounds = handle === "n" ? bottom : 1 - top;
+        const maxH = Math.min(maxHByBounds, 1 / uvRatio);
+        const clampedH = Math.max(minH, Math.min(maxH, bottom - top));
+        if (handle === "n") top = bottom - clampedH;
+        else bottom = top + clampedH;
+
+        const targetW = clampedH * uvRatio;
+        const centerX = (left + right) * 0.5;
+        left = Math.max(0, Math.min(1 - targetW, centerX - targetW * 0.5));
+        right = left + targetW;
       } else {
-        bottom = Math.min(1, top + desiredH);
-      }
-      const adjustedW = (bottom - top) * uvRatio;
-      if (handle.includes("w") && !handle.includes("e")) {
-        left = Math.max(0, right - adjustedW);
-      } else {
-        right = Math.min(1, left + adjustedW);
+        const maxWByBounds = handle.includes("w") && !handle.includes("e") ? right : 1 - left;
+        const maxHByBounds = handle.includes("n") && !handle.includes("s") ? bottom : 1 - top;
+        const maxW = Math.min(maxWByBounds, maxHByBounds * uvRatio, 1, uvRatio);
+        const desiredW = Math.max(
+          minW,
+          Math.min(maxW, Math.max(right - left, (bottom - top) * uvRatio))
+        );
+        const desiredH = desiredW / uvRatio;
+
+        if (handle.includes("w") && !handle.includes("e")) left = right - desiredW;
+        else right = left + desiredW;
+
+        if (handle.includes("n") && !handle.includes("s")) top = bottom - desiredH;
+        else bottom = top + desiredH;
       }
     }
 

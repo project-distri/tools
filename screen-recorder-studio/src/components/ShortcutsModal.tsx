@@ -60,7 +60,7 @@ export function ShortcutsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="rs-surface w-full max-w-lg rounded-2xl p-5 space-y-4"
+        className="rs-surface max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl p-5 space-y-4"
         style={{ boxShadow: "var(--rs-shadow-float)" }}
       >
         <div className="flex items-center justify-between">

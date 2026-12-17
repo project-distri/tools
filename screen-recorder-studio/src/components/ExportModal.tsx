@@ -17,7 +17,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   computeTargetVideoBitrate,
   estimateExportSizeBytes,
@@ -85,6 +85,30 @@ export function ExportModal({
   const [pendingResult, setPendingResult] = useState<ExportMediaResult | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const cancelledRef = useRef(false);
+
+  // Clear stale completed artifacts & errors when closing, changing project, or changing format.
+  useEffect(() => {
+    setPendingResult(null);
+    setSaveError(null);
+    if (!open) {
+      setProgress(0);
+      setStatusMessage("");
+    }
+  }, [open, project.id, format]);
+
+  // Dismiss via Escape key while dialog is open.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (exporting) cancelledRef.current = true;
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [exporting, onClose, open]);
 
   const supportsFilePicker =
     typeof window !== "undefined" &&
@@ -175,8 +199,11 @@ export function ExportModal({
         onNotify(`Streamed ${result.fileName} straight to disk cleanly.`, "success");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Export failed";
-      if (!cancelledRef.current && msg !== "Export cancelled") {
+      const isAbort =
+        (err as { name?: string })?.name === "AbortError" ||
+        (err instanceof Error && err.message === "Export cancelled");
+      if (!cancelledRef.current && !isAbort) {
+        const msg = err instanceof Error ? err.message : "Export failed";
         setSaveError(msg);
         onNotify(msg, "warning");
       } else {
@@ -193,9 +220,13 @@ export function ExportModal({
       role="dialog"
       aria-modal="true"
       aria-label="Export Studio Video"
+      onClick={() => {
+        if (!exporting) onClose();
+      }}
     >
       <div
-        className="rs-surface w-full max-w-xl rounded-2xl p-5 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+        className="rs-surface max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl p-5 space-y-4"
         style={{ boxShadow: "var(--rs-shadow-float)" }}
       >
         <div className="flex items-center justify-between">

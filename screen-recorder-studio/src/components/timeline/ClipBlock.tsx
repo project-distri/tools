@@ -8,6 +8,7 @@ import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react
 import { Gauge, VolumeX } from "lucide-react";
 import type { AudioPeaksData } from "../../audio/waveformExtractor";
 import type { ClipRegion } from "../../schema/project";
+import { computeVisibleTimelineBoxPct } from "../../schema/spanMath";
 import { formatTimeLabel } from "./PlayheadRuler";
 
 interface ClipBlockProps {
@@ -44,12 +45,11 @@ export function ClipBlock({
   } | null>(null);
 
   const span = Math.max(100, viewEndMs - viewStartMs);
-  const leftPct = ((clip.startMs - viewStartMs) / span) * 100;
-  const widthPct = ((clip.endMs - clip.startMs) / span) * 100;
+  const box = computeVisibleTimelineBoxPct(clip.startMs, clip.endMs, viewStartMs, viewEndMs, 3);
 
   useEffect(() => {
     const canvas = waveCanvasRef.current;
-    if (!canvas || !peaks || peaks.peaks.length === 0) return;
+    if (!box || !canvas || !peaks || peaks.peaks.length === 0) return;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -63,8 +63,15 @@ export function ClipBlock({
     }
 
     ctx.clearRect(0, 0, w, h);
-    const srcStart = clip.sourceStartMs ?? 0;
-    const srcEnd = clip.sourceEndMs ?? peaks.durationMs;
+    const spd = clip.speed || 1;
+    const clipSrcBase = clip.sourceStartMs ?? 0;
+    const visTimelineStart = Math.max(clip.startMs, viewStartMs);
+    const visTimelineEnd = Math.min(clip.endMs, viewEndMs);
+    const srcStart = clipSrcBase + Math.max(0, visTimelineStart - clip.startMs) * spd;
+    const srcEnd =
+      clip.sourceEndMs !== undefined
+        ? Math.min(clip.sourceEndMs, clipSrcBase + Math.max(0, visTimelineEnd - clip.startMs) * spd)
+        : peaks.durationMs;
     const srcSpan = Math.max(1, srcEnd - srcStart);
     const bucketsPerMs = peaks.peaks.length / Math.max(1, peaks.durationMs);
     const midY = h * 0.5;
@@ -86,9 +93,21 @@ export function ClipBlock({
     ctx.strokeStyle = clip.muted ? "rgba(255,255,255,0.22)" : "rgba(224, 231, 255, 0.78)";
     ctx.lineWidth = Math.max(1, dpr * 0.9);
     ctx.stroke();
-  }, [peaks, clip.sourceStartMs, clip.sourceEndMs, clip.muted, viewStartMs, viewEndMs, widthPct]);
+  }, [
+    box,
+    peaks,
+    clip.startMs,
+    clip.endMs,
+    clip.sourceStartMs,
+    clip.sourceEndMs,
+    clip.speed,
+    clip.muted,
+    viewStartMs,
+    viewEndMs,
+    laneWidthPx,
+  ]);
 
-  if (leftPct + widthPct < 0 || leftPct > 100) return null;
+  if (!box) return null;
 
   const beginTrim = (e: ReactPointerEvent, side: "left" | "right") => {
     if (!onTrimEdge) return;
@@ -136,8 +155,8 @@ export function ClipBlock({
       className="rs-tl-clip group relative flex h-full cursor-pointer items-center justify-between overflow-hidden px-3 select-none"
       style={{
         position: "absolute",
-        left: `${Math.max(0, leftPct)}%`,
-        width: `${Math.max(3, Math.min(100 - Math.max(0, leftPct), widthPct))}%`,
+        left: `${box.leftPct}%`,
+        width: `${box.widthPct}%`,
         outline: selected ? "2px solid var(--rs-accent)" : "none",
       }}
     >

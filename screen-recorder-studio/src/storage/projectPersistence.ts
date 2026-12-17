@@ -17,10 +17,12 @@ import {
   hasOpfsSupport,
   pruneUnusedOpfsEntries,
   readMediaFromBrowserOpfs,
+  releaseOpfsSource,
 } from "./opfsSourceCache";
 import {
   canUseRecordingSpool,
   deleteRecoveredRecordingSpool,
+  listOrphanedRecordingSpoolMetadata,
   RECORDING_SPOOL_LIVE_MIN_IDLE_MS,
   recoverOrphanedRecordingSpools,
   recoverRecordingSpoolSession,
@@ -249,13 +251,21 @@ export async function deleteSavedProjectAndCleanup(
     for (const asset of existing.assets) {
       if (stillUsedKeys.has(asset.storageKey)) continue;
       if (asset.storageBackend === "opfs") {
+        releaseOpfsSource(asset.storageKey);
         await deleteMediaFromBrowserOpfs(asset.storageKey);
       } else if (asset.storageBackend === "idb-spool" && canUseRecordingSpool()) {
         await deleteRecoveredRecordingSpool(asset.storageKey).catch(() => undefined);
+      } else if (asset.storageBackend === "memory") {
+        memoryBlobCache.delete(asset.storageKey);
       }
     }
     await pruneUnusedOpfsEntries(stillUsedKeys);
   }
+}
+
+/** Registers a fallback in-memory recording/import Blob so `resolveProjectMediaBlob` resolves it. */
+export function registerMemoryMediaBlob(storageKey: string, blob: Blob): void {
+  memoryBlobCache.set(storageKey, blob);
 }
 
 /**
@@ -396,10 +406,17 @@ export async function importExternalVideoFileToOpfsAsset(
   let storageBackend: StudioMediaAsset["storageBackend"] = "memory";
 
   if (hasOpfsSupport()) {
-    await copyMediaToBrowserOpfs(entryKey, file, {
-      onProgress: (p) => onProgress?.(p.copiedBytes, p.totalBytes),
-    });
-    storageBackend = "opfs";
+    try {
+      await copyMediaToBrowserOpfs(entryKey, file, {
+        onProgress: (p) => onProgress?.(p.copiedBytes, p.totalBytes),
+      });
+      storageBackend = "opfs";
+    } catch {
+      storageBackend = "memory";
+    }
+  }
+  if (storageBackend === "memory") {
+    registerMemoryMediaBlob(entryKey, file);
   }
 
   const meta = await probeVideoFileMetadata(file);
@@ -459,6 +476,19 @@ export async function promoteSpoolToProject(
     showSourceAudio: true,
   });
   return saveProjectToStorage(project, backend);
+}
+
+/** Lightweight metadata-only count of orphaned crash spools for boot notifications without hydrating chunk Blobs into RAM. */
+export async function countOrphanedCrashSpools(): Promise<number> {
+  if (!canUseRecordingSpool()) return 0;
+  try {
+    const orphans = await listOrphanedRecordingSpoolMetadata(undefined, {
+      minIdleMs: RECORDING_SPOOL_LIVE_MIN_IDLE_MS,
+    });
+    return orphans.length;
+  } catch {
+    return 0;
+  }
 }
 
 export async function scanOrphanedCrashSpools(): Promise<RecoveredRecordingSpool[]> {

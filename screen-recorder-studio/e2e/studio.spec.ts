@@ -47,15 +47,14 @@ test("loads PWA shell under 2 MB with valid manifest and DistriDash branding", a
 
 test("supports capture/studio toggle, zoom/mask additions, and BYOK local commands", async ({ page }) => {
   await page.goto("./", { waitUntil: "networkidle" });
-  await page.getByRole("button", { name: "Studio" }).click();
+  await page.getByRole("button", { name: /Studio Editor/i }).click();
 
-  await page.getByRole("button", { name: "Zoom" }).click();
-  await page.getByRole("button", { name: /Quick Zoom|Center/i }).first().click();
+  await page.getByRole("button", { name: /Add Zoom Segment/i }).first().click();
 
-  await page.getByRole("button", { name: /AI Timeline Copilot/i }).click();
+  await page.getByRole("button", { name: /AI Copilot/i }).click();
   await page.getByRole("button", { name: /Run Timeline Edits/i }).click();
   await page.getByRole("button", { name: "Close" }).click();
 
-  await page.getByRole("button", { name: /Export MP4/i }).click();
+  await page.getByRole("button", { name: "Export" }).click();
   await page.getByRole("button", { name: /Stems ZIP/i }).click();
 });

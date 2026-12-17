@@ -111,6 +111,7 @@ interface GpuHandles {
   plainBindGroup: GPUBindGroup | null;
   fullBindGroup: GPUBindGroup | null;
   lastScreenToken: number | string | undefined;
+  hasUploadedFrame: boolean;
 }
 
 /**
@@ -123,39 +124,46 @@ export class WebGpuCompositor implements StudioCompositorBackend {
   readonly kind = "webgpu" as const;
   private handles: GpuHandles | null = null;
   private overlayCanvas: HTMLCanvasElement;
+  private disposed = false;
   private width = 1280;
   private height = 720;
 
   private constructor(
     private readonly gpuCanvas: HTMLCanvasElement,
     overlayCanvas: HTMLCanvasElement,
-    handles: GpuHandles
+    handles: GpuHandles,
+    private readonly onContextLost?: () => void
   ) {
     this.overlayCanvas = overlayCanvas;
     this.handles = handles;
     this.resize(gpuCanvas.width || 1280, gpuCanvas.height || 720);
+    void handles.device.lost.then((info) => {
+      if (this.disposed || info.reason === "destroyed") return;
+      this.handles = null;
+      this.onContextLost?.();
+    });
   }
 
   /**
    * Requests a high-performance WebGPU adapter/device and compiles both the `plain` and `full`
    * compositor pipelines plus the `mask` shader pipeline.
-   *
-   * @param gpuCanvas - Primary canvas receiving WebGPU render pass output.
-   * @param overlayCanvas - Stacked 2D canvas receiving synchronized overlays.
-   * @returns Initialized compositor instance, or `null` if WebGPU is unavailable/unsupported so
-   *   callers can fall back to {@link WebglFallbackCompositor}.
    */
   static async create(
     gpuCanvas: HTMLCanvasElement,
-    overlayCanvas: HTMLCanvasElement
+    overlayCanvas: HTMLCanvasElement,
+    onContextLost?: () => void
   ): Promise<WebGpuCompositor | null> {
     if (typeof navigator === "undefined" || !("gpu" in navigator)) return null;
+    let device: GPUDevice | null = null;
     try {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
       if (!adapter) return null;
-      const device = await adapter.requestDevice();
+      device = await adapter.requestDevice();
       const context = gpuCanvas.getContext("webgpu") as unknown as GPUCanvasContext | null;
-      if (!context) return null;
+      if (!context) {
+        device.destroy();
+        return null;
+      }
 
       const format = navigator.gpu.getPreferredCanvasFormat();
       context.configure({ device, format, alphaMode: "premultiplied" });
@@ -175,7 +183,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
       const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
 
       const makePipe = (module: GPUShaderModule, fsEntry: string) =>
-        device.createRenderPipeline({
+        device!.createRenderPipeline({
           layout: pipelineLayout,
           vertex: { module, entryPoint: "vs_main" },
           fragment: { module, entryPoint: fsEntry, targets: [{ format }] },
@@ -207,34 +215,47 @@ export class WebGpuCompositor implements StudioCompositorBackend {
           GPU_TEXTURE_USAGE_RENDER_ATTACHMENT,
       });
 
-      return new WebGpuCompositor(gpuCanvas, overlayCanvas, {
-        device,
-        context,
-        format,
-        plainPipeline,
-        fullPipeline,
-        maskPipeline,
-        uniformBuffer,
-        sampler,
-        sourceTexture,
-        sourceWidth: 2,
-        sourceHeight: 2,
-        plainBindGroup: null,
-        fullBindGroup: null,
-        lastScreenToken: undefined,
-      });
+      return new WebGpuCompositor(
+        gpuCanvas,
+        overlayCanvas,
+        {
+          device,
+          context,
+          format,
+          plainPipeline,
+          fullPipeline,
+          maskPipeline,
+          uniformBuffer,
+          sampler,
+          sourceTexture,
+          sourceWidth: 2,
+          sourceHeight: 2,
+          plainBindGroup: null,
+          fullBindGroup: null,
+          lastScreenToken: undefined,
+          hasUploadedFrame: false,
+        },
+        onContextLost
+      );
     } catch {
+      try {
+        device?.destroy();
+      } catch {
+        // Ignore cleanup failure
+      }
       return null;
     }
   }
 
   /**
    * Resizes both the WebGPU swapchain canvas and the paired 2D overlay canvas, clamping each
-   * axis to at least `2 px` to keep GPU textures and render attachments valid.
+   * axis to at least `2 px` and rejecting non-finite dimensions.
    */
   resize(width: number, height: number): void {
-    this.width = Math.max(2, Math.floor(width));
-    this.height = Math.max(2, Math.floor(height));
+    const safeW = Number.isFinite(width) ? width : this.width;
+    const safeH = Number.isFinite(height) ? height : this.height;
+    this.width = Math.max(2, Math.floor(safeW));
+    this.height = Math.max(2, Math.floor(safeH));
     this.gpuCanvas.width = this.width;
     this.gpuCanvas.height = this.height;
     this.overlayCanvas.width = this.width;
@@ -269,27 +290,47 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     const h = this.handles;
     if (!h) return;
 
-    const srcW = Math.max(2, Math.floor(input.screenWidth || 1920));
-    const srcH = Math.max(2, Math.floor(input.screenHeight || 1080));
+    let srcW = Math.max(2, Math.floor(input.screenWidth || 1920));
+    let srcH = Math.max(2, Math.floor(input.screenHeight || 1080));
 
     if (input.screenSource) {
-      this.ensureSourceTexture(srcW, srcH);
-      const tokenChanged =
-        input.screenFrameToken === undefined || input.screenFrameToken !== h.lastScreenToken;
-      if (tokenChanged) {
-        try {
-          h.device.queue.copyExternalImageToTexture(
-            { source: input.screenSource as GPUCopyExternalImageSource },
-            { texture: h.sourceTexture },
-            { width: srcW, height: srcH }
-          );
-          h.lastScreenToken = input.screenFrameToken;
-        } catch {
-          // Video elements can temporarily throw during seek or before first decoded frame.
+      const s = input.screenSource as {
+        readyState?: number;
+        videoWidth?: number;
+        videoHeight?: number;
+        naturalWidth?: number;
+        naturalHeight?: number;
+        codedWidth?: number;
+        codedHeight?: number;
+        width?: number;
+        height?: number;
+      };
+      const intrinsicW = s.videoWidth || s.naturalWidth || s.codedWidth || (typeof s.width === "number" ? s.width : 0) || 0;
+      const intrinsicH = s.videoHeight || s.naturalHeight || s.codedHeight || (typeof s.height === "number" ? s.height : 0) || 0;
+      const ready = typeof s.readyState !== "number" || s.readyState >= 2;
+      if (ready && intrinsicW >= 2 && intrinsicH >= 2) {
+        srcW = intrinsicW;
+        srcH = intrinsicH;
+        this.ensureSourceTexture(srcW, srcH);
+        const tokenChanged =
+          input.screenFrameToken === undefined || input.screenFrameToken !== h.lastScreenToken;
+        if (tokenChanged) {
+          try {
+            h.device.queue.copyExternalImageToTexture(
+              { source: input.screenSource as GPUCopyExternalImageSource },
+              { texture: h.sourceTexture },
+              { width: srcW, height: srcH }
+            );
+            h.lastScreenToken = input.screenFrameToken;
+            h.hasUploadedFrame = true;
+          } catch {
+            // Video elements can temporarily throw during seek or before first decoded frame.
+          }
         }
       }
     } else {
       h.lastScreenToken = undefined;
+      h.hasUploadedFrame = false;
     }
 
     // Fit cropped footage rectangle inside stage padding and combine crop + camera zoom bounds.
@@ -385,11 +426,11 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     f32[29] = c1[1];
     f32[30] = c1[2];
     f32[31] = useFull ? 1 : 0;
-    // invH row0..row2
+    // invH row0..row2 (`invH0.w` carries hasUploadedFrame flag so idle empty screens show slate card bg)
     f32[32] = inv[0]!;
     f32[33] = inv[1]!;
     f32[34] = inv[2]!;
-    f32[35] = 0;
+    f32[35] = h.hasUploadedFrame ? 1 : 0;
     f32[36] = inv[3]!;
     f32[37] = inv[4]!;
     f32[38] = inv[5]!;
@@ -458,6 +499,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
 
   /** Releases owned GPU textures, buffers, and device context. */
   dispose(): void {
+    this.disposed = true;
     if (!this.handles) return;
     this.handles.sourceTexture.destroy();
     this.handles.uniformBuffer.destroy();

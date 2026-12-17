@@ -34,12 +34,13 @@ async function sendTabCommand(tabId, message) {
   } catch {
     await ensureBootstrapInjected(tabId);
     try {
-      return await chrome.tabs.sendMessage(tabId, message);
+      const retryResp = await chrome.tabs.sendMessage(tabId, message);
+      if (retryResp && retryResp.ok) return retryResp;
     } catch {
       return { ok: false, error: "Page blocks content script injection." };
     }
   }
-  return { ok: true };
+  return { ok: false, error: "Content script did not acknowledge command." };
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -68,16 +69,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === "relay-telemetry-to-studio") {
     void (async () => {
       const studioTabs = await chrome.tabs.query({ url: STUDIO_TAB_PATTERNS });
-      for (const tab of studioTabs) {
-        if (typeof tab.id === "number") {
-          chrome.tabs.sendMessage(tab.id, {
-            target: "companion-studio-tab",
-            type: "telemetry-bundle",
-            payload: message.payload,
-          }).catch(() => undefined);
-        }
-      }
-      sendResponse({ ok: true, delivered: studioTabs.length });
+      let delivered = 0;
+      await Promise.all(
+        studioTabs.map(async (tab) => {
+          if (typeof tab.id !== "number") return;
+          try {
+            const resp = await chrome.tabs.sendMessage(tab.id, {
+              target: "companion-studio-tab",
+              type: "telemetry-bundle",
+              payload: message.payload,
+            });
+            if (resp && resp.ok) delivered += 1;
+          } catch {
+            // Tab lacks active content listener
+          }
+        })
+      );
+      sendResponse({ ok: true, delivered });
     })();
     return true;
   }

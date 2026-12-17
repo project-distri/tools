@@ -295,6 +295,8 @@ export function useAudioPreviewSync({
   const assets = project.assets;
   const clips = project.timeline.clipRegions;
   const captionCues = project.timeline.captionCues;
+  const audioDuckMusic = project.timeline.appearance.audioDuckMusic;
+  const activeClipAssetId = resolveClipSourceTimeSec(playheadMs, clips).clip?.assetId ?? null;
 
   // 1. Resolve & tear down per-region HTMLAudioElements whenever assets or regions change.
   useEffect(() => {
@@ -355,9 +357,14 @@ export function useAudioPreviewSync({
     };
   }, [audioRegions, assets]);
 
-  // 2. Resolve optional companion source audio element for the screen/primary asset.
+  // 2. Resolve optional companion source audio element matched to active clip's assetId.
   useEffect(() => {
-    if (!syncPrimaryClipAudio) {
+    const screenAsset =
+      (activeClipAssetId ? assets.find((a) => a.id === activeClipAssetId) : undefined) ??
+      assets.find((a) => a.kind === "screen" || a.kind === "mixed") ??
+      null;
+
+    if (!syncPrimaryClipAudio || !screenAsset) {
       if (sourceElementRef.current) {
         sourceElementRef.current.pause();
         sourceElementRef.current.src = "";
@@ -370,10 +377,6 @@ export function useAudioPreviewSync({
       sourceAssetKeyRef.current = null;
       return;
     }
-
-    const screenAsset =
-      assets.find((a) => a.kind === "screen" || a.kind === "mixed") ?? assets[0] ?? null;
-    if (!screenAsset) return;
     const key = `${screenAsset.id}:${screenAsset.storageKey}`;
     if (sourceAssetKeyRef.current === key && sourceElementRef.current) return;
 
@@ -398,7 +401,7 @@ export function useAudioPreviewSync({
     return () => {
       cancelled = true;
     };
-  }, [assets, syncPrimaryClipAudio]);
+  }, [activeClipAssetId, assets, syncPrimaryClipAudio]);
 
   // 3. Synchronize playback, drift, fade envelope & smooth music ducking each frame/tick.
   useEffect(() => {
@@ -406,7 +409,8 @@ export function useAudioPreviewSync({
     const frameSec = playing && dtMs > 0 && dtMs < 250 ? dtMs / 1000 : 1 / 60;
     duckStateRef.current.lastPlayheadMs = playheadMs;
 
-    const speechActive = isSpeechActiveAtTime(playheadMs, audioRegions, captionCues);
+    const speechActive =
+      audioDuckMusic && isSpeechActiveAtTime(playheadMs, audioRegions, captionCues);
     if (speechActive) {
       duckStateRef.current.sinceSpeechSec = 0;
     } else if (playing) {
@@ -425,7 +429,7 @@ export function useAudioPreviewSync({
       : speechActive
         ? MUSIC_DUCK_CONFIG.depthDb
         : 0;
-    const duckLinear = dbToLinearGain(duckStateRef.current.currentDb);
+    const duckLinear = audioDuckMusic ? dbToLinearGain(duckStateRef.current.currentDb) : 1;
 
     const safeMaster = muted ? 0 : Math.max(0, Math.min(1, masterVolume));
 
@@ -436,12 +440,19 @@ export function useAudioPreviewSync({
 
       const inRegion = playheadMs >= region.startMs && playheadMs < region.endMs;
       const envGain = computeAudioRegionEnvelopeGain(region, playheadMs);
-      const duckMult = region.kind === "music" && region.duckUnderSpeech ? duckLinear : 1;
+      const duckMult =
+        region.kind === "music" && region.duckUnderSpeech && audioDuckMusic ? duckLinear : 1;
       audio.volume = Math.max(0, Math.min(1, envGain * duckMult * safeMaster));
 
       if (playing && inRegion && !muted) {
-        enablePitchPreservingPlayback(audio);
         const targetSec = (playheadMs - region.startMs + region.sourceStartMs) / 1000;
+        const dur = audio.duration;
+        const pastEnd = Number.isFinite(dur) && dur > 0 && targetSec >= dur - 0.02;
+        if (pastEnd || audio.ended) {
+          if (!audio.paused) audio.pause();
+          continue;
+        }
+        enablePitchPreservingPlayback(audio);
         syncPreviewAudioTime(audio, targetSec, USER_AUDIO_PREVIEW_SEEK_DRIFT_SECONDS);
         const nextRate = getMediaSyncPlaybackRate(1, audio.currentTime, targetSec);
         if (Math.abs(audio.playbackRate - nextRate) > 0.002) {
@@ -472,25 +483,42 @@ export function useAudioPreviewSync({
       const mapping = resolveClipSourceTimeSec(playheadMs, clips);
       const activeClip = mapping.clip;
       if (activeClip && !activeClip.muted && activeClip.showSourceAudio) {
-        enablePitchPreservingPlayback(srcAudio);
-        srcAudio.volume = Math.max(0, Math.min(1, activeClip.gain * safeMaster));
-        const tolerance = playing
-          ? SOURCE_AUDIO_PREVIEW_LIVE_SEEK_DRIFT_SECONDS
-          : SOURCE_AUDIO_PREVIEW_PAUSED_SEEK_DRIFT_SECONDS;
-        syncPreviewAudioTime(srcAudio, mapping.sourceTimeSec, tolerance, !playing);
-        if (Math.abs(srcAudio.playbackRate - activeClip.speed) > 0.001) {
-          srcAudio.playbackRate = Math.max(0.25, Math.min(4, activeClip.speed));
-        }
-        if (playing && !muted && srcAudio.paused && !srcAudio.seeking) {
-          void srcAudio.play().catch(() => undefined);
-        } else if ((!playing || muted) && !srcAudio.paused) {
-          srcAudio.pause();
+        const dur = srcAudio.duration;
+        const pastEnd =
+          Number.isFinite(dur) && dur > 0 && mapping.sourceTimeSec >= dur - 0.02;
+        if (playing && !muted && pastEnd) {
+          if (!srcAudio.paused) srcAudio.pause();
+        } else {
+          enablePitchPreservingPlayback(srcAudio);
+          srcAudio.volume = Math.max(0, Math.min(1, activeClip.gain * safeMaster));
+          const tolerance = playing
+            ? SOURCE_AUDIO_PREVIEW_LIVE_SEEK_DRIFT_SECONDS
+            : SOURCE_AUDIO_PREVIEW_PAUSED_SEEK_DRIFT_SECONDS;
+          syncPreviewAudioTime(srcAudio, mapping.sourceTimeSec, tolerance, !playing);
+          if (Math.abs(srcAudio.playbackRate - activeClip.speed) > 0.001) {
+            srcAudio.playbackRate = Math.max(0.25, Math.min(4, activeClip.speed));
+          }
+          if (playing && !muted && srcAudio.paused && !srcAudio.seeking && !srcAudio.ended) {
+            void srcAudio.play().catch(() => undefined);
+          } else if ((!playing || muted) && !srcAudio.paused) {
+            srcAudio.pause();
+          }
         }
       } else if (!srcAudio.paused) {
         srcAudio.pause();
       }
     }
-  }, [audioRegions, captionCues, clips, masterVolume, muted, playheadMs, playing, syncPrimaryClipAudio]);
+  }, [
+    audioDuckMusic,
+    audioRegions,
+    captionCues,
+    clips,
+    masterVolume,
+    muted,
+    playheadMs,
+    playing,
+    syncPrimaryClipAudio,
+  ]);
 
   // 4. Clean unmount teardown of pooled elements and Blob URLs.
   useEffect(() => {

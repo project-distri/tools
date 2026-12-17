@@ -147,8 +147,11 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
   private locs: WebglUniformLocations | null = null;
   private hasUploadedFrame = false;
   private lastScreenToken: number | string | undefined;
+  private contextLost = false;
   private width = 1280;
   private height = 720;
+  private readonly onContextLostListener: (e: Event) => void;
+  private readonly onContextRestoredListener: () => void;
 
   /**
    * @param baseCanvas - Canvas backing the WebGL2 or Canvas 2D primary footage pass.
@@ -156,61 +159,93 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
    */
   constructor(
     private readonly baseCanvas: HTMLCanvasElement,
-    private readonly overlayCanvas: HTMLCanvasElement
+    private readonly overlayCanvas: HTMLCanvasElement,
+    private readonly onContextRestoredCallback?: () => void
   ) {
-    const gl = baseCanvas.getContext("webgl2", {
-      premultipliedAlpha: true,
-      antialias: true,
-      preserveDrawingBuffer: true,
-    });
-    if (gl) {
-      const vs = compileShader(gl, gl.VERTEX_SHADER, VS_GL3);
-      const fs = compileShader(gl, gl.FRAGMENT_SHADER, FS_GL3);
-      const prog = gl.createProgram();
-      if (vs && fs && prog) {
-        gl.attachShader(prog, vs);
-        gl.attachShader(prog, fs);
-        gl.linkProgram(prog);
-        if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-          this.gl = gl;
-          this.program = prog;
-          this.vao = gl.createVertexArray();
-          this.texture = gl.createTexture();
-          this.locs = {
-            uTex: gl.getUniformLocation(prog, "uTex"),
-            uOutputSize: gl.getUniformLocation(prog, "uOutputSize"),
-            uFrameSize: gl.getUniformLocation(prog, "uFrameSize"),
-            uCardHalfSize: gl.getUniformLocation(prog, "uCardHalfSize"),
-            uCropBounds: gl.getUniformLocation(prog, "uCropBounds"),
-            uCardStyle: gl.getUniformLocation(prog, "uCardStyle"),
-            uBg0: gl.getUniformLocation(prog, "uBg0"),
-            uBg1: gl.getUniformLocation(prog, "uBg1"),
-            uBgTransparent: gl.getUniformLocation(prog, "uBgTransparent"),
-            uInvH0: gl.getUniformLocation(prog, "uInvH0"),
-            uInvH1: gl.getUniformLocation(prog, "uInvH1"),
-            uInvH2: gl.getUniformLocation(prog, "uInvH2"),
-            uHasFrame: gl.getUniformLocation(prog, "uHasFrame"),
-          };
-          gl.bindTexture(gl.TEXTURE_2D, this.texture);
-          // Clamp edges so linear filtering near crop boundaries never wraps opposite frame pixels.
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        }
-      }
-    }
+    this.onContextLostListener = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+      this.hasUploadedFrame = false;
+      this.lastScreenToken = undefined;
+    };
+    this.onContextRestoredListener = () => {
+      this.contextLost = false;
+      this.hasUploadedFrame = false;
+      this.lastScreenToken = undefined;
+      this.initWebGlContext();
+      this.onContextRestoredCallback?.();
+    };
+    baseCanvas.addEventListener("webglcontextlost", this.onContextLostListener);
+    baseCanvas.addEventListener("webglcontextrestored", this.onContextRestoredListener);
+
+    this.initWebGlContext();
     this.kind = this.gl ? "webgl2" : "canvas2d";
     this.resize(baseCanvas.width || 1280, baseCanvas.height || 720);
   }
 
+  private initWebGlContext(): void {
+    const gl = this.baseCanvas.getContext("webgl2", {
+      premultipliedAlpha: true,
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
+    if (!gl) return;
+
+    const vs = compileShader(gl, gl.VERTEX_SHADER, VS_GL3);
+    const fs = compileShader(gl, gl.FRAGMENT_SHADER, FS_GL3);
+    const prog = gl.createProgram();
+    if (vs && fs && prog) {
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      const linked = Boolean(gl.getProgramParameter(prog, gl.LINK_STATUS));
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      if (linked) {
+        this.gl = gl;
+        this.program = prog;
+        this.vao = gl.createVertexArray();
+        this.texture = gl.createTexture();
+        this.locs = {
+          uTex: gl.getUniformLocation(prog, "uTex"),
+          uOutputSize: gl.getUniformLocation(prog, "uOutputSize"),
+          uFrameSize: gl.getUniformLocation(prog, "uFrameSize"),
+          uCardHalfSize: gl.getUniformLocation(prog, "uCardHalfSize"),
+          uCropBounds: gl.getUniformLocation(prog, "uCropBounds"),
+          uCardStyle: gl.getUniformLocation(prog, "uCardStyle"),
+          uBg0: gl.getUniformLocation(prog, "uBg0"),
+          uBg1: gl.getUniformLocation(prog, "uBg1"),
+          uBgTransparent: gl.getUniformLocation(prog, "uBgTransparent"),
+          uInvH0: gl.getUniformLocation(prog, "uInvH0"),
+          uInvH1: gl.getUniformLocation(prog, "uInvH1"),
+          uInvH2: gl.getUniformLocation(prog, "uInvH2"),
+          uHasFrame: gl.getUniformLocation(prog, "uHasFrame"),
+        };
+        gl.bindTexture(gl.TEXTURE_2D, this.texture);
+        // Clamp edges so linear filtering near crop boundaries never wraps opposite frame pixels.
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        return;
+      }
+      gl.deleteProgram(prog);
+    } else {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      if (prog) gl.deleteProgram(prog);
+    }
+  }
+
   /**
-   * Resizes both `baseCanvas` and `overlayCanvas`, clamping dimensions to `>= 2 px` so
-   * WebGL viewports and Canvas 2D backing stores remain valid.
+   * Resizes both `baseCanvas` and `overlayCanvas`, clamping dimensions to `>= 2 px` while
+   * ignoring non-finite sizes so WebGL viewports and Canvas 2D backing stores remain valid.
    */
   resize(width: number, height: number): void {
-    this.width = Math.max(2, Math.floor(width));
-    this.height = Math.max(2, Math.floor(height));
+    const safeW = Number.isFinite(width) ? width : this.width;
+    const safeH = Number.isFinite(height) ? height : this.height;
+    this.width = Math.max(2, Math.floor(safeW));
+    this.height = Math.max(2, Math.floor(safeH));
     this.baseCanvas.width = this.width;
     this.baseCanvas.height = this.height;
     this.overlayCanvas.width = this.width;
@@ -249,7 +284,8 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
     const c0 = hexToRgba01(hex0);
     const c1 = hexToRgba01(hex1);
 
-    if (this.gl && this.program && this.texture && this.locs) {
+    let overlayQuad: FootageQuad = quad;
+    if (this.gl && this.program && this.texture && this.locs && !this.contextLost) {
       const gl = this.gl;
       const locs = this.locs;
       gl.viewport(0, 0, this.width, this.height);
@@ -318,7 +354,12 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
       gl.uniform1f(locs.uHasFrame, hasFrame);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else {
-      // Pure Canvas 2D software path when WebGL2 is unavailable (axis-aligned card without 3D tilt).
+      // Pure Canvas 2D software path when WebGL2 is unavailable/lost (axis-aligned card without 3D tilt).
+      overlayQuad = computeProjectedFootageQuad({
+        cardRect: { x: cardX, y: cardY, width: cardW, height: cardH },
+        tiltXDeg: 0,
+        tiltYDeg: 0,
+      });
       const ctx = this.baseCanvas.getContext("2d");
       if (ctx) {
         ctx.clearRect(0, 0, this.width, this.height);
@@ -352,19 +393,30 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
         ctx.beginPath();
         ctx.roundRect(rx, ry, rw, rh, input.appearance.cornerRadius);
         ctx.clip();
-        if (input.screenSource) {
-          ctx.drawImage(
-            input.screenSource,
-            u0 * srcW,
-            v0 * srcH,
-            (u1 - u0) * srcW,
-            (v1 - v0) * srcH,
-            rx,
-            ry,
-            rw,
-            rh
-          );
-        } else {
+        const vidReady =
+          input.screenSource &&
+          (typeof (input.screenSource as { readyState?: number }).readyState !== "number" ||
+            (input.screenSource as { readyState?: number }).readyState! >= 2);
+        let drewScreen = false;
+        if (input.screenSource && vidReady) {
+          try {
+            ctx.drawImage(
+              input.screenSource,
+              u0 * srcW,
+              v0 * srcH,
+              (u1 - u0) * srcW,
+              (v1 - v0) * srcH,
+              rx,
+              ry,
+              rw,
+              rh
+            );
+            drewScreen = true;
+          } catch {
+            drewScreen = false;
+          }
+        }
+        if (!drewScreen) {
           ctx.fillStyle = "#0b0d14";
           ctx.fillRect(rx, ry, rw, rh);
         }
@@ -379,7 +431,7 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
         ctx: overlayCtx,
         width: this.width,
         height: this.height,
-        cardQuad: quad,
+        cardQuad: overlayQuad,
         screenRect: {
           x: cardX * this.width,
           y: cardY * this.height,
@@ -393,18 +445,24 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
         timeMs: input.timeMs,
         cursor: input.cursor,
         webcam: input.webcam ?? null,
-        mapFootagePoint: (u, v) => footagePoint(quad, u, v),
+        mapFootagePoint: (u, v) => footagePoint(overlayQuad, u, v),
       });
     }
   }
 
-  /** Releases owned WebGL2 texture, program, and VAO handles. */
+  /** Releases owned WebGL2 texture, program, VAO, and context-loss listeners. */
   dispose(): void {
+    this.baseCanvas.removeEventListener("webglcontextlost", this.onContextLostListener);
+    this.baseCanvas.removeEventListener("webglcontextrestored", this.onContextRestoredListener);
     if (!this.gl) return;
     if (this.texture) this.gl.deleteTexture(this.texture);
     if (this.program) this.gl.deleteProgram(this.program);
     if (this.vao) this.gl.deleteVertexArray(this.vao);
     this.gl = null;
+    this.program = null;
+    this.texture = null;
+    this.vao = null;
+    this.locs = null;
   }
 }
 

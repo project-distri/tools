@@ -19,7 +19,14 @@ import {
   type StudioProject,
   type TimelineEditableState,
 } from "../schema/project";
-import { packClipSequence, rippleRegions, splitClipAtTime } from "../schema/spanMath";
+import {
+  packClipSequence,
+  rippleCaptionCues,
+  rippleRegionAnchors,
+  rippleRegions,
+  setClipSpeedAndPack,
+  splitClipAtTime,
+} from "../schema/spanMath";
 
 export type ByokProvider = "local" | "openai" | "anthropic" | "gemini";
 
@@ -162,20 +169,11 @@ export function executeByokOperations(
         const before = timeline.clipRegions;
         const targetId = op.clipId ?? before[0]?.id;
         if (!targetId) break;
-        const next = packClipSequence(
-          before.map((clip) => {
-            if (clip.id !== targetId) return clip;
-            const srcSpan = (clip.endMs - clip.startMs) * clip.speed;
-            return {
-              ...clip,
-              speed: op.speed,
-              endMs: clip.startMs + Math.max(80, Math.round(srcSpan / op.speed)),
-            };
-          })
-        );
+        const next = setClipSpeedAndPack(before, targetId, op.speed);
         timeline.zoomRegions = rippleRegions(timeline.zoomRegions, before, next);
         timeline.maskRegions = rippleRegions(timeline.maskRegions, before, next);
-        timeline.audioRegions = rippleRegions(timeline.audioRegions, before, next);
+        timeline.audioRegions = rippleRegionAnchors(timeline.audioRegions, before, next);
+        timeline.captionCues = rippleCaptionCues(timeline.captionCues, before, next);
         timeline.clipRegions = next;
         log.push(`Set clip speed to ${op.speed.toFixed(2)}x`);
         break;
@@ -189,6 +187,8 @@ export function executeByokOperations(
           timeline.clipRegions = after;
           timeline.zoomRegions = rippleRegions(timeline.zoomRegions, before, after);
           timeline.maskRegions = rippleRegions(timeline.maskRegions, before, after);
+          timeline.audioRegions = rippleRegionAnchors(timeline.audioRegions, before, after);
+          timeline.captionCues = rippleCaptionCues(timeline.captionCues, before, after);
           log.push(`Split clip at ${(splitMs / 1000).toFixed(2)}s`);
         }
         break;
@@ -198,22 +198,30 @@ export function executeByokOperations(
         const startMs = Math.max(0, Math.round(op.startMs));
         const endMs = Math.max(startMs + 50, Math.round(op.endMs));
         if (timeline.clipRegions.length === 0) break;
+        const before = timeline.clipRegions;
         let working = splitClipAtTime(
-          timeline.clipRegions,
+          before,
           startMs,
           () => createProjectId("clip"),
           20
         );
         working = splitClipAtTime(working, endMs, () => createProjectId("clip"), 20);
-        const dur = endMs - startMs;
-        timeline.clipRegions = packClipSequence(
+        const after = packClipSequence(
           working.filter((c) => !(c.startMs >= startMs - 15 && c.endMs <= endMs + 15))
         );
-        timeline.zoomRegions = timeline.zoomRegions
-          .filter((z) => !(z.startMs >= startMs && z.endMs <= endMs))
-          .map((z) =>
-            z.startMs >= endMs ? { ...z, startMs: z.startMs - dur, endMs: z.endMs - dur } : z
-          );
+        const cutDur = Math.max(0, endMs - startMs);
+        timeline.clipRegions = after;
+        timeline.zoomRegions = rippleRegions(timeline.zoomRegions, working, after);
+        timeline.maskRegions = rippleRegions(timeline.maskRegions, working, after);
+        timeline.audioRegions = rippleRegionAnchors(timeline.audioRegions, working, after);
+        timeline.captionCues = rippleCaptionCues(timeline.captionCues, working, after);
+        timeline.notes = timeline.notes.flatMap((n) => {
+          if (n.timestampMs >= startMs && n.timestampMs < endMs) return [];
+          if (n.timestampMs >= endMs) {
+            return [{ ...n, timestampMs: Math.max(0, n.timestampMs - cutDur) }];
+          }
+          return [n];
+        });
         log.push(`Removed segment ${(startMs / 1000).toFixed(1)}s–${(endMs / 1000).toFixed(1)}s`);
         break;
       }
@@ -400,6 +408,13 @@ function buildSystemInstruction(project: StudioProject, totalDurationMs: number)
     endMs: c.endMs,
     speed: c.speed,
   }));
+  const zoomSummary = project.timeline.zoomRegions.slice(0, 40).map((z) => ({
+    id: z.id,
+    startMs: z.startMs,
+    endMs: z.endMs,
+    depth: z.depth,
+    mode: z.mode,
+  }));
   const captionSummary = project.timeline.captionCues.slice(0, 40).map((c) => ({
     startMs: c.startMs,
     endMs: c.endMs,
@@ -410,7 +425,7 @@ function buildSystemInstruction(project: StudioProject, totalDurationMs: number)
     `{"summary": string, "operations": ByokTimelineOperation[]}.`,
     `Available operation types: add_zoom, delete_zoom, set_clip_speed, split_clip, drop_range, remove_filler_words, add_mask, update_appearance, delete_caption_word, add_note.`,
     `Project durationMs=${totalDurationMs}, aspectRatio=${project.timeline.appearance.aspectRatio}.`,
-    `Clips=${JSON.stringify(clipSummary)} Captions=${JSON.stringify(captionSummary)}.`,
+    `Clips=${JSON.stringify(clipSummary)} Zooms=${JSON.stringify(zoomSummary)} Captions=${JSON.stringify(captionSummary)}.`,
     "Return ONLY valid JSON with no Markdown fences.",
   ].join("\n");
 }
@@ -432,7 +447,7 @@ function parseJsonFromLlmText(rawText: string): z.infer<typeof ByokResponseEnvel
 export async function runByokPrompt(
   options: RunByokPromptOptions
 ): Promise<{ summary: string; operations: ByokTimelineOperation[] }> {
-  if (options.provider === "local" || !options.apiKey?.trim()) {
+  if (options.provider === "local") {
     const ops = parseLocalByokCommand(options.prompt, options.playheadMs, options.totalDurationMs);
     return {
       summary:
@@ -443,9 +458,15 @@ export async function runByokPrompt(
     };
   }
 
+  const key = options.apiKey?.trim() ?? "";
+  if (!key && !options.customEndpointUrl?.trim()) {
+    throw new Error(
+      `API key is required for ${options.provider} provider (or switch to "Local (Free)" mode).`
+    );
+  }
+
   const fetchFn = options.fetchImpl ?? fetch;
   const sys = buildSystemInstruction(options.project, options.totalDurationMs);
-  const key = options.apiKey.trim();
 
   if (options.provider === "anthropic") {
     const endpoint = options.customEndpointUrl?.trim() || "https://api.anthropic.com/v1/messages";
@@ -474,10 +495,13 @@ export async function runByokPrompt(
     const model = options.model?.trim() || "gemini-2.5-flash";
     const endpoint =
       options.customEndpointUrl?.trim() ||
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const resp = await fetchFn(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(key ? { "x-goog-api-key": key } : {}),
+      },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: sys }] },
         contents: [{ role: "user", parts: [{ text: options.prompt }] }],
@@ -499,7 +523,7 @@ export async function runByokPrompt(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${key}`,
+      ...(key ? { Authorization: `Bearer ${key}` } : {}),
     },
     body: JSON.stringify({
       model: options.model?.trim() || "gpt-4o-mini",

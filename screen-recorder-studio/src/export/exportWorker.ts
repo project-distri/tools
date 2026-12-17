@@ -48,6 +48,7 @@ import {
   computeAudioRegionEnvelopeGain,
   resolveClipSourceTimeSec,
 } from "../audio/useAudioPreviewSync";
+import { WebcamCutoutProcessor } from "../camera-ai/webcamEffectProcessor";
 import { WebglFallbackCompositor } from "../compositor/webgl/WebglFallbackCompositor";
 import { CursorTimeline } from "../physics/cursorPipeline";
 import { ZoomTransformTimeline } from "../physics/cameraMath";
@@ -180,8 +181,15 @@ async function decodeBlobStereo48k(
  */
 export async function renderMasteredProjectAudio48k(
   project: StudioProject,
-  durationMs: number
+  durationMs: number,
+  options?: { isCancelled?: () => boolean }
 ): Promise<{ left: Float32Array; right: Float32Array; sampleRate: number; outputLufs: number } | null> {
+  const checkCancelled = () => {
+    if (options?.isCancelled?.()) {
+      throw new Error("Export cancelled");
+    }
+  };
+  checkCancelled();
   const sampleRate = 48000;
   const totalSamples = Math.max(1, Math.round((durationMs / 1000) * sampleRate));
   const assetsById = new Map(project.assets.map((a) => [a.id, a]));
@@ -211,6 +219,7 @@ export async function renderMasteredProjectAudio48k(
 
   // 1. Assemble primary ClipRegions with WSOLA speed stretch
   for (const clip of project.timeline.clipRegions) {
+    checkCancelled();
     if (clip.muted || !clip.showSourceAudio || clip.gain <= 0) continue;
     const decoded = await getDecoded(clip.assetId);
     if (!decoded) continue;
@@ -249,6 +258,7 @@ export async function renderMasteredProjectAudio48k(
 
   // 2. Assemble external AudioRegions (music, Pocket TTS, mic, SFX)
   for (const reg of project.timeline.audioRegions) {
+    checkCancelled();
     if (!reg.assetId || reg.gain <= 0) continue;
     const decoded = await getDecoded(reg.assetId);
     if (!decoded) continue;
@@ -294,24 +304,31 @@ export async function renderMasteredProjectAudio48k(
     }
   }
 
+  checkCancelled();
+
   // 3. Apply Voice Cleanup (RNNoise, De-click, 5-band Float64 EQ) onto voice bus
   let cleanedVoice: Float32Array[] = [voiceL, voiceR];
   if (app.audioDeclickStrength !== "off") {
     cleanedVoice = declickPlanarAudio(cleanedVoice, app.audioDeclickStrength);
   }
+  checkCancelled();
   if (app.audioDenoiseEnabled) {
     const denoiser = await loadRnnoiseDenoiserOnDemand();
+    checkCancelled();
     cleanedVoice = denoisePlanarAudioWithFrames(cleanedVoice, denoiser).channels;
   }
+  checkCancelled();
   if (app.audioEqPreset !== "flat") {
     cleanedVoice = applyVoiceTonePreset(cleanedVoice, app.audioEqPreset, sampleRate);
   }
 
+  checkCancelled();
   // 4. Apply lookahead music ducking under speech
   let duckedMusic: Float32Array[] = [musicL, musicR];
   if (app.audioDuckMusic) {
     duckedMusic = applyMusicDuckingToPlanar(duckedMusic, cleanedVoice, sampleRate);
   }
+  checkCancelled();
 
   // 5. Sum buses and run BS.1770 -16 LUFS normalize + -2 dBTP brickwall limiter
   // (skip LUFS normalization on click-only projects so sparse transients aren't over-boosted)
@@ -336,7 +353,9 @@ export async function renderMasteredProjectAudio48k(
 
 function seekVideoElement(video: HTMLVideoElement, timeSec: number): Promise<void> {
   return new Promise((resolve) => {
-    const safeSec = Math.max(0, Math.min(Math.max(0, (video.duration || 60) - 0.005), timeSec));
+    const hasFiniteDuration = Number.isFinite(video.duration) && video.duration > 0;
+    const maxSec = hasFiniteDuration ? Math.max(0, video.duration - 0.005) : Math.max(0, timeSec);
+    const safeSec = Math.max(0, Math.min(maxSec, timeSec));
     if (Math.abs(video.currentTime - safeSec) < 0.002 && video.readyState >= 2) {
       resolve();
       return;
@@ -408,21 +427,39 @@ async function createExportFrameRenderer(
     await new Promise<void>((resolve) => {
       const done = () => {
         vid.removeEventListener("loadeddata", done);
+        vid.removeEventListener("error", done);
         clearTimeout(t);
         resolve();
       };
-      const t = setTimeout(done, 1200);
+      const t = setTimeout(done, 1500);
       vid.addEventListener("loadeddata", done);
+      vid.addEventListener("error", done);
     });
     return vid;
   };
 
-  const [screenVideo, webcamVideo] = await Promise.all([
-    screenAsset ? loadVideo(screenAsset) : Promise.resolve(null),
-    webcamAsset ? loadVideo(webcamAsset) : Promise.resolve(null),
-  ]);
+  // Preload video elements for EVERY clip assetId plus optional webcam track so multi-clip timelines render seamlessly.
+  const clipAssetIds = Array.from(new Set(project.timeline.clipRegions.map((c) => c.assetId)));
+  const videoAssetsToLoad = clipAssetIds
+    .map((id) => project.assets.find((a) => a.id === id))
+    .filter((a): a is NonNullable<typeof screenAsset> => Boolean(a));
+  if (screenAsset && !videoAssetsToLoad.some((a) => a.id === screenAsset.id)) {
+    videoAssetsToLoad.push(screenAsset);
+  }
+
+  const loadedScreenEntries = await Promise.all(
+    videoAssetsToLoad.map(async (asset) => [asset.id, await loadVideo(asset)] as const)
+  );
+  const screenVideosByAssetId = new Map<string, HTMLVideoElement>();
+  for (const [id, vid] of loadedScreenEntries) {
+    if (vid) screenVideosByAssetId.set(id, vid);
+  }
+  const fallbackScreenVideo = screenAsset ? screenVideosByAssetId.get(screenAsset.id) ?? null : null;
+  const webcamVideo = webcamAsset ? await loadVideo(webcamAsset) : null;
 
   const app = project.timeline.appearance;
+  const cutoutProcessor =
+    webcamVideo && app.webcamCutoutMode !== "off" ? new WebcamCutoutProcessor() : null;
   let bgImageEl: HTMLImageElement | null = null;
   if (app.backgroundType === "image" && app.backgroundValue) {
     bgImageEl = await new Promise<HTMLImageElement | null>((resolve) => {
@@ -467,29 +504,48 @@ async function createExportFrameRenderer(
 
   const drawAtMs = async (timeMs: number) => {
     const clipMap = resolveClipSourceTimeSec(timeMs, project.timeline.clipRegions);
+    const activeScreenVideo =
+      (clipMap.clip ? screenVideosByAssetId.get(clipMap.clip.assetId) : undefined) ??
+      fallbackScreenVideo;
     const seekSec =
       project.timeline.clipRegions.length > 0 && clipMap.inClip
         ? clipMap.sourceTimeSec
         : timeMs / 1000;
-    if (screenVideo) await seekVideoElement(screenVideo, seekSec);
+    if (activeScreenVideo) await seekVideoElement(activeScreenVideo, seekSec);
     if (webcamVideo) await seekVideoElement(webcamVideo, seekSec);
     exportFrameToken += 1;
 
     const z = zoomTimeline.sample(timeMs);
     const cursor = cursorTimeline.sample(timeMs);
     const screenReady =
-      Boolean(screenVideo && screenVideo.readyState >= 2 && screenVideo.videoWidth > 0);
+      Boolean(
+        activeScreenVideo &&
+          activeScreenVideo.readyState >= 2 &&
+          activeScreenVideo.videoWidth > 0
+      );
     const camReady =
       Boolean(webcamVideo && webcamVideo.readyState >= 2 && webcamVideo.videoWidth > 0);
+
+    let camSource: CanvasImageSource | null = webcamVideo;
+    let camW = webcamVideo?.videoWidth || 1280;
+    let camH = webcamVideo?.videoHeight || 720;
+    if (camReady && webcamVideo && cutoutProcessor && app.webcamCutoutMode !== "off") {
+      const processed = cutoutProcessor.processFrame(webcamVideo, camW, camH, app, timeMs);
+      if (processed) {
+        camSource = processed;
+        camW = processed.width;
+        camH = processed.height;
+      }
+    }
 
     compositor.renderFrame({
       timeMs,
       outputWidth: width,
       outputHeight: height,
-      screenSource: screenReady ? screenVideo : null,
+      screenSource: screenReady && activeScreenVideo ? activeScreenVideo : null,
       screenFrameToken: screenReady ? exportFrameToken : undefined,
-      screenWidth: screenReady && screenVideo ? screenVideo.videoWidth : 1920,
-      screenHeight: screenReady && screenVideo ? screenVideo.videoHeight : 1080,
+      screenWidth: screenReady && activeScreenVideo ? activeScreenVideo.videoWidth : 1920,
+      screenHeight: screenReady && activeScreenVideo ? activeScreenVideo.videoHeight : 1080,
       zoomBounds: z.bounds,
       zoomAmount: z.amount,
       zoomCenter: z.center,
@@ -499,11 +555,11 @@ async function createExportFrameRenderer(
       masks: project.timeline.maskRegions,
       cursor,
       webcam:
-        camReady && webcamVideo
+        camReady && camSource
           ? {
-              source: webcamVideo,
-              width: webcamVideo.videoWidth || 1280,
-              height: webcamVideo.videoHeight || 720,
+              source: camSource,
+              width: camW,
+              height: camH,
               zoomActivity: z.t,
               mirrored: true,
             }
@@ -545,10 +601,19 @@ async function createExportFrameRenderer(
     ctx,
     drawAtMs,
     dispose: () => {
+      cutoutProcessor?.dispose();
       compositor.dispose();
+      for (const vid of screenVideosByAssetId.values()) {
+        vid.pause();
+        vid.removeAttribute("src");
+        vid.load();
+      }
+      if (webcamVideo) {
+        webcamVideo.pause();
+        webcamVideo.removeAttribute("src");
+        webcamVideo.load();
+      }
       for (const u of urlsToRevoke) URL.revokeObjectURL(u);
-      if (screenVideo) screenVideo.src = "";
-      if (webcamVideo) webcamVideo.src = "";
     },
   };
 }
@@ -585,7 +650,9 @@ export async function exportProjectMedia(
       : 6000;
 
   if (options.format === "stems") {
-    const res = await exportRawStemsZip(project, options.onProgress);
+    const res = await exportRawStemsZip(project, options.onProgress, {
+      isCancelled: options.isCancelled,
+    });
     const dims = resolveExportDimensions(project.timeline.appearance.aspectRatio, "1080p");
     return {
       format: "stems",
@@ -675,7 +742,9 @@ export async function exportProjectMedia(
 
     // Offline mastered stereo 48 kHz audio track
     options.onProgress?.(0.05, "Mastering audio (-16 LUFS / -2 dBTP)...");
-    const masteredAudio = await renderMasteredProjectAudio48k(project, totalDurationMs);
+    const masteredAudio = await renderMasteredProjectAudio48k(project, totalDurationMs, {
+      isCancelled: options.isCancelled,
+    });
 
     const fileName = `${baseName}.${containerFormat}`;
     let fileWritable: Awaited<
@@ -722,16 +791,20 @@ export async function exportProjectMedia(
     if (audioMastered) {
       const audioCodec =
         containerFormat === "webm"
-          ? "opus"
+          ? caps.opusAudioSupported
+            ? "opus"
+            : null
           : caps.aacAudioSupported
             ? "aac"
             : "pcm-s16";
-      audioSampleSource = new AudioSampleSource(
-        audioCodec === "pcm-s16" ? { codec: "pcm-s16" } : { codec: audioCodec, bitrate: 192_000 }
-      );
-      output.addAudioTrack(audioSampleSource, {
-        maximumPacketCount: audioMaxPackets,
-      });
+      if (audioCodec) {
+        audioSampleSource = new AudioSampleSource(
+          audioCodec === "pcm-s16" ? { codec: "pcm-s16" } : { codec: audioCodec, bitrate: 192_000 }
+        );
+        output.addAudioTrack(audioSampleSource, {
+          maximumPacketCount: audioMaxPackets,
+        });
+      }
     }
 
     const restoreAvcClamp = installAvcLevelClamp();
@@ -748,27 +821,36 @@ export async function exportProjectMedia(
       output: (chunk, meta) => {
         if (!firstChunkMeta && meta) firstChunkMeta = meta;
         const packet = EncodedPacket.fromEncodedChunk(chunk);
-        packetAddChain = packetAddChain.then(() =>
-          videoSource.add(packet, meta ?? firstChunkMeta)
-        );
+        packetAddChain = packetAddChain
+          .then(() => videoSource.add(packet, meta ?? firstChunkMeta))
+          .catch((err) => {
+            if (!encoderError) {
+              encoderError = err instanceof Error ? err : new Error(String(err));
+            }
+          });
       },
       error: (err) => {
         encoderError = err instanceof Error ? err : new Error(String(err));
       },
     });
 
-    videoEncoder.configure({
+    const preferHw =
+      containerFormat === "mp4" ? caps.h264HardwareSupported : caps.vp9HardwareSupported;
+    const baseEncoderConfig: VideoEncoderConfig = {
       codec: codecString,
       width: dims.width,
       height: dims.height,
       bitrate,
       framerate: fps,
-      hardwareAcceleration:
-        containerFormat === "mp4" && !caps.h264HardwareSupported
-          ? "prefer-software"
-          : "prefer-hardware",
+      hardwareAcceleration: preferHw ? "prefer-hardware" : "prefer-software",
       latencyMode: encodingMode === "quality" ? "quality" : "realtime",
-    });
+    };
+
+    try {
+      videoEncoder.configure(baseEncoderConfig);
+    } catch {
+      videoEncoder.configure({ ...baseEncoderConfig, hardwareAcceleration: "prefer-software" });
+    }
 
     const audioChunkFrames = audioMastered
       ? Math.max(4800, Math.round(audioMastered.sampleRate * 0.25))

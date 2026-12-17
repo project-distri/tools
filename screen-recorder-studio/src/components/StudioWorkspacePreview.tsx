@@ -136,6 +136,7 @@ export function StudioWorkspacePreview() {
   const toggleTimelineExpanded = useShellStore((s) => s.toggleTimelineExpanded);
   const timelineZoomLevel = useShellStore((s) => s.timelineZoomLevel);
   const setTimelineZoomLevel = useShellStore((s) => s.setTimelineZoomLevel);
+  const pwaModalOpen = useShellStore((s) => s.pwaModalOpen);
   const setPwaModalOpen = useShellStore((s) => s.setPwaModalOpen);
   const exportOpen = useShellStore((s) => s.exportModalOpen);
   const setExportOpen = useShellStore((s) => s.setExportModalOpen);
@@ -211,7 +212,7 @@ export function StudioWorkspacePreview() {
   }, [playheadMs, totalDurationMs, splitClipAt, pushToast]);
 
   const handleRippleDeleteSelected = useCallback(() => {
-    // Delete overlay regions (zoom/mask) before underlying clips so Del never ripples a whole clip unexpectedly.
+    // Delete overlay/audio/caption regions before underlying clips so Del never ripples a whole clip unexpectedly.
     if (selectedZoomId) {
       deleteZoomRegion(selectedZoomId);
       return;
@@ -220,17 +221,34 @@ export function StudioWorkspacePreview() {
       deleteMaskRegion(selectedMaskId);
       return;
     }
+    if (selectedAudioId) {
+      commitTimelineEdit((draft) => {
+        draft.audioRegions = draft.audioRegions.filter((r) => r.id !== selectedAudioId);
+        draft.selectedAudioId = null;
+      });
+      return;
+    }
+    if (selectedCaptionId) {
+      commitTimelineEdit((draft) => {
+        draft.captionCues = draft.captionCues.filter((c) => c.id !== selectedCaptionId);
+        draft.selectedCaptionId = null;
+      });
+      return;
+    }
     if (selectedClipId && deleteClipAndRipple(selectedClipId)) {
       pushToast("Removed clip & rippled downstream zooms/masks.", "success");
       return;
     }
-    pushToast("Select a clip, zoom, or mask pill first to delete.", "info");
+    pushToast("Select a clip, zoom, mask, audio, or caption pill first to delete.", "info");
   }, [
     selectedZoomId,
     selectedMaskId,
+    selectedAudioId,
+    selectedCaptionId,
     selectedClipId,
     deleteZoomRegion,
     deleteMaskRegion,
+    commitTimelineEdit,
     deleteClipAndRipple,
     pushToast,
   ]);
@@ -246,7 +264,7 @@ export function StudioWorkspacePreview() {
   );
 
   useEditorShortcuts({
-    enabled: true,
+    enabled: !exportOpen && !byokOpen && !shortcutsOpen && !pwaModalOpen,
     onTogglePlay: () => setDemoPlaying((p) => !p),
     onSplitAtPlayhead: handleSplitAtPlayhead,
     onAddZoomAtPlayhead: () => {
@@ -1201,11 +1219,18 @@ export function StudioWorkspacePreview() {
               { coalesce }
             )
           }
-          onUpdateAudioSpan={(id, startMs, endMs, coalesce) =>
+          onUpdateAudioSpan={(id, startMs, endMs, coalesce, edge) =>
             commitTimelineEdit(
               (draft) => {
                 const a = draft.audioRegions.find((item) => item.id === id);
-                if (a) {
+                if (!a) return;
+                if (edge === "left") {
+                  const maxLeftShift = a.sourceStartMs ?? 0;
+                  const delta = Math.max(-maxLeftShift, startMs - a.startMs);
+                  a.sourceStartMs = Math.max(0, (a.sourceStartMs ?? 0) + delta);
+                  a.startMs = Math.max(0, a.startMs + delta);
+                  a.endMs = Math.max(a.startMs + 200, endMs);
+                } else {
                   a.startMs = startMs;
                   a.endMs = endMs;
                 }
@@ -1218,6 +1243,20 @@ export function StudioWorkspacePreview() {
               (draft) => {
                 const c = draft.captionCues.find((item) => item.id === id);
                 if (c) {
+                  const prevStart = c.startMs;
+                  const prevSpan = Math.max(1, c.endMs - c.startMs);
+                  const nextSpan = Math.max(1, endMs - startMs);
+                  const scale = nextSpan / prevSpan;
+                  c.words = c.words.map((w) => ({
+                    ...w,
+                    startMs: Math.round(startMs + (w.startMs - prevStart) * scale),
+                    endMs: Math.round(
+                      Math.max(
+                        startMs + (w.startMs - prevStart) * scale + 1,
+                        startMs + (w.endMs - prevStart) * scale
+                      )
+                    ),
+                  }));
                   c.startMs = startMs;
                   c.endMs = endMs;
                 }

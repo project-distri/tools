@@ -28,7 +28,7 @@ import type {
   StudioNote,
   ZoomRegion,
 } from "../../schema/project";
-import { snapTimelineValue } from "../../schema/spanMath";
+import { computeVisibleTimelineBoxPct, snapTimelineValue } from "../../schema/spanMath";
 import { resolveProjectMediaBlob } from "../../storage/projectPersistence";
 import { ClipBlock } from "./ClipBlock";
 import { MaskBlock } from "./MaskBlock";
@@ -76,7 +76,13 @@ interface TimelinePanelProps {
   ) => void;
   onUpdateZoomSpan: (id: string, startMs: number, endMs: number, coalesce: boolean) => void;
   onUpdateMaskSpan: (id: string, startMs: number, endMs: number, coalesce: boolean) => void;
-  onUpdateAudioSpan?: (id: string, startMs: number, endMs: number, coalesce: boolean) => void;
+  onUpdateAudioSpan?: (
+    id: string,
+    startMs: number,
+    endMs: number,
+    coalesce: boolean,
+    edge?: "move" | "left" | "right"
+  ) => void;
   onUpdateCaptionSpan?: (id: string, startMs: number, endMs: number, coalesce: boolean) => void;
   onCycleClipSpeed: (id: string) => void;
 }
@@ -86,6 +92,7 @@ function TimedLanePill({
   label,
   startMs,
   endMs,
+  maxLeftShiftMs,
   selected,
   viewStartMs,
   viewEndMs,
@@ -101,6 +108,7 @@ function TimedLanePill({
   label: string;
   startMs: number;
   endMs: number;
+  maxLeftShiftMs?: number;
   selected: boolean;
   viewStartMs: number;
   viewEndMs: number;
@@ -111,31 +119,39 @@ function TimedLanePill({
   snapTargetsMs: readonly number[];
   onSnapGuide: (ms: number | null) => void;
   onSelect: () => void;
-  onMoveSpan?: (startMs: number, endMs: number, coalesce: boolean) => void;
+  onMoveSpan?: (
+    startMs: number,
+    endMs: number,
+    coalesce: boolean,
+    edge: "move" | "left" | "right"
+  ) => void;
 }) {
   const dragRef = useRef<{
     kind: "move" | "left" | "right";
     startX: number;
     origStart: number;
     origEnd: number;
+    minLeftStart: number;
     lastSpan: { startMs: number; endMs: number };
   } | null>(null);
 
   const span = Math.max(100, viewEndMs - viewStartMs);
-  const leftPct = ((startMs - viewStartMs) / span) * 100;
-  const widthPct = ((endMs - startMs) / span) * 100;
-  if (leftPct + widthPct < 0 || leftPct > 100) return null;
+  const box = computeVisibleTimelineBoxPct(startMs, endMs, viewStartMs, viewEndMs, 2);
+  if (!box) return null;
 
   const beginDrag = (e: ReactPointerEvent, kind: "move" | "left" | "right") => {
     e.stopPropagation();
     onSelect();
     if (!onMoveSpan) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    const minLeftStart =
+      maxLeftShiftMs !== undefined ? Math.max(0, startMs - maxLeftShiftMs) : 0;
     dragRef.current = {
       kind,
       startX: e.clientX,
       origStart: startMs,
       origEnd: endMs,
+      minLeftStart,
       lastSpan: { startMs, endMs },
     };
   };
@@ -163,13 +179,13 @@ function TimedLanePill({
       }
       nextE = nextS + len;
     } else if (d.kind === "left") {
-      nextS = Math.min(d.origEnd - 200, Math.max(0, d.origStart + deltaMs));
+      nextS = Math.min(d.origEnd - 200, Math.max(d.minLeftStart, d.origStart + deltaMs));
     } else {
       nextE = Math.max(d.origStart + 200, Math.min(totalDurationMs, d.origEnd + deltaMs));
     }
     onSnapGuide(guide);
     d.lastSpan = { startMs: nextS, endMs: nextE };
-    onMoveSpan(nextS, nextE, true);
+    onMoveSpan(nextS, nextE, true, d.kind);
   };
 
   const endDrag = (e: ReactPointerEvent) => {
@@ -177,7 +193,7 @@ function TimedLanePill({
     onSnapGuide(null);
     if (!d || !onMoveSpan) return;
     e.stopPropagation();
-    onMoveSpan(d.lastSpan.startMs, d.lastSpan.endMs, false);
+    onMoveSpan(d.lastSpan.startMs, d.lastSpan.endMs, false, d.kind);
     dragRef.current = null;
   };
 
@@ -189,8 +205,8 @@ function TimedLanePill({
       onPointerCancel={endDrag}
       className={`group absolute top-1 bottom-1 flex cursor-grab items-center gap-1 overflow-hidden rounded-md border px-2 text-[10px] font-semibold select-none active:cursor-grabbing ${toneClass}`}
       style={{
-        left: `${Math.max(0, leftPct)}%`,
-        width: `${Math.max(2, Math.min(100 - Math.max(0, leftPct), widthPct))}%`,
+        left: `${box.leftPct}%`,
+        width: `${box.widthPct}%`,
         outline: selected ? "2px solid var(--rs-ink)" : "none",
       }}
       title={label}
@@ -595,6 +611,7 @@ export function TimelinePanel({
                   label={ar.label || "Audio"}
                   startMs={ar.startMs}
                   endMs={ar.endMs}
+                  maxLeftShiftMs={ar.sourceStartMs}
                   selected={selectedAudioId === ar.id}
                   viewStartMs={viewStartMs}
                   viewEndMs={viewEndMs}
@@ -607,7 +624,7 @@ export function TimelinePanel({
                   onSelect={() => onSelectAudio?.(ar.id)}
                   onMoveSpan={
                     onUpdateAudioSpan
-                      ? (s, e, c) => onUpdateAudioSpan(ar.id, s, e, c)
+                      ? (s, e, c, edge) => onUpdateAudioSpan(ar.id, s, e, c, edge)
                       : undefined
                   }
                 />

@@ -27,6 +27,7 @@ body,
 
 :focus-visible {
   outline: none;
+  box-shadow: var(--rs-focus-ring);
 }
 
 @supports (corner-shape: squircle) {

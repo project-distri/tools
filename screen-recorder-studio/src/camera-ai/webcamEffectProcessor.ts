@@ -8,7 +8,6 @@
  */
 import type { CanvasAppearance } from "../schema/project";
 import { parseCssStopsForShader } from "../compositor/presets";
-import { unmixForegroundEdgeColor } from "./guidedMatteCpu";
 import {
   SEG_MAX_CADENCE_MS,
   SEG_WORKING_HEIGHT,
@@ -129,24 +128,33 @@ export class WebcamCutoutProcessor {
     }
 
     // Dispatch at <= 30 Hz without overlapping queued frames
-    if (this.worker && !this.busy && nowMs - this.lastDispatchAt >= SEG_MAX_CADENCE_MS) {
+    const srcState = source as { readyState?: number; complete?: boolean };
+    const sourceReady =
+      (typeof srcState.readyState !== "number" || srcState.readyState >= 2) &&
+      (typeof srcState.complete !== "boolean" || srcState.complete);
+
+    if (sourceReady && this.worker && !this.busy && nowMs - this.lastDispatchAt >= SEG_MAX_CADENCE_MS) {
       const wCtx = this.workCanvas.getContext("2d", { willReadFrequently: true });
       if (wCtx) {
-        wCtx.drawImage(source, 0, 0, SEG_WORKING_WIDTH, SEG_WORKING_HEIGHT);
-        const img = wCtx.getImageData(0, 0, SEG_WORKING_WIDTH, SEG_WORKING_HEIGHT);
-        this.busy = true;
-        this.lastDispatchAt = nowMs;
-        this.worker.postMessage(
-          {
-            type: "process",
-            frameId: this.nextFrameId++,
-            width: SEG_WORKING_WIDTH,
-            height: SEG_WORKING_HEIGHT,
-            rgba: img.data,
-            edgeSoftness: appearance.webcamEdgeSoftness,
-          },
-          [img.data.buffer]
-        );
+        try {
+          wCtx.drawImage(source, 0, 0, SEG_WORKING_WIDTH, SEG_WORKING_HEIGHT);
+          const img = wCtx.getImageData(0, 0, SEG_WORKING_WIDTH, SEG_WORKING_HEIGHT);
+          this.busy = true;
+          this.lastDispatchAt = nowMs;
+          this.worker.postMessage(
+            {
+              type: "process",
+              frameId: this.nextFrameId++,
+              width: SEG_WORKING_WIDTH,
+              height: SEG_WORKING_HEIGHT,
+              rgba: img.data,
+              edgeSoftness: appearance.webcamEdgeSoftness,
+            },
+            [img.data.buffer]
+          );
+        } catch {
+          this.busy = false;
+        }
       }
     }
 
@@ -154,9 +162,10 @@ export class WebcamCutoutProcessor {
       return null;
     }
 
-    // Composite final matte on bounded square/working output canvas
-    const outW = Math.min(480, Math.max(160, srcWidth));
-    const outH = Math.min(480, Math.max(160, srcHeight));
+    // Preserve webcam source aspect ratio (never squash 16:9 to 1:1 480x480)
+    const aspectScale = Math.min(1, 480 / Math.max(1, srcWidth, srcHeight));
+    const outW = Math.max(2, Math.round(srcWidth * aspectScale));
+    const outH = Math.max(2, Math.round(srcHeight * aspectScale));
 
     if (!this.outputCanvas) this.outputCanvas = document.createElement("canvas");
     if (this.outputCanvas.width !== outW || this.outputCanvas.height !== outH) {
@@ -174,41 +183,67 @@ export class WebcamCutoutProcessor {
     const mCtx = this.maskCanvas.getContext("2d");
     if (!mCtx) return null;
 
-    // Build edge-unmixed cutout ImageData at working alpha grid
-    if (!this.bgCanvas) this.bgCanvas = document.createElement("canvas");
-    this.bgCanvas.width = this.alphaWidth;
-    this.bgCanvas.height = this.alphaHeight;
-    const fgCtx = this.bgCanvas.getContext("2d", { willReadFrequently: true });
-    if (!fgCtx) return null;
-
-    fgCtx.drawImage(source, 0, 0, this.alphaWidth, this.alphaHeight);
-    const fgImg = fgCtx.getImageData(0, 0, this.alphaWidth, this.alphaHeight);
-    const px = fgImg.data;
+    // Upload only alpha matte onto maskCanvas at working grid (avoid 144p downsampling of presenter RGB).
+    const maskImg = mCtx.createImageData(this.alphaWidth, this.alphaHeight);
+    const mPx = maskImg.data;
     const len = this.alphaWidth * this.alphaHeight;
     for (let i = 0; i < len; i++) {
-      const a = this.latestAlpha[i]! / 255;
       const off = i * 4;
-      if (a > 0.02 && a < 0.96) {
-        const unmixed = unmixForegroundEdgeColor(
-          [px[off]! / 255, px[off + 1]! / 255, px[off + 2]! / 255],
-          [0.5, 0.5, 0.5],
-          a
-        );
-        px[off] = Math.round(unmixed[0] * 255);
-        px[off + 1] = Math.round(unmixed[1] * 255);
-        px[off + 2] = Math.round(unmixed[2] * 255);
-      }
-      px[off + 3] = this.latestAlpha[i]!;
+      mPx[off] = 255;
+      mPx[off + 1] = 255;
+      mPx[off + 2] = 255;
+      mPx[off + 3] = this.latestAlpha[i]!;
     }
-    mCtx.putImageData(fgImg, 0, 0);
+    mCtx.putImageData(maskImg, 0, 0);
+
+    // Composite full-resolution outW x outH foreground RGB masked by bilinear-upscaled AI alpha
+    if (!this.bgCanvas) this.bgCanvas = document.createElement("canvas");
+    if (this.bgCanvas.width !== outW || this.bgCanvas.height !== outH) {
+      this.bgCanvas.width = outW;
+      this.bgCanvas.height = outH;
+    }
+    const fgCtx = this.bgCanvas.getContext("2d");
+    if (!fgCtx || !sourceReady) return null;
+
+    fgCtx.save();
+    fgCtx.globalCompositeOperation = "source-over";
+    fgCtx.clearRect(0, 0, outW, outH);
+    try {
+      fgCtx.drawImage(source, 0, 0, outW, outH);
+    } catch {
+      fgCtx.restore();
+      return null;
+    }
+    fgCtx.globalCompositeOperation = "destination-in";
+    fgCtx.imageSmoothingEnabled = true;
+    fgCtx.imageSmoothingQuality = "high";
+    fgCtx.drawImage(this.maskCanvas, 0, 0, outW, outH);
+    fgCtx.restore();
 
     outCtx.clearRect(0, 0, outW, outH);
 
     if (appearance.webcamCutoutMode === "bokeh") {
       const blurPx = Math.max(4, Math.round(appearance.webcamBokehStrength * 18));
       outCtx.save();
-      outCtx.filter = `blur(${blurPx}px)`;
-      outCtx.drawImage(source, 0, 0, outW, outH);
+      try {
+        if (typeof outCtx.filter === "string") {
+          outCtx.filter = `blur(${blurPx}px)`;
+          outCtx.drawImage(source, 0, 0, outW, outH);
+        } else {
+          // Software bokeh fallback via smoothed downsample/upscale
+          const lowW = Math.max(8, Math.round(outW / 12));
+          const lowH = Math.max(8, Math.round(outH / 12));
+          const bw = this.workCanvas.getContext("2d");
+          if (bw) {
+            bw.clearRect(0, 0, SEG_WORKING_WIDTH, SEG_WORKING_HEIGHT);
+            bw.drawImage(source, 0, 0, lowW, lowH);
+            outCtx.imageSmoothingEnabled = true;
+            outCtx.drawImage(this.workCanvas, 0, 0, lowW, lowH, 0, 0, outW, outH);
+          }
+        }
+      } catch {
+        // Ignore unready frame draw
+      }
       outCtx.restore();
     } else if (appearance.webcamCutoutMode === "backdrop") {
       const [s0, s1] = parseCssStopsForShader(appearance.webcamBackdropColor);
@@ -219,10 +254,10 @@ export class WebcamCutoutProcessor {
       outCtx.fillRect(0, 0, outW, outH);
     }
 
-    // Layer crisp bilinear/upscaled cutout subject cleanly on top
+    // Layer crisp full-resolution foreground cutout cleanly over backdrop/bokeh
     outCtx.imageSmoothingEnabled = true;
     outCtx.imageSmoothingQuality = "high";
-    outCtx.drawImage(this.maskCanvas, 0, 0, outW, outH);
+    outCtx.drawImage(this.bgCanvas, 0, 0, outW, outH);
 
     return this.outputCanvas;
   }

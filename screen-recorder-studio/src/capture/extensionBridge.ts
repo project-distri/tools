@@ -29,6 +29,7 @@ export const CompanionTelemetryBundleSchema = z.object({
   version: z.literal(1),
   type: z.literal("telemetry-bundle"),
   payload: z.object({
+    bundleId: z.string().min(1).optional(),
     cursorSamples: z.array(CursorSampleSchema).max(100_000).default([]),
     maskRects: z.array(CompanionMaskRectSchema).max(200).default([]),
     sentAt: z.number().int().nonnegative(),
@@ -44,16 +45,25 @@ export function isCompanionExtensionInstalled(): boolean {
 }
 
 export function isAllowedCompanionOrigin(origin: string, currentOrigin: string): boolean {
-  if (!origin) return false;
+  if (!origin || !currentOrigin) return false;
   if (origin === currentOrigin) return true;
   try {
     const parsed = new URL(origin);
-    return (
+    const current = new URL(currentOrigin);
+    if (
       parsed.hostname === "distridash.com" ||
-      parsed.hostname.endsWith(".distridash.com") ||
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "127.0.0.1"
-    );
+      parsed.hostname === "www.distridash.com" ||
+      parsed.hostname === "tools.distridash.com"
+    ) {
+      return parsed.protocol === "https:" && current.protocol === "https:";
+    }
+    if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") {
+      return (
+        (current.hostname === "localhost" || current.hostname === "127.0.0.1") &&
+        parsed.protocol === current.protocol
+      );
+    }
+    return false;
   } catch {
     return false;
   }
@@ -64,7 +74,7 @@ export function parseCompanionTelemetryMessage(
   origin?: string,
   expectedOrigin?: string
 ): CompanionTelemetryBundle | null {
-  if (origin && expectedOrigin && !isAllowedCompanionOrigin(origin, expectedOrigin)) {
+  if (expectedOrigin !== undefined && !isAllowedCompanionOrigin(origin ?? "", expectedOrigin)) {
     return null;
   }
   const parsed = CompanionTelemetryBundleSchema.safeParse(rawData);
@@ -107,9 +117,20 @@ export function subscribeCompanionTelemetry(
 ): () => void {
   if (typeof window === "undefined") return () => undefined;
 
+  const seenBundleKeys = new Set<string>();
+
   const handlePacket = (raw: unknown, origin?: string) => {
     const parsed = parseCompanionTelemetryMessage(raw, origin, window.location.origin);
     if (!parsed) return;
+    const dedupeKey =
+      parsed.payload.bundleId ??
+      `${parsed.payload.sentAt}:${parsed.payload.cursorSamples.length}:${parsed.payload.maskRects.length}`;
+    if (seenBundleKeys.has(dedupeKey)) return;
+    seenBundleKeys.add(dedupeKey);
+    if (seenBundleKeys.size > 100) {
+      const oldest = seenBundleKeys.values().next().value;
+      if (oldest) seenBundleKeys.delete(oldest);
+    }
     const dur = getDurationMs();
     const masks = convertExtensionMasksToMaskRegions(parsed.payload.maskRects, dur);
     onBundle({ cursorSamples: parsed.payload.cursorSamples, masks }, dur);

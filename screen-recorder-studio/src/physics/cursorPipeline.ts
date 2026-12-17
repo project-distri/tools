@@ -97,11 +97,11 @@ export const DEFAULT_CURSOR_PIPELINE_CONFIG: CursorPipelineConfig = {
  * click (`down`/`up`), scroll, and shape-transition events.
  */
 export function decimateCursorSamples(samples: readonly CursorSample[]): CursorSample[] {
-  if (samples.length <= 2) return [...samples];
   const sorted = samples
     .filter((s) => Number.isFinite(s.tMs) && Number.isFinite(s.x) && Number.isFinite(s.y))
     .slice()
     .sort((a, b) => a.tMs - b.tMs);
+  if (sorted.length <= 2) return sorted;
 
   const out: CursorSample[] = [];
   let lastKept: CursorSample | null = null;
@@ -275,13 +275,16 @@ function interpolateRawPosition(
 
   const a = samples[lo]!;
   const b = samples[hi]!;
-  const span = Math.max(1e-6, b.tMs - a.tMs);
-  const u = Math.max(0, Math.min(1, (timeMs - a.tMs) / span));
+  const rawDt = b.tMs - a.tMs;
+  const u = rawDt > 1e-4 ? Math.max(0, Math.min(1, (timeMs - a.tMs) / rawDt)) : 0;
+  // Clamp velocity denominator >= 4 ms and zero velocities for < 1 ms duplicate timestamps
+  // so rapid/duplicate events never spike `10^8+` into spring velocity feedforward.
+  const velDtSec = Math.max(0.004, rawDt / 1000);
   return {
     x: a.x + (b.x - a.x) * u,
     y: a.y + (b.y - a.y) * u,
-    vx: (b.x - a.x) / (span / 1000),
-    vy: (b.y - a.y) / (span / 1000),
+    vx: rawDt >= 1 ? (b.x - a.x) / velDtSec : 0,
+    vy: rawDt >= 1 ? (b.y - a.y) / velDtSec : 0,
     shape: a.debouncedShape,
   };
 }
@@ -321,7 +324,8 @@ export class CursorTimeline {
     sim.setPosition({ x: debounced[0]!.x, y: debounced[0]!.y });
     sim.setTargetPosition({ x: debounced[0]!.x, y: debounced[0]!.y });
 
-    const endMs = Math.max(totalDurationMs, debounced[debounced.length - 1]!.tMs);
+    const safeDur = Number.isFinite(totalDurationMs) ? Math.max(0, totalDurationMs) : 0;
+    const endMs = Math.min(6 * 3600_000, Math.max(safeDur, debounced[debounced.length - 1]!.tMs));
     const steps = Math.max(2, Math.ceil(endMs / this.stepMs) + 1);
 
     let lastMovedAtMs = debounced[0]!.tMs;
@@ -412,8 +416,9 @@ export class CursorTimeline {
    */
   sample(timeMs: number): SmoothedCursorFrame | null {
     if (this.frames.length === 0 || this.config.mode === "hidden") return null;
+    const safeTimeMs = Number.isFinite(timeMs) ? Math.max(0, timeMs) : 0;
     const last = this.frames.length - 1;
-    const pos = Math.max(0, timeMs) / this.stepMs;
+    const pos = safeTimeMs / this.stepMs;
     const idx = Math.min(last, Math.floor(pos));
     const next = Math.min(last, idx + 1);
     const frac = Math.max(0, Math.min(1, pos - idx));
@@ -421,7 +426,7 @@ export class CursorTimeline {
     const a = this.frames[idx]!;
     const b = this.frames[next]!;
     return {
-      tMs: timeMs,
+      tMs: safeTimeMs,
       x: a.x + (b.x - a.x) * frac,
       y: a.y + (b.y - a.y) * frac,
       vx: a.vx + (b.vx - a.vx) * frac,

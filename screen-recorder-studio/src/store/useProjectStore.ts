@@ -23,9 +23,11 @@ import {
 import {
   clampSpanAgainstNeighbours,
   closeClipGaps,
+  rippleCaptionCues,
   rippleRegionAnchors,
   rippleRegions,
   setClipSpeedAndPack,
+  spansOverlap,
   splitClipAtTime,
   trimClipEdgeAndPack,
 } from "../schema/spanMath";
@@ -263,6 +265,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const nextAssets = [...s.project.assets, asset];
     const nextCursor = options?.cursorSamples
       ? [...s.project.cursorSamples, ...options.cursorSamples]
+          .filter((c) => Number.isFinite(c.tMs) && Number.isFinite(c.x) && Number.isFinite(c.y))
+          .sort((a, b) => a.tMs - b.tMs)
       : s.project.cursorSamples;
 
     set((curr) => ({
@@ -382,32 +386,36 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
 
   trimClipEdge: (clipId, side, nextSourceMs, options) => {
     const state = get();
-    if (!state.project.timeline.clipRegions.some((c) => c.id === clipId)) return;
-    const nextClips = trimClipEdgeAndPack(
-      state.project.timeline.clipRegions,
-      clipId,
-      side,
-      nextSourceMs
-    );
-    const totalMs = Math.max(250, computeTimelineTotalMs(nextClips, 18_000));
-    const clampedZooms = state.project.timeline.zoomRegions
-      .filter((z) => z.startMs < totalMs - 150)
-      .map((z) => (z.endMs > totalMs ? { ...z, endMs: totalMs } : z));
-    const clampedMasks = state.project.timeline.maskRegions
-      .filter((m) => m.startMs < totalMs - 150)
-      .map((m) => (m.endMs > totalMs ? { ...m, endMs: totalMs } : m));
+    const before = state.project.timeline.clipRegions;
+    if (!before.some((c) => c.id === clipId)) return;
+    const nextClips = trimClipEdgeAndPack(before, clipId, side, nextSourceMs);
+    const nextZooms = rippleRegions(state.project.timeline.zoomRegions, before, nextClips);
+    const nextMasks = rippleRegions(state.project.timeline.maskRegions, before, nextClips);
+    const nextAudio = rippleRegionAnchors(state.project.timeline.audioRegions, before, nextClips);
+    const nextCaptions = rippleCaptionCues(state.project.timeline.captionCues, before, nextClips);
 
     const snapshot: EditorHistorySnapshot = {
       ...snapshotFromProject(state.project, {
         selectedClipId: state.selectedClipId,
-        selectedZoomId: state.selectedZoomId,
-        selectedMaskId: state.selectedMaskId,
+        selectedZoomId:
+          state.selectedZoomId && nextZooms.some((z) => z.id === state.selectedZoomId)
+            ? state.selectedZoomId
+            : null,
+        selectedMaskId:
+          state.selectedMaskId && nextMasks.some((m) => m.id === state.selectedMaskId)
+            ? state.selectedMaskId
+            : null,
         selectedAudioId: state.selectedAudioId,
-        selectedCaptionId: state.selectedCaptionId,
+        selectedCaptionId:
+          state.selectedCaptionId && nextCaptions.some((c) => c.id === state.selectedCaptionId)
+            ? state.selectedCaptionId
+            : null,
       }),
       clipRegions: nextClips,
-      zoomRegions: clampedZooms,
-      maskRegions: clampedMasks,
+      zoomRegions: nextZooms,
+      maskRegions: nextMasks,
+      audioRegions: nextAudio,
+      captionCues: nextCaptions,
     };
     const recordResult = recordEditorHistorySnapshot(state.history, snapshot, {
       coalesce: options?.coalesce,
@@ -435,9 +443,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       draft.zoomRegions = rippleRegions(draft.zoomRegions, before, after);
       draft.maskRegions = rippleRegions(draft.maskRegions, before, after);
       draft.audioRegions = rippleRegionAnchors(draft.audioRegions, before, after);
-      draft.captionCues = rippleRegions(draft.captionCues, before, after);
+      draft.captionCues = rippleCaptionCues(draft.captionCues, before, after);
       if (draft.selectedClipId === clipId) {
         draft.selectedClipId = after[0]?.id ?? null;
+      }
+      if (draft.selectedZoomId && !draft.zoomRegions.some((z) => z.id === draft.selectedZoomId)) {
+        draft.selectedZoomId = null;
+      }
+      if (draft.selectedMaskId && !draft.maskRegions.some((m) => m.id === draft.selectedMaskId)) {
+        draft.selectedMaskId = null;
+      }
+      if (draft.selectedCaptionId && !draft.captionCues.some((c) => c.id === draft.selectedCaptionId)) {
+        draft.selectedCaptionId = null;
       }
       removed = true;
     });
@@ -456,7 +473,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       draft.zoomRegions = rippleRegions(draft.zoomRegions, before, after);
       draft.maskRegions = rippleRegions(draft.maskRegions, before, after);
       draft.audioRegions = rippleRegionAnchors(draft.audioRegions, before, after);
-      draft.captionCues = rippleRegions(draft.captionCues, before, after);
+      draft.captionCues = rippleCaptionCues(draft.captionCues, before, after);
       changed = true;
     });
     return changed;
@@ -465,59 +482,134 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   addZoomRegion: (region) => {
     const clips = get().project.timeline.clipRegions;
     const maxMs = Math.max(2000, computeTimelineTotalMs(clips, 18_000));
-    const startMs = Math.max(0, Math.min(maxMs - 500, region?.startMs ?? 1500));
-    const endMs = Math.max(startMs + 400, Math.min(maxMs, region?.endMs ?? startMs + 2200));
+    const desiredStart = Math.max(0, Math.min(maxMs - 250, Math.round(region?.startMs ?? 1500)));
+    const desiredDur = Math.max(250, Math.round((region?.endMs ?? desiredStart + 2200) - desiredStart));
 
-    const item: ZoomRegion = {
-      id: region?.id ?? createProjectId("zoom"),
-      startMs,
-      endMs,
-      depth: region?.depth ?? 1.8,
-      focus: region?.focus ?? { cx: 0.5, cy: 0.5 },
-      mode: region?.mode ?? "manual",
-      focusSpace: region?.focusSpace ?? "source",
-    };
-
+    let chosenItem: ZoomRegion | null = null;
     get().commitTimelineEdit((draft) => {
-      const others = draft.zoomRegions.map((z) => ({ start: z.startMs, end: z.endMs }));
-      const clamped = clampSpanAgainstNeighbours(
-        { start: item.startMs, end: item.endMs },
-        others,
-        { start: item.startMs, end: item.startMs }
-      );
-      if (clamped.end - clamped.start >= 250) {
-        item.startMs = Math.round(clamped.start);
-        item.endMs = Math.round(clamped.end);
+      const existing = [...draft.zoomRegions].sort((a, b) => a.startMs - b.startMs);
+      // Compute all free non-overlapping gaps >= 250ms across [0, maxMs].
+      const freeGaps: Array<{ start: number; end: number }> = [];
+      let cursor = 0;
+      for (const z of existing) {
+        if (z.startMs - cursor >= 250) {
+          freeGaps.push({ start: cursor, end: z.startMs });
+        }
+        cursor = Math.max(cursor, z.endMs);
       }
+      if (maxMs - cursor >= 250) {
+        freeGaps.push({ start: cursor, end: maxMs });
+      }
+
+      if (freeGaps.length === 0) {
+        const blocker =
+          existing.find((z) => desiredStart >= z.startMs && desiredStart < z.endMs) ?? existing[0];
+        if (blocker) {
+          draft.selectedZoomId = blocker.id;
+          draft.selectedMaskId = null;
+          chosenItem = blocker;
+        }
+        return;
+      }
+
+      const candEnd = Math.min(maxMs, desiredStart + desiredDur);
+      const exactOverlap = existing.some((z) => spansOverlap(z, { startMs: desiredStart, endMs: candEnd }));
+      let startMs = desiredStart;
+      let endMs = candEnd;
+      if (exactOverlap) {
+        // Pick free gap containing desiredStart (tail truncated to gap end) or closest >= 250ms gap.
+        let bestGap = freeGaps.find((g) => desiredStart >= g.start && g.end - desiredStart >= 250);
+        if (!bestGap) {
+          bestGap = freeGaps.reduce((best, cur) => {
+            const curDist =
+              desiredStart < cur.start
+                ? cur.start - desiredStart
+                : desiredStart > cur.end
+                  ? desiredStart - cur.end
+                  : 0;
+            const bestDist =
+              desiredStart < best.start
+                ? best.start - desiredStart
+                : desiredStart > best.end
+                  ? desiredStart - best.end
+                  : 0;
+            return curDist < bestDist ? cur : best;
+          });
+        }
+        startMs = Math.max(bestGap.start, Math.min(desiredStart, bestGap.end - 250));
+        endMs = Math.min(bestGap.end, startMs + desiredDur);
+      }
+
+      const item: ZoomRegion = {
+        id: region?.id ?? createProjectId("zoom"),
+        startMs: Math.round(startMs),
+        endMs: Math.round(endMs),
+        depth: region?.depth ?? 1.8,
+        focus: region?.focus ? { ...region.focus } : { cx: 0.5, cy: 0.5 },
+        mode: region?.mode ?? "manual",
+        focusSpace: region?.focusSpace ?? "source",
+      };
       draft.zoomRegions = [...draft.zoomRegions, item].sort((a, b) => a.startMs - b.startMs);
       draft.selectedZoomId = item.id;
       draft.selectedMaskId = null;
+      chosenItem = item;
     });
-    return item;
+
+    return (
+      chosenItem ?? {
+        id: region?.id ?? createProjectId("zoom"),
+        startMs: desiredStart,
+        endMs: Math.min(maxMs, desiredStart + desiredDur),
+        depth: region?.depth ?? 1.8,
+        focus: region?.focus ?? { cx: 0.5, cy: 0.5 },
+        mode: region?.mode ?? "manual",
+        focusSpace: region?.focusSpace ?? "source",
+      }
+    );
   },
 
   updateZoomRegion: (id, patch, options) => {
     const state = get();
     const existing = state.project.timeline.zoomRegions.find((z) => z.id === id);
     if (!existing) return;
-    const nextStart = patch.startMs ?? existing.startMs;
-    const nextEnd = patch.endMs ?? existing.endMs;
+    const rawStart = patch.startMs ?? existing.startMs;
+    const rawEnd = patch.endMs ?? existing.endMs;
     const others = state.project.timeline.zoomRegions
       .filter((z) => z.id !== id)
       .map((z) => ({ start: z.startMs, end: z.endMs }));
+    // Clamp requested span against neighbours first so minimum duration never pierces into adjacent zooms.
     const clamped = clampSpanAgainstNeighbours(
-      { start: nextStart, end: Math.max(nextStart + 150, nextEnd) },
+      { start: Math.min(rawStart, rawEnd), end: Math.max(rawStart, rawEnd) },
       others,
       { start: existing.startMs, end: existing.endMs }
     );
+    const minGap = 150;
+    let finalStart = Math.round(clamped.start);
+    let finalEnd = Math.round(clamped.end);
+    if (finalEnd - finalStart < minGap) {
+      const rightWall = others
+        .filter((o) => o.start >= existing.endMs)
+        .reduce((m, o) => Math.min(m, o.start), Infinity);
+      const leftWall = others
+        .filter((o) => o.end <= existing.startMs)
+        .reduce((m, o) => Math.max(m, o.end), 0);
+      if (finalStart + minGap <= rightWall) {
+        finalEnd = finalStart + minGap;
+      } else if (finalEnd - minGap >= leftWall) {
+        finalStart = finalEnd - minGap;
+      } else {
+        finalStart = existing.startMs;
+        finalEnd = existing.endMs;
+      }
+    }
     const nextZooms = state.project.timeline.zoomRegions.map((z) =>
       z.id === id
         ? {
             ...z,
             ...patch,
             focus: patch.focus ? { ...patch.focus } : { ...z.focus },
-            startMs: Math.round(clamped.start),
-            endMs: Math.round(Math.max(clamped.start + 150, clamped.end)),
+            startMs: finalStart,
+            endMs: finalEnd,
           }
         : z
     );

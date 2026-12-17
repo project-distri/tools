@@ -16,11 +16,37 @@ export function isEmbedMode(search: string = typeof window !== "undefined" ? win
   }
 }
 
-/** Subscribes to `distridash:theme` postMessages from an embed parent frame. */
+export function isAllowedParentThemeOrigin(origin: string, currentOrigin: string): boolean {
+  if (!origin || !currentOrigin) return false;
+  if (origin === currentOrigin) return true;
+  try {
+    const parsed = new URL(origin);
+    const current = new URL(currentOrigin);
+    if (
+      parsed.hostname === "distridash.com" ||
+      parsed.hostname === "www.distridash.com" ||
+      parsed.hostname === "tools.distridash.com"
+    ) {
+      return parsed.protocol === "https:";
+    }
+    if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") {
+      return parsed.protocol === current.protocol;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** Subscribes to origin- & source-verified `distridash:theme` postMessages from an embed parent frame. */
 export function subscribeToParentTheme(onTheme: (theme: ThemeMode) => void): () => void {
   if (typeof window === "undefined") return () => {};
 
   const handler = (event: MessageEvent) => {
+    const expectedSource = window.parent && window.parent !== window ? window.parent : window;
+    if (event.source && event.source !== expectedSource) return;
+    if (!isAllowedParentThemeOrigin(event.origin, window.location.origin)) return;
+
     const data = event.data as { type?: unknown; theme?: unknown } | null;
     if (
       data &&

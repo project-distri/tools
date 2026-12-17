@@ -5,7 +5,7 @@
  * bring their own OpenAI / Anthropic / Gemini API key cleanly in-browser (`Ctrl/Cmd+Z` undoable).
  */
 import { Bot, Sparkles, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   executeByokOperations,
   runByokPrompt,
@@ -37,6 +37,18 @@ export function ByokCopilotModal({
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("zoom 2x at playhead, enable noise cleanup & normalize audio");
   const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, open]);
   const [lastLog, setLastLog] = useState<string[]>([]);
 
   if (!open) return null;
@@ -83,9 +95,11 @@ export function ByokCopilotModal({
       role="dialog"
       aria-modal="true"
       aria-label="AI Timeline Copilot"
+      onClick={onClose}
     >
       <div
-        className="rs-surface w-full max-w-lg rounded-2xl p-4 space-y-3"
+        onClick={(e) => e.stopPropagation()}
+        className="rs-surface max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl p-4 space-y-3"
         style={{ boxShadow: "var(--rs-shadow-float)" }}
       >
         <div className="flex items-center justify-between">

@@ -12,30 +12,43 @@
 
   const INSTALLED_ATTR = "data-distridash-extension-installed";
   const READY_EVENT = "distridash-extension-ready";
-  const COMPANION_CHANNEL = "distridash-companion-telemetry";
 
   const isTrustedStudioOrigin = () => {
     const { hostname, protocol } = window.location;
-    if (protocol !== "http:" && protocol !== "https:") return false;
-    return (
-      hostname === "distridash.com" ||
-      hostname.endsWith(".distridash.com") ||
-      hostname === "localhost" ||
-      hostname === "127.0.0.1"
-    );
+    if (protocol === "https:") {
+      return (
+        hostname === "distridash.com" ||
+        hostname === "www.distridash.com" ||
+        hostname === "tools.distridash.com"
+      );
+    }
+    if (protocol === "http:") {
+      return hostname === "localhost" || hostname === "127.0.0.1";
+    }
+    return false;
   };
 
+  let overlayModule = null;
   let overlayModulePromise = null;
   const pendingMessages = [];
+  const seenBundleIds = new Set();
 
   const ensureOverlayLoaded = () => {
+    if (overlayModule) return Promise.resolve(overlayModule);
     if (!overlayModulePromise) {
       const overlayUrl = chrome.runtime.getURL("content/overlay.js");
-      overlayModulePromise = import(overlayUrl).then(async (mod) => {
-        await mod.initCompanionOverlay(pendingMessages);
-        pendingMessages.length = 0;
-        return mod;
-      });
+      overlayModulePromise = import(overlayUrl)
+        .then(async (mod) => {
+          overlayModule = mod;
+          const queued = pendingMessages.splice(0, pendingMessages.length);
+          await mod.initCompanionOverlay(queued);
+          return mod;
+        })
+        .catch((err) => {
+          // Clear rejected promise so future user clicks can retry loading cleanly.
+          overlayModulePromise = null;
+          throw err;
+        });
     }
     return overlayModulePromise;
   };
@@ -45,13 +58,26 @@
 
     if (message.target === "companion-overlay") {
       sendResponse({ ok: true });
-      pendingMessages.push(message);
-      void ensureOverlayLoaded().then((mod) => mod.handleOverlayMessage?.(message));
+      if (overlayModule) {
+        void overlayModule.initCompanionOverlay([message]);
+      } else {
+        pendingMessages.push(message);
+        void ensureOverlayLoaded().catch(() => undefined);
+      }
       return false;
     }
 
     if (message.target === "companion-studio-tab" && message.type === "telemetry-bundle") {
       sendResponse({ ok: true });
+      const bundleId = message.payload?.bundleId;
+      if (bundleId) {
+        if (seenBundleIds.has(bundleId)) return false;
+        seenBundleIds.add(bundleId);
+        if (seenBundleIds.size > 100) {
+          const oldest = seenBundleIds.values().next().value;
+          if (oldest) seenBundleIds.delete(oldest);
+        }
+      }
       if (isTrustedStudioOrigin()) {
         window.postMessage(
           {
@@ -72,17 +98,5 @@
   if (isTrustedStudioOrigin()) {
     document.documentElement.setAttribute(INSTALLED_ATTR, "true");
     window.dispatchEvent(new CustomEvent(READY_EVENT, { detail: { version: "1.0.0" } }));
-
-    // Also bridge BroadcastChannel telemetry across same-origin tabs smoothly
-    try {
-      const bc = new BroadcastChannel(COMPANION_CHANNEL);
-      bc.onmessage = (ev) => {
-        if (ev.data && ev.data.source === "distridash-companion-extension") {
-          window.postMessage(ev.data, window.location.origin);
-        }
-      };
-    } catch {
-      // Ignore if BroadcastChannel unavailable
-    }
   }
 })();

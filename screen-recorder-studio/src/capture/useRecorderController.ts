@@ -13,7 +13,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createProjectId, type StudioMediaAsset } from "../schema/project";
 import { useShellStore } from "../state/useShellStore";
-import { probeVideoFileMetadata, saveProjectToStorage } from "../storage/projectPersistence";
+import { releaseOpfsSource } from "../storage/opfsSourceCache";
+import {
+  probeVideoFileMetadata,
+  registerMemoryMediaBlob,
+  saveProjectToStorage,
+} from "../storage/projectPersistence";
 import { useProjectStore } from "../store/useProjectStore";
 import { createStudioAudioMixer, type StudioAudioMixer } from "./audioMixer";
 import {
@@ -161,11 +166,24 @@ export function useRecorderController() {
   const pipWindowRef = useRef<Window | null>(null);
   const capturedStillUrlRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
+  const isStartingRef = useRef(false);
 
   const assignPipWindow = useCallback((win: Window | null) => {
     pipWindowRef.current = win;
     setPipWindow(win);
   }, []);
+
+  const closePipWindow = useCallback(() => {
+    const cur = pipWindowRef.current;
+    if (cur && !cur.closed) {
+      try {
+        cur.close();
+      } catch {
+        // Ignore PiP close errors
+      }
+    }
+    assignPipWindow(null);
+  }, [assignPipWindow]);
 
   const refreshDevices = useCallback(async () => {
     const { microphones: mics, cameras: cams } = await enumerateCaptureDevices();
@@ -244,18 +262,21 @@ export function useRecorderController() {
     if (phase === "idle" && typeof AudioContext !== "undefined") {
       void acquireMicrophoneStream(selectedMicId || undefined)
         .then(async (stream) => {
-          if (cancelled || sessionRef.current) {
+          if (cancelled || sessionRef.current || isStartingRef.current) {
+            stopMediaStreamTracks(stream);
+            return;
+          }
+          const mixer = previewMixerRef.current ?? createStudioAudioMixer();
+          previewMixerRef.current = mixer;
+          await mixer.resumeIfSuspended();
+          if (cancelled || sessionRef.current || isStartingRef.current || previewMixerRef.current !== mixer) {
             stopMediaStreamTracks(stream);
             return;
           }
           stopMediaStreamTracks(previewMicStreamRef.current);
           previewMicStreamRef.current = stream;
-          if (!previewMixerRef.current) {
-            previewMixerRef.current = createStudioAudioMixer();
-          }
-          await previewMixerRef.current.resumeIfSuspended();
           setMicError(null);
-          previewMixerRef.current.setMicStream(stream);
+          mixer.setMicStream(stream);
           void refreshDevices();
         })
         .catch((err) => {
@@ -359,6 +380,9 @@ export function useRecorderController() {
         pushToast("Direct folder saving requires Chromium File System Access API.", "info");
         return;
       }
+      if (directWritableRef.current) {
+        void directWritableRef.current.writable.abort?.().catch(() => undefined);
+      }
       directWritableRef.current = picked;
       setDirectSaveName(picked.name);
       pushToast(`Streaming primary capture directly to SSD file "${picked.name}".`, "success");
@@ -401,25 +425,12 @@ export function useRecorderController() {
         session.cameraSink ? session.cameraSink.finalize() : Promise.resolve(null),
       ]);
 
-      session.compositor?.dispose();
-      await session.mixer?.dispose();
-      stopMediaStreamTracks(session.displayStream);
-      stopMediaStreamTracks(session.micStream);
-      stopMediaStreamTracks(session.cameraStream);
-      directWritableRef.current = null;
-      setDirectSaveName(null);
-
-      // Tear down floating Document PiP HUD automatically once the recording concludes.
-      const currentPip = pipWindowRef.current ?? pipWindow;
-      if (currentPip && !currentPip.closed) {
-        try {
-          currentPip.close();
-        } catch {
-          // Ignore close errors
-        }
+      if (primaryOut.storageBackend === "memory") {
+        registerMemoryMediaBlob(primaryOut.storageKey, primaryOut.blob);
       }
-      assignPipWindow(null);
-      sessionRef.current = null;
+      if (cameraOut && cameraOut.storageBackend === "memory") {
+        registerMemoryMediaBlob(cameraOut.storageKey, cameraOut.blob);
+      }
 
       const meta = await probeVideoFileMetadata(primaryOut.blob, {
         fallbackDurationMs: Math.max(500, finalDurationMs),
@@ -470,7 +481,6 @@ export function useRecorderController() {
       const saved = await saveProjectToStorage(useProjectStore.getState().project);
       store.markSaved(saved.updatedAt);
 
-      setPhase("idle");
       setElapsedMs(0);
       setRecordedBytes(0);
 
@@ -493,11 +503,24 @@ export function useRecorderController() {
         );
       }
     } catch (err) {
+      if (mountedRef.current) {
+        pushToast(getCaptureErrorMessage(err, "finalizing recording"), "warning");
+      }
+    } finally {
+      session.compositor?.dispose();
+      await session.mixer?.dispose().catch(() => undefined);
+      stopMediaStreamTracks(session.displayStream);
+      stopMediaStreamTracks(session.micStream);
+      stopMediaStreamTracks(session.cameraStream);
+      directWritableRef.current = null;
+      setDirectSaveName(null);
+      closePipWindow();
+      releaseOpfsSource(session.primarySink.entryKey);
+      if (session.cameraSink) releaseOpfsSource(session.cameraSink.entryKey);
       sessionRef.current = null;
-      setPhase("idle");
-      pushToast(getCaptureErrorMessage(err, "finalizing recording"), "warning");
+      if (mountedRef.current) setPhase("idle");
     }
-  }, [pipWindow, pushToast, setWorkspaceTab]);
+  }, [closePipWindow, pushToast, setWorkspaceTab]);
 
   const stopRecording = useCallback(() => {
     void finalizeActiveSession();
@@ -601,7 +624,8 @@ export function useRecorderController() {
   }, []);
 
   const startCapture = useCallback(async () => {
-    if (phase !== "idle") return;
+    if (phase !== "idle" || isStartingRef.current) return;
+    isStartingRef.current = true;
     setInstantClip(null);
     setPhase("acquiring");
 
@@ -735,13 +759,21 @@ export function useRecorderController() {
           };
         });
         if (aborted) {
-          // Release already-granted streams & mixer cleanly if the user cancels pre-roll.
-          await mixer?.dispose();
+          // Release already-granted streams, mixer, writable & PiP cleanly if user cancels pre-roll.
+          await mixer?.dispose().catch(() => undefined);
           stopMediaStreamTracks(displayStream);
           stopMediaStreamTracks(micStream);
           stopMediaStreamTracks(camStream);
-          setPhase("idle");
-          pushToast("Countdown cancelled before recording started.", "info");
+          if (directWritableRef.current) {
+            void directWritableRef.current.writable.abort?.().catch(() => undefined);
+            directWritableRef.current = null;
+            setDirectSaveName(null);
+          }
+          closePipWindow();
+          if (mountedRef.current) {
+            setPhase("idle");
+            pushToast("Countdown cancelled before recording started.", "info");
+          }
           return;
         }
       }
@@ -870,7 +902,7 @@ export function useRecorderController() {
       setRecordedBytes(0);
       setPhase("recording");
     } catch (err) {
-      // Roll back every partially-initialized sink, mixer, compositor, and stream on error/cancel.
+      // Roll back every partially-initialized sink, mixer, compositor, PiP, writable, and stream on error/cancel.
       compositor?.dispose();
       await mixer?.dispose().catch(() => undefined);
       await primarySink?.abortCleanup().catch(() => undefined);
@@ -878,10 +910,18 @@ export function useRecorderController() {
       stopMediaStreamTracks(displayStream);
       stopMediaStreamTracks(micStream);
       stopMediaStreamTracks(camStream);
+      if (directWritableRef.current) {
+        void directWritableRef.current.writable.abort?.().catch(() => undefined);
+        directWritableRef.current = null;
+        if (mountedRef.current) setDirectSaveName(null);
+      }
+      closePipWindow();
       if (mountedRef.current) {
         setPhase("idle");
         pushToast(getCaptureErrorMessage(err, sourceTarget), "warning");
       }
+    } finally {
+      isStartingRef.current = false;
     }
   }, [
     phase,

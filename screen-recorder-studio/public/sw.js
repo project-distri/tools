@@ -9,7 +9,7 @@
  *   (.wasm, .onnx, .bin, .safetensors, /models/) so heavy models download only once.
  */
 
-const SHELL_CACHE = "distridash-recorder-shell-v1";
+const SHELL_CACHE = "distridash-recorder-shell-__BUILD_HASH__";
 const MODEL_CACHE = "distridash-recorder-models-v1";
 
 const SHELL_PRECACHE_URLS = [
@@ -18,7 +18,7 @@ const SHELL_PRECACHE_URLS = [
   "./manifest.webmanifest",
   "./icons/icon.svg",
   "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./icons/icon-512.png",
 ];
 
 const MODEL_ASSET_RE = /\.(wasm|onnx|bin|safetensors|tflite|gguf)(\?.*)?$/i;
@@ -28,7 +28,29 @@ function isModelWeightUrl(url) {
   return (
     MODEL_ASSET_RE.test(url.pathname) ||
     url.pathname.includes("/models/") ||
-    url.hostname.endsWith("huggingface.co")
+    url.hostname === "huggingface.co" ||
+    url.hostname.endsWith(".huggingface.co")
+  );
+}
+
+async function normalizeCacheableResponse(response) {
+  if (!response.redirected) return response;
+  const buf = await response.clone().arrayBuffer();
+  return new Response(buf, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: new Headers(response.headers),
+  });
+}
+
+function createOfflineHtmlResponse() {
+  return new Response(
+    "<!doctype html><meta charset='utf-8'><title>Offline</title><body style='font-family:system-ui;padding:2rem'><h1>You are offline</h1><p>Open Screen Recorder Studio once while connected to finish caching offline assets.</p></body>",
+    {
+      status: 503,
+      statusText: "Service Unavailable",
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    }
   );
 }
 
@@ -36,9 +58,19 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL_PRECACHE_URLS))
+      .then(async (cache) => {
+        await Promise.all(
+          SHELL_PRECACHE_URLS.map(async (assetUrl) => {
+            const res = await fetch(new Request(assetUrl, { cache: "reload" }));
+            if (!res.ok) {
+              throw new Error(`Precache failed (${res.status}) for ${assetUrl}`);
+            }
+            const clean = await normalizeCacheableResponse(res);
+            await cache.put(assetUrl, clean);
+          })
+        );
+      })
       .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
   );
 });
 
@@ -75,11 +107,15 @@ self.addEventListener("fetch", (event) => {
       caches.open(MODEL_CACHE).then(async (cache) => {
         const hit = await cache.match(request);
         if (hit) return hit;
-        const response = await fetch(request);
-        if (response && (response.ok || response.type === "opaque")) {
-          void cache.put(request, response.clone());
+        try {
+          const response = await fetch(request);
+          if (response && response.ok) {
+            event.waitUntil(cache.put(request, response.clone()));
+          }
+          return response;
+        } catch {
+          return new Response("", { status: 503, statusText: "Offline" });
         }
-        return response;
       })
     );
     return;
@@ -92,16 +128,21 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
-        .then((response) => {
+        .then(async (response) => {
           if (response && response.ok) {
-            const copy = response.clone();
-            void caches.open(SHELL_CACHE).then((c) => c.put("./index.html", copy));
+            const clean = await normalizeCacheableResponse(response);
+            event.waitUntil(caches.open(SHELL_CACHE).then((c) => c.put("./index.html", clean.clone())));
+            return clean;
           }
           return response;
         })
         .catch(async () => {
           const cache = await caches.open(SHELL_CACHE);
-          return (await cache.match("./index.html")) || (await cache.match("./"));
+          return (
+            (await cache.match("./index.html")) ||
+            (await cache.match("./")) ||
+            createOfflineHtmlResponse()
+          );
         })
     );
     return;
@@ -112,13 +153,15 @@ self.addEventListener("fetch", (event) => {
     caches.open(SHELL_CACHE).then(async (cache) => {
       const cached = await cache.match(request);
       const networkPromise = fetch(request)
-        .then((response) => {
+        .then(async (response) => {
           if (response && response.ok) {
-            void cache.put(request, response.clone());
+            const clean = await normalizeCacheableResponse(response);
+            event.waitUntil(cache.put(request, clean.clone()));
+            return clean;
           }
           return response;
         })
-        .catch(() => cached);
+        .catch(() => cached || new Response("", { status: 503, statusText: "Offline" }));
       return cached || networkPromise;
     })
   );

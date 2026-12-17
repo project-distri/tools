@@ -252,6 +252,101 @@ export function rippleRegionAnchors<T extends SpanLike>(
   });
 }
 
+export interface CaptionWordLike {
+  id: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  originalText?: string;
+  source?: "asr" | "user" | "synth";
+}
+
+export interface CaptionCueLike {
+  id: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  words: CaptionWordLike[];
+  trackIndex: number;
+}
+
+/**
+ * Remaps `CaptionCue[]` (and every inner `CaptionWord` timestamp + `text`) across clip
+ * splits, deletes, trims, or speed edits so Karaoke highlighting & Word-Cut Ripple stay accurate.
+ */
+export function rippleCaptionCues<T extends CaptionCueLike>(
+  cues: T[],
+  before: ClipSpanLike[],
+  after: ClipSpanLike[]
+): T[] {
+  const usedIds = new Set(cues.map((c) => c.id));
+  return cues.flatMap((cue) => {
+    const pieces = before.flatMap((clip) => {
+      const next = after.find((cand) => cand.id === clip.id);
+      const origStart = Math.max(cue.startMs, clip.startMs);
+      const origEnd = Math.min(cue.endMs, clip.endMs);
+      if (!next || origEnd <= origStart) return [];
+      const startMs = mapWithinClip(origStart, clip, next);
+      const endMs = mapWithinClip(origEnd, clip, next);
+      if (endMs <= startMs) return [];
+
+      const remappedWords: CaptionWordLike[] = [];
+      for (const word of cue.words) {
+        if (word.endMs <= origStart || word.startMs >= origEnd) continue;
+        const wClampedStart = Math.max(origStart, word.startMs);
+        const wClampedEnd = Math.min(origEnd, word.endMs);
+        const wStart = mapWithinClip(wClampedStart, clip, next);
+        const wEnd = Math.max(wStart + 1, mapWithinClip(wClampedEnd, clip, next));
+        remappedWords.push({ ...word, startMs: wStart, endMs: wEnd });
+      }
+      return [{ startMs, endMs, words: remappedWords }];
+    });
+
+    if (pieces.length === 0) return [];
+    const merged: Array<{ startMs: number; endMs: number; words: CaptionWordLike[] }> = [];
+    for (const piece of pieces.sort((a, b) => a.startMs - b.startMs)) {
+      const prev = merged[merged.length - 1];
+      if (prev && piece.startMs <= prev.endMs + 20) {
+        prev.endMs = Math.max(prev.endMs, piece.endMs);
+        prev.words.push(...piece.words);
+      } else {
+        merged.push({ ...piece, words: [...piece.words] });
+      }
+    }
+
+    let part = 1;
+    return merged.map((seg, idx) => {
+      const nextWords = seg.words;
+      const nextText =
+        cue.words.length > 0 && nextWords.length > 0
+          ? nextWords.map((w) => w.text).join(" ")
+          : cue.text;
+      if (idx === 0) {
+        return {
+          ...cue,
+          startMs: seg.startMs,
+          endMs: seg.endMs,
+          words: nextWords as T["words"],
+          text: nextText,
+        };
+      }
+      let id: string;
+      do {
+        id = `${cue.id}-part-${part++}`;
+      } while (usedIds.has(id));
+      usedIds.add(id);
+      return {
+        ...cue,
+        id,
+        startMs: seg.startMs,
+        endMs: seg.endMs,
+        words: nextWords as T["words"],
+        text: nextText,
+      };
+    });
+  });
+}
+
 /** Remaps continuous effects (zooms/masks) across clip splits, deletes, or speed changes. */
 export function rippleRegions<T extends { id?: string; startMs: number; endMs: number }>(
   regions: T[],
@@ -337,11 +432,16 @@ export function setClipSpeedAndPack<T extends ClipSpanLike>(
   clipId: string,
   nextSpeed: number
 ): T[] {
-  const clamped = Math.max(0.25, Math.min(4, nextSpeed));
   const updated = sortClipRegions(clips).map((clip) => {
     if (clip.id !== clipId) return clip;
     const oldSpeed = safeSpeed(clip);
-    const sourceSpan = (clip.endMs - clip.startMs) * oldSpeed;
+    const finiteSpeed = Number.isFinite(nextSpeed) && nextSpeed > 0 ? nextSpeed : oldSpeed;
+    const clamped = Math.max(0.25, Math.min(4, finiteSpeed));
+    const srcStart = getClipSourceStartMs(clip);
+    const sourceSpan =
+      clip.sourceEndMs !== undefined && Number.isFinite(clip.sourceEndMs)
+        ? Math.max(20, clip.sourceEndMs - srcStart)
+        : Math.max(20, (clip.endMs - clip.startMs) * oldSpeed);
     const nextDurationMs = Math.max(50, Math.round(sourceSpan / clamped));
     return {
       ...clip,
@@ -372,13 +472,15 @@ export function trimClipEdgeAndPack<T extends ClipSpanLike>(
     const srcMin = clip.sourceMinMs ?? 0;
     const srcMax =
       clip.sourceMaxMs ?? Math.max(srcEnd, srcStart + (clip.endMs - clip.startMs) * spd);
-    const minSrcSpan = Math.max(100, Math.round(minClipDurationMs * spd));
+    const availableSrc = Math.max(50, srcMax - srcMin);
+    const minSrcSpan = Math.min(availableSrc, Math.max(50, Math.round(minClipDurationMs * spd)));
+    const safeTarget = Number.isFinite(nextSourceMs) ? nextSourceMs : side === "left" ? srcStart : srcEnd;
 
     if (side === "left") {
       const clampedStart = Math.round(
-        Math.max(srcMin, Math.min(srcEnd - minSrcSpan, nextSourceMs))
+        Math.max(srcMin, Math.min(srcEnd - minSrcSpan, safeTarget))
       );
-      const nextDur = Math.max(minClipDurationMs, Math.round((srcEnd - clampedStart) / spd));
+      const nextDur = Math.max(50, Math.round((srcEnd - clampedStart) / spd));
       return {
         ...clip,
         sourceStartMs: clampedStart,
@@ -388,9 +490,9 @@ export function trimClipEdgeAndPack<T extends ClipSpanLike>(
     }
 
     const clampedEnd = Math.round(
-      Math.min(srcMax, Math.max(srcStart + minSrcSpan, nextSourceMs))
+      Math.min(srcMax, Math.max(srcStart + minSrcSpan, safeTarget))
     );
-    const nextDur = Math.max(minClipDurationMs, Math.round((clampedEnd - srcStart) / spd));
+    const nextDur = Math.max(50, Math.round((clampedEnd - srcStart) / spd));
     return {
       ...clip,
       sourceStartMs: srcStart,
@@ -419,4 +521,28 @@ export function snapTimelineValue(
     }
   }
   return { snappedMs: best, guideMs };
+}
+
+/**
+ * Computes clipped `[leftPct, widthPct]` coordinates inside a zoomed timeline viewport `[viewStartMs, viewEndMs]`
+ * so partially offscreen blocks truncate cleanly at `0%` / `100%` without overflowing past `endMs`.
+ */
+export function computeVisibleTimelineBoxPct(
+  itemStartMs: number,
+  itemEndMs: number,
+  viewStartMs: number,
+  viewEndMs: number,
+  minWidthPct = 1.5
+): { leftPct: number; widthPct: number } | null {
+  if (itemEndMs <= viewStartMs || itemStartMs >= viewEndMs) return null;
+  const span = Math.max(100, viewEndMs - viewStartMs);
+  const rawLeft = ((itemStartMs - viewStartMs) / span) * 100;
+  const rawRight = ((itemEndMs - viewStartMs) / span) * 100;
+  const visStart = Math.max(0, rawLeft);
+  const visEnd = Math.min(100, rawRight);
+  const rawW = visEnd - visStart;
+  if (rawW <= 0) return null;
+  const cappedMin = Math.min(minWidthPct, 100 - visStart);
+  const widthPct = Math.min(100 - visStart, Math.max(rawW, cappedMin));
+  return { leftPct: visStart, widthPct };
 }

@@ -34,10 +34,19 @@ class WaveformExtractorManager {
     }
     try {
       if (!this.worker) {
-        this.worker = new Worker(new URL("./waveformWorker.ts", import.meta.url), {
+        const w = new Worker(new URL("./waveformWorker.ts", import.meta.url), {
           type: "module",
         });
-        this.worker.onmessage = (event: MessageEvent<WaveformWorkerResponse>) => {
+        const failPending = (reason: string) => {
+          const err = new Error(reason);
+          for (const [, pending] of this.pending) {
+            pending.reject(err);
+          }
+          this.pending.clear();
+          w.terminate();
+          if (this.worker === w) this.worker = null;
+        };
+        w.onmessage = (event: MessageEvent<WaveformWorkerResponse>) => {
           const { requestId, peaks, error } = event.data;
           const entry = this.pending.get(requestId);
           if (!entry) return;
@@ -45,6 +54,9 @@ class WaveformExtractorManager {
           if (error || !peaks) entry.reject(new Error(error || "Waveform worker error"));
           else entry.resolve(peaks);
         };
+        w.onerror = (ev) => failPending(ev.message || "Waveform worker failed");
+        w.onmessageerror = () => failPending("Waveform worker message deserialization failed");
+        this.worker = w;
       }
 
       return new Promise((resolve, reject) => {

@@ -9,7 +9,7 @@ export default {
   timeout: 45_000,
   retries: process.env.CI ? 1 : 0,
   use: {
-    baseURL: process.env.STUDIO_BASE_URL || "http://127.0.0.1:4173/tools/screen-recorder-studio/",
+    baseURL: process.env.STUDIO_BASE_URL || "http://127.0.0.1:4173/",
     trace: "on-first-retry",
     permissions: ["clipboard-read", "clipboard-write"],
   },

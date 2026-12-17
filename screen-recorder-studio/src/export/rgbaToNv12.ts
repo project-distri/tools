@@ -23,37 +23,47 @@ fn luma_bt709(rgb: vec3<f32>) -> u32 {
   return u32(clamp(round(y), 16.0, 235.0));
 }
 
+fn chroma_cb_cr(avg: vec3<f32>) -> u32 {
+  let cb = u32(clamp(round(128.0 + (-0.1146 * avg.r - 0.3854 * avg.g + 0.5000 * avg.b) * 224.0), 16.0, 240.0));
+  let cr = u32(clamp(round(128.0 + (0.5000 * avg.r - 0.4542 * avg.g - 0.0458 * avg.b) * 224.0), 16.0, 240.0));
+  return cb | (cr << 8u);
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  // Each invocation writes a 2x2 pixel quad cleanly (one packed 16-bit pair in U/V).
-  let px = gid.x * 2u;
+  // Each invocation packs a 4x2 quad: two packed u32 luma words (Y) + one packed u32 (CbCrCbCr) word.
+  let px = gid.x * 4u;
   let py = gid.y * 2u;
-  if (px + 1u >= dims.width || py + 1u >= dims.height) {
+  if (px + 3u >= dims.width || py + 1u >= dims.height) {
     return;
   }
 
   let c00 = textureLoad(rgba_input, vec2<i32>(i32(px), i32(py)), 0).rgb;
   let c10 = textureLoad(rgba_input, vec2<i32>(i32(px + 1u), i32(py)), 0).rgb;
+  let c20 = textureLoad(rgba_input, vec2<i32>(i32(px + 2u), i32(py)), 0).rgb;
+  let c30 = textureLoad(rgba_input, vec2<i32>(i32(px + 3u), i32(py)), 0).rgb;
   let c01 = textureLoad(rgba_input, vec2<i32>(i32(px), i32(py + 1u)), 0).rgb;
   let c11 = textureLoad(rgba_input, vec2<i32>(i32(px + 1u), i32(py + 1u)), 0).rgb;
+  let c21 = textureLoad(rgba_input, vec2<i32>(i32(px + 2u), i32(py + 1u)), 0).rgb;
+  let c31 = textureLoad(rgba_input, vec2<i32>(i32(px + 3u), i32(py + 1u)), 0).rgb;
 
-  let y00 = luma_bt709(c00);
-  let y10 = luma_bt709(c10);
-  let y01 = luma_bt709(c01);
-  let y11 = luma_bt709(c11);
+  let yRow0 =
+    luma_bt709(c00) |
+    (luma_bt709(c10) << 8u) |
+    (luma_bt709(c20) << 16u) |
+    (luma_bt709(c30) << 24u);
+  let yRow1 =
+    luma_bt709(c01) |
+    (luma_bt709(c11) << 8u) |
+    (luma_bt709(c21) << 16u) |
+    (luma_bt709(c31) << 24u);
 
-  y_plane[py * dims.width + px] = y00;
-  y_plane[py * dims.width + px + 1u] = y10;
-  y_plane[(py + 1u) * dims.width + px] = y01;
-  y_plane[(py + 1u) * dims.width + px + 1u] = y11;
+  y_plane[(py * dims.width + px) >> 2u] = yRow0;
+  y_plane[((py + 1u) * dims.width + px) >> 2u] = yRow1;
 
-  let avg = (c00 + c10 + c01 + c11) * 0.25;
-  let cb = 128.0 + (-0.1146 * avg.r - 0.3854 * avg.g + 0.5000 * avg.b) * 224.0;
-  let cr = 128.0 + (0.5000 * avg.r - 0.4542 * avg.g - 0.0458 * avg.b) * 224.0;
-
-  let uv_idx = (py / 2u) * dims.width + px;
-  uv_plane[uv_idx] = u32(clamp(round(cb), 16.0, 240.0));
-  uv_plane[uv_idx + 1u] = u32(clamp(round(cr), 16.0, 240.0));
+  let pair0 = chroma_cb_cr((c00 + c10 + c01 + c11) * 0.25);
+  let pair1 = chroma_cb_cr((c20 + c30 + c21 + c31) * 0.25);
+  uv_plane[((py >> 1u) * dims.width + px) >> 2u] = pair0 | (pair1 << 16u);
 }
 `;
 

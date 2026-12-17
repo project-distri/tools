@@ -181,23 +181,25 @@ fn compositeFragment(fragCoord: vec4<f32>, stageUv: vec2<f32>, fullPipeline: boo
     return bg;
   }
 
-  var color = vec3<f32>(0.0);
-  let blurStrength = u.motionParams.x;
-  let panVec = u.motionParams.yz;
-  let zoomVel = u.motionParams.w;
-  if (fullPipeline && blurStrength > 0.01 && (length(panVec) > 0.0005 || abs(zoomVel) > 0.0005)) {
-    let rawRay = panVec + (u.enhanceParams.xy - cardUv) * zoomVel;
-    let rayLen = length(rawRay);
-    let clampedRay = select(rawRay, normalize(rawRay) * MAX_ZOOM_RAY_UV, rayLen > MAX_ZOOM_RAY_UV) * blurStrength;
-    let dither = interleavedNoise(fragCoord.xy);
-    var accum = vec3<f32>(0.0);
-    for (var i = 0; i < PATH_ZOOM_TAPS; i = i + 1) {
-      let sUv = cardUv + clampedRay * ((f32(i) + dither) / f32(PATH_ZOOM_TAPS) - 0.5);
-      accum += sampleRetinaEnhanced(sUv, fullPipeline);
+  var color = vec3<f32>(0.043, 0.051, 0.078);
+  if (u.invH0.w > 0.5) {
+    let blurStrength = u.motionParams.x;
+    let panVec = u.motionParams.yz;
+    let zoomVel = u.motionParams.w;
+    if (fullPipeline && blurStrength > 0.01 && (length(panVec) > 0.0005 || abs(zoomVel) > 0.0005)) {
+      let rawRay = panVec + (u.enhanceParams.xy - cardUv) * zoomVel;
+      let rayLen = length(rawRay);
+      let clampedRay = select(rawRay, normalize(rawRay) * MAX_ZOOM_RAY_UV, rayLen > MAX_ZOOM_RAY_UV) * blurStrength;
+      let dither = interleavedNoise(fragCoord.xy);
+      var accum = vec3<f32>(0.0);
+      for (var i = 0; i < PATH_ZOOM_TAPS; i = i + 1) {
+        let sUv = cardUv + clampedRay * ((f32(i) + dither) / f32(PATH_ZOOM_TAPS) - 0.5);
+        accum += sampleRetinaEnhanced(sUv, fullPipeline);
+      }
+      color = accum / f32(PATH_ZOOM_TAPS);
+    } else {
+      color = sampleRetinaEnhanced(cardUv, fullPipeline);
     }
-    color = accum / f32(PATH_ZOOM_TAPS);
-  } else {
-    color = sampleRetinaEnhanced(cardUv, fullPipeline);
   }
 
   // Optional Liquid-Glass specular rim highlight around perimeter

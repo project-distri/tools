@@ -8,7 +8,12 @@
  * `3 s` timeslice-to-manual `requestData()` fallback when browser drivers stall chunk events.
  */
 import { createProjectId } from "../schema/project";
-import { hasOpfsSupport, readMediaFromBrowserOpfs } from "../storage/opfsSourceCache";
+import {
+  hasOpfsSupport,
+  readMediaFromBrowserOpfs,
+  releaseOpfsSource,
+  retainOpfsSource,
+} from "../storage/opfsSourceCache";
 import {
   canUseRecordingSpool,
   RECORDING_SPOOL_HEARTBEAT_INTERVAL_MS,
@@ -66,6 +71,7 @@ export async function pickDirectSaveWritable(
 export class OpfsWorkerClient {
   private worker: Worker;
   private nextId = 1;
+  private terminated = false;
   private pending = new Map<
     number,
     { resolve: (res: StorageWorkerResponse) => void; reject: (err: Error) => void }
@@ -83,22 +89,35 @@ export class OpfsWorkerClient {
       if (msg.ok) entry.resolve(msg);
       else entry.reject(new Error(msg.error));
     };
-    this.worker.onerror = (err) => {
-      const failure = new Error(err.message || "OPFS storage worker failed");
+    const rejectAllPending = (failure: Error) => {
       for (const [, pending] of this.pending) {
         pending.reject(failure);
       }
       this.pending.clear();
     };
+    this.worker.onerror = (err) => {
+      rejectAllPending(new Error(err.message || "OPFS storage worker failed"));
+    };
+    this.worker.onmessageerror = () => {
+      rejectAllPending(new Error("OPFS storage worker message deserialization failed"));
+    };
   }
 
   private send(req: StorageWorkerRequest, transfer?: Transferable[]): Promise<StorageWorkerResponse> {
+    if (this.terminated) {
+      return Promise.reject(new Error("OPFS storage worker has been terminated."));
+    }
     return new Promise((resolve, reject) => {
       this.pending.set(req.id, { resolve, reject });
-      if (transfer && transfer.length > 0) {
-        this.worker.postMessage(req, transfer);
-      } else {
-        this.worker.postMessage(req);
+      try {
+        if (transfer && transfer.length > 0) {
+          this.worker.postMessage(req, transfer);
+        } else {
+          this.worker.postMessage(req);
+        }
+      } catch (err) {
+        this.pending.delete(req.id);
+        reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
   }
@@ -120,6 +139,13 @@ export class OpfsWorkerClient {
   }
 
   terminate(): void {
+    if (this.terminated) return;
+    this.terminated = true;
+    const err = new Error("OPFS storage worker terminated.");
+    for (const [, entry] of this.pending) {
+      entry.reject(err);
+    }
+    this.pending.clear();
     this.worker.terminate();
   }
 }
@@ -168,6 +194,14 @@ export async function createTrackChunkSink(options: {
   let totalBytes = 0;
   let writeChain = Promise.resolve();
   let finalized = false;
+  let directWritableDisabled = false;
+  let opfsRetained = false;
+  let finalizePromise: Promise<{
+    blob: Blob;
+    sizeBytes: number;
+    storageKey: string;
+    storageBackend: "opfs" | "idb-spool" | "memory";
+  }> | null = null;
 
   const canWorkerOpfs =
     !options.spoolFactory &&
@@ -178,14 +212,21 @@ export async function createTrackChunkSink(options: {
     await workerClient.open(entryKey);
     storageBackend = "opfs";
   } else if (canWorkerOpfs) {
+    let candidate: OpfsWorkerClient | null = null;
     try {
-      const candidate = new OpfsWorkerClient();
+      candidate = new OpfsWorkerClient();
       await candidate.open(entryKey);
       workerClient = candidate;
       storageBackend = "opfs";
     } catch {
+      candidate?.terminate();
       workerClient = null;
     }
+  }
+
+  if (storageBackend === "opfs") {
+    retainOpfsSource(entryKey);
+    opfsRetained = true;
   }
 
   if (!workerClient) {
@@ -193,11 +234,16 @@ export async function createTrackChunkSink(options: {
       spool = await options.spoolFactory(options.mimeType, entryKey);
       storageBackend = "idb-spool";
     } else if (canUseRecordingSpool()) {
-      spool = await RecordingSpool.create({
-        mimeType: options.mimeType,
-        sessionId: entryKey,
-      });
-      storageBackend = "idb-spool";
+      try {
+        spool = await RecordingSpool.create({
+          mimeType: options.mimeType,
+          sessionId: entryKey,
+        });
+        storageBackend = "idb-spool";
+      } catch {
+        spool = null;
+        storageBackend = "memory";
+      }
     }
   }
 
@@ -208,6 +254,12 @@ export async function createTrackChunkSink(options: {
       () => undefined
     );
     return next;
+  };
+
+  const releaseOpfsRetain = () => {
+    if (!opfsRetained) return;
+    opfsRetained = false;
+    releaseOpfsSource(entryKey);
   };
 
   const touchHeartbeat = () =>
@@ -236,22 +288,31 @@ export async function createTrackChunkSink(options: {
     },
 
     appendChunk(chunk: Blob) {
-      if (chunk.size === 0) return Promise.resolve();
-      totalBytes += chunk.size;
+      if (chunk.size === 0 || finalized) return Promise.resolve();
       return enqueue(async () => {
-        if (options.directWritable) {
-          await options.directWritable.write(chunk);
+        if (finalized) return;
+        if (options.directWritable && !directWritableDisabled) {
+          try {
+            await options.directWritable.write(chunk);
+          } catch {
+            // Isolate optional SSD mirror failures so primary OPFS/IDB durability never aborts.
+            directWritableDisabled = true;
+            await options.directWritable.abort?.().catch(() => undefined);
+          }
         }
         if (workerClient) {
           const buf = await chunk.arrayBuffer();
           await workerClient.append(entryKey, buf);
+          totalBytes += chunk.size;
           return;
         }
         if (spool) {
           await spool.appendChunk(chunk);
+          totalBytes += chunk.size;
           return;
         }
         memoryChunks.push(chunk);
+        totalBytes += chunk.size;
       });
     },
 
@@ -261,22 +322,26 @@ export async function createTrackChunkSink(options: {
       return totalBytes;
     },
 
-    async finalize() {
+    finalize() {
+      if (finalizePromise) return finalizePromise;
+      finalized = true;
       stopHeartbeat();
-      return enqueue(async () => {
-        finalized = true;
-        if (options.directWritable) {
+      finalizePromise = enqueue(async () => {
+        if (options.directWritable && !directWritableDisabled) {
           await options.directWritable.close().catch(() => undefined);
         }
 
         if (workerClient) {
-          await workerClient.close(entryKey);
-          if (!options.opfsWorker) workerClient.terminate();
+          try {
+            await workerClient.close(entryKey);
+          } finally {
+            if (!options.opfsWorker) workerClient.terminate();
+          }
           const file = await readMediaFromBrowserOpfs(entryKey);
           const blob = file ?? new Blob([], { type: options.mimeType });
           return {
             blob,
-            sizeBytes: file?.size ?? totalBytes,
+            sizeBytes: file?.size ?? 0,
             storageKey: entryKey,
             storageBackend: "opfs" as const,
           };
@@ -301,6 +366,7 @@ export async function createTrackChunkSink(options: {
           storageBackend: "memory" as const,
         };
       });
+      return finalizePromise;
     },
 
     async abortCleanup() {
@@ -311,9 +377,13 @@ export async function createTrackChunkSink(options: {
         await options.directWritable.abort?.().catch(() => undefined);
       }
       if (workerClient) {
-        await workerClient.remove(entryKey).catch(() => undefined);
-        if (!options.opfsWorker) workerClient.terminate();
+        try {
+          await workerClient.remove(entryKey).catch(() => undefined);
+        } finally {
+          if (!options.opfsWorker) workerClient.terminate();
+        }
       }
+      releaseOpfsRetain();
       if (spool) {
         await spool.dispose().catch(() => undefined);
       }
@@ -361,6 +431,7 @@ export function attachRecorderChunkPipeline(options: {
   let guardTimer: ReturnType<typeof setTimeout> | null = null;
   let manualInterval: ReturnType<typeof setInterval> | null = null;
   let pendingChunkPromise = Promise.resolve();
+  let chunkError: Error | null = null;
   let stopping = false;
 
   let resolveStop!: () => void;
@@ -369,6 +440,8 @@ export function attachRecorderChunkPipeline(options: {
     resolveStop = res;
     rejectStop = rej;
   });
+  // Prevent unhandledrejection if MediaRecorder.onerror fires asynchronously before stopAndDrain().
+  stopPromise.catch(() => undefined);
 
   const clearTimers = () => {
     if (guardTimer !== null) {
@@ -399,9 +472,18 @@ export function attachRecorderChunkPipeline(options: {
       guardTimer = null;
     }
     pendingChunkPromise = pendingChunkPromise
-      .then(() => options.sink.appendChunk(event.data))
-      .then(() => {
+      .then(async () => {
+        await options.sink.appendChunk(event.data);
         options.onBytesWritten?.(options.sink.getTotalBytes());
+      })
+      .catch((err) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        if (!chunkError) {
+          chunkError = error;
+          if (!stopping) {
+            options.onUnexpectedError?.(error);
+          }
+        }
       });
   };
 
@@ -449,8 +531,13 @@ export function attachRecorderChunkPipeline(options: {
         resolveStop();
       }
 
-      await stopPromise.catch(() => undefined);
-      await pendingChunkPromise.catch(() => undefined);
+      let recorderErr: Error | null = null;
+      await stopPromise.catch((err) => {
+        recorderErr = err instanceof Error ? err : new Error(String(err));
+      });
+      await pendingChunkPromise;
+      if (recorderErr) throw recorderErr;
+      if (chunkError) throw chunkError;
       return { sizeBytes: options.sink.getTotalBytes() };
     },
 

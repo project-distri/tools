@@ -229,37 +229,48 @@ export function StageCompositorView({
     let cancelled = false;
     let url: string | null = null;
     setScreenReady(false);
+    const cleanupVideo = (vid: HTMLVideoElement | null) => {
+      if (!vid) return;
+      vid.pause();
+      vid.onloadeddata = null;
+      vid.onseeked = null;
+      vid.removeAttribute("src");
+      vid.load();
+    };
     if (!screenAsset) {
-      if (screenVideoRef.current) screenVideoRef.current.src = "";
+      cleanupVideo(screenVideoRef.current);
       return undefined;
     }
 
-    void resolveProjectMediaBlob(screenAsset).then((blob) => {
-      if (cancelled || !blob) return;
-      url = URL.createObjectURL(blob);
-      const vid = screenVideoRef.current ?? document.createElement("video");
-      vid.muted = true;
-      vid.playsInline = true;
-      vid.preload = "auto";
-      vid.src = url;
-      vid.onloadeddata = () => {
-        if (!cancelled) {
-          screenFrameTokenRef.current += 1;
-          setScreenReady(true);
-          loopRef.current?.requestRender();
-        }
-      };
-      vid.onseeked = () => {
-        if (!cancelled) {
-          screenFrameTokenRef.current += 1;
-          loopRef.current?.requestRender({ immediateScrub: true });
-        }
-      };
-      screenVideoRef.current = vid;
-    });
+    void resolveProjectMediaBlob(screenAsset)
+      .then((blob) => {
+        if (cancelled || !blob) return;
+        url = URL.createObjectURL(blob);
+        const vid = screenVideoRef.current ?? document.createElement("video");
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = "auto";
+        vid.src = url;
+        vid.onloadeddata = () => {
+          if (!cancelled) {
+            screenFrameTokenRef.current += 1;
+            setScreenReady(true);
+            loopRef.current?.requestRender();
+          }
+        };
+        vid.onseeked = () => {
+          if (!cancelled) {
+            screenFrameTokenRef.current += 1;
+            loopRef.current?.requestRender({ immediateScrub: true });
+          }
+        };
+        screenVideoRef.current = vid;
+      })
+      .catch(() => undefined);
 
     return () => {
       cancelled = true;
+      cleanupVideo(screenVideoRef.current);
       if (url) URL.revokeObjectURL(url);
     };
   }, [screenAsset]);
@@ -268,35 +279,46 @@ export function StageCompositorView({
     let cancelled = false;
     let url: string | null = null;
     setCamReady(false);
+    const cleanupVideo = (vid: HTMLVideoElement | null) => {
+      if (!vid) return;
+      vid.pause();
+      vid.onloadeddata = null;
+      vid.onseeked = null;
+      vid.removeAttribute("src");
+      vid.load();
+    };
     if (!webcamAsset) {
-      if (camVideoRef.current) camVideoRef.current.src = "";
+      cleanupVideo(camVideoRef.current);
       return undefined;
     }
 
-    void resolveProjectMediaBlob(webcamAsset).then((blob) => {
-      if (cancelled || !blob) return;
-      url = URL.createObjectURL(blob);
-      const vid = camVideoRef.current ?? document.createElement("video");
-      vid.muted = true;
-      vid.playsInline = true;
-      vid.preload = "auto";
-      vid.src = url;
-      vid.onloadeddata = () => {
-        if (!cancelled) {
-          setCamReady(true);
-          loopRef.current?.requestRender();
-        }
-      };
-      vid.onseeked = () => {
-        if (!cancelled) {
-          loopRef.current?.requestRender({ immediateScrub: true });
-        }
-      };
-      camVideoRef.current = vid;
-    });
+    void resolveProjectMediaBlob(webcamAsset)
+      .then((blob) => {
+        if (cancelled || !blob) return;
+        url = URL.createObjectURL(blob);
+        const vid = camVideoRef.current ?? document.createElement("video");
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = "auto";
+        vid.src = url;
+        vid.onloadeddata = () => {
+          if (!cancelled) {
+            setCamReady(true);
+            loopRef.current?.requestRender();
+          }
+        };
+        vid.onseeked = () => {
+          if (!cancelled) {
+            loopRef.current?.requestRender({ immediateScrub: true });
+          }
+        };
+        camVideoRef.current = vid;
+      })
+      .catch(() => undefined);
 
     return () => {
       cancelled = true;
+      cleanupVideo(camVideoRef.current);
       if (url) URL.revokeObjectURL(url);
     };
   }, [webcamAsset]);
@@ -473,16 +495,28 @@ export function StageCompositorView({
     });
     loopRef.current = loop;
 
-    void WebGpuCompositor.create(base, overlay).then((gpu) => {
+    const attachWebGlFallback = () => {
+      if (disposed) return;
+      backendRef.current?.dispose();
+      const glFallback = new WebglFallbackCompositor(base, overlay, () => loop.requestRender());
+      backendRef.current = glFallback;
+      onBackendReady?.(glFallback.kind);
+      loop.requestRender();
+    };
+
+    void WebGpuCompositor.create(base, overlay, attachWebGlFallback).then((gpu) => {
       // Guard against async WebGPU adapter resolution completing after React unmount / StrictMode cleanup.
       if (disposed) {
         gpu?.dispose();
         return;
       }
-      const selected = gpu ?? new WebglFallbackCompositor(base, overlay);
-      backendRef.current = selected;
-      onBackendReady?.(selected.kind);
-      loop.requestRender();
+      if (gpu) {
+        backendRef.current = gpu;
+        onBackendReady?.(gpu.kind);
+        loop.requestRender();
+      } else {
+        attachWebGlFallback();
+      }
     });
 
     const onVisibility = () => {
@@ -807,7 +841,7 @@ export function StageCompositorView({
           ref={overlayCanvasRef}
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
-        {!cropEditingActive && (
+        {!cropEditingActive && !drawMaskMode && !cursorPlacementActive && (
           <MaskGimbalOverlay
             masks={masks}
             selectedMaskId={selectedMaskId}

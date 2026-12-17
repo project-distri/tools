@@ -113,6 +113,10 @@ export function TiltJoystick({
 }: TiltJoystickProps) {
   const padRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
+  const latestAnglesRef = useRef({ x: tiltXDeg, y: tiltYDeg });
+  if (!dragging) {
+    latestAnglesRef.current = { x: tiltXDeg, y: tiltYDeg };
+  }
 
   // Reserve 12px margin from the well edge so the 20px knob stays inside the circular border.
   const radius = size / 2 - 12;
@@ -138,6 +142,7 @@ export function TiltJoystick({
       // Match computeProjectedFootageQuad sign polarity: +dx -> negative yaw, -dy -> negative pitch.
       const nextY = -Math.round((dx / radius) * maxAngle);
       const nextX = Math.round((dy / radius) * maxAngle);
+      latestAnglesRef.current = { x: nextX, y: nextY };
       onChange(nextX, nextY, true);
     },
     [maxAngle, onChange, radius]
@@ -145,7 +150,7 @@ export function TiltJoystick({
 
   useCoalescedPointerDrag(dragging, updateFromClient, () => {
     setDragging(false);
-    onChange(tiltXDeg, tiltYDeg, false);
+    onChange(latestAnglesRef.current.x, latestAnglesRef.current.y, false);
   });
 
   const isTilted = tiltXDeg !== 0 || tiltYDeg !== 0;
@@ -319,6 +324,10 @@ export function TiltStagePreview({
   const [dragging, setDragging] = useState(false);
   // Capture start coordinates + angles so grabbing anywhere orbits relative to the current tilt.
   const startRef = useRef({ clientX: 0, clientY: 0, rX: 0, rY: 0 });
+  const latestAnglesRef = useRef({ x: tiltXDeg, y: tiltYDeg });
+  if (!dragging) {
+    latestAnglesRef.current = { x: tiltXDeg, y: tiltYDeg };
+  }
 
   const handleMove = useCallback(
     (clientX: number, clientY: number) => {
@@ -336,6 +345,7 @@ export function TiltStagePreview({
         -maxAngle,
         Math.min(maxAngle, Math.round(startRef.current.rX + dyNorm * 65))
       );
+      latestAnglesRef.current = { x: nextX, y: nextY };
       onChange(nextX, nextY, true);
     },
     [maxAngle, onChange]
@@ -343,7 +353,7 @@ export function TiltStagePreview({
 
   useCoalescedPointerDrag(dragging, handleMove, () => {
     setDragging(false);
-    onChange(tiltXDeg, tiltYDeg, false);
+    onChange(latestAnglesRef.current.x, latestAnglesRef.current.y, false);
   });
 
   const isTilted = tiltXDeg !== 0 || tiltYDeg !== 0;

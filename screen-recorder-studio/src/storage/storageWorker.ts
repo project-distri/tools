@@ -19,6 +19,7 @@ interface SyncHandleState {
   handle: FileSystemFileHandle;
   syncHandle?: {
     getSize(): number;
+    truncate?(newSize: number): void;
     write(buffer: ArrayBuffer | Uint8Array, options?: { at?: number }): number;
     flush(): void;
     close(): void;
@@ -28,20 +29,39 @@ interface SyncHandleState {
 
 const OPFS_SOURCE_DIR = "distridash-studio-media";
 const openHandles = new Map<string, SyncHandleState>();
+let workerQueue = Promise.resolve();
 
 async function ensureMediaDir(): Promise<FileSystemDirectoryHandle> {
   const root = await navigator.storage.getDirectory();
   return root.getDirectoryHandle(OPFS_SOURCE_DIR, { create: true });
 }
 
-self.onmessage = async (event: MessageEvent<StorageWorkerRequest>) => {
-  const msg = event.data;
+function closeSyncHandleSafely(state: SyncHandleState | undefined): void {
+  if (!state?.syncHandle) return;
+  try {
+    state.syncHandle.flush();
+  } catch {
+    // Ignore flush failure before closing lock
+  }
+  try {
+    state.syncHandle.close();
+  } catch {
+    // Ignore already closed sync handle
+  }
+}
+
+async function handleWorkerMessage(msg: StorageWorkerRequest): Promise<void> {
   const reply = (res: StorageWorkerResponse) => {
     self.postMessage(res);
   };
 
   try {
     if (msg.type === "open") {
+      const existing = openHandles.get(msg.entryKey);
+      if (existing) {
+        closeSyncHandleSafely(existing);
+        openHandles.delete(msg.entryKey);
+      }
       const dir = await ensureMediaDir();
       const handle = await dir.getFileHandle(msg.entryKey, { create: true });
       const anyHandle = handle as unknown as {
@@ -49,12 +69,28 @@ self.onmessage = async (event: MessageEvent<StorageWorkerRequest>) => {
       };
 
       let syncHandle: SyncHandleState["syncHandle"] | undefined;
-      if (typeof anyHandle.createSyncAccessHandle === "function") {
-        syncHandle = await anyHandle.createSyncAccessHandle();
+      try {
+        if (typeof anyHandle.createSyncAccessHandle === "function") {
+          syncHandle = await anyHandle.createSyncAccessHandle();
+          syncHandle?.truncate?.(0);
+        }
+        const offset = syncHandle ? syncHandle.getSize() : 0;
+        if (!syncHandle) {
+          // Ensure fresh non-sync fallback file starts truncated at 0 bytes.
+          const initWritable = await handle.createWritable({ keepExistingData: false });
+          try {
+            await initWritable.close();
+          } catch (err) {
+            await initWritable.abort().catch(() => undefined);
+            throw err;
+          }
+        }
+        openHandles.set(msg.entryKey, { handle, syncHandle, offset });
+        reply({ id: msg.id, ok: true, sizeBytes: offset, syncAccessUsed: Boolean(syncHandle) });
+      } catch (err) {
+        closeSyncHandleSafely({ handle, syncHandle, offset: 0 });
+        throw err;
       }
-      const offset = syncHandle ? syncHandle.getSize() : (await handle.getFile()).size;
-      openHandles.set(msg.entryKey, { handle, syncHandle, offset });
-      reply({ id: msg.id, ok: true, sizeBytes: offset, syncAccessUsed: Boolean(syncHandle) });
       return;
     }
 
@@ -67,10 +103,15 @@ self.onmessage = async (event: MessageEvent<StorageWorkerRequest>) => {
         state.offset += written;
       } else {
         const writable = await state.handle.createWritable({ keepExistingData: true });
-        await writable.seek(state.offset);
-        await writable.write(bytes);
-        await writable.close();
-        state.offset += bytes.byteLength;
+        try {
+          await writable.seek(state.offset);
+          await writable.write(bytes);
+          await writable.close();
+          state.offset += bytes.byteLength;
+        } catch (err) {
+          await writable.abort().catch(() => undefined);
+          throw err;
+        }
       }
       reply({ id: msg.id, ok: true, sizeBytes: state.offset });
       return;
@@ -78,21 +119,22 @@ self.onmessage = async (event: MessageEvent<StorageWorkerRequest>) => {
 
     if (msg.type === "close") {
       const state = openHandles.get(msg.entryKey);
-      if (state?.syncHandle) {
-        state.syncHandle.flush();
-        state.syncHandle.close();
+      try {
+        closeSyncHandleSafely(state);
+      } finally {
+        openHandles.delete(msg.entryKey);
       }
-      openHandles.delete(msg.entryKey);
       reply({ id: msg.id, ok: true, sizeBytes: state?.offset ?? 0 });
       return;
     }
 
     if (msg.type === "remove") {
       const state = openHandles.get(msg.entryKey);
-      if (state?.syncHandle) {
-        state.syncHandle.close();
+      try {
+        closeSyncHandleSafely(state);
+      } finally {
+        openHandles.delete(msg.entryKey);
       }
-      openHandles.delete(msg.entryKey);
       const dir = await ensureMediaDir();
       await dir.removeEntry(msg.entryKey).catch(() => undefined);
       reply({ id: msg.id, ok: true });
@@ -104,4 +146,12 @@ self.onmessage = async (event: MessageEvent<StorageWorkerRequest>) => {
       error: err instanceof Error ? err.message : String(err),
     });
   }
+}
+
+self.onmessage = (event: MessageEvent<StorageWorkerRequest>) => {
+  const msg = event.data;
+  workerQueue = workerQueue.then(
+    () => handleWorkerMessage(msg),
+    () => handleWorkerMessage(msg)
+  );
 };

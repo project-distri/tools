@@ -25,10 +25,10 @@ import { isEmbedMode, subscribeToParentTheme } from "./lib/embed";
 import { usePwaInstall } from "./pwa/usePwaInstall";
 import { applyDocumentTheme, useShellStore } from "./state/useShellStore";
 import {
+  countOrphanedCrashSpools,
   getActiveProjectIdCookie,
   loadSavedProject,
   saveProjectToStorage,
-  scanOrphanedCrashSpools,
 } from "./storage/projectPersistence";
 import { useProjectStore } from "./store/useProjectStore";
 
@@ -77,10 +77,10 @@ export function App() {
         }
       }
       if (cancelled) return;
-      const orphans = await scanOrphanedCrashSpools();
-      if (!cancelled && orphans.length > 0) {
+      const orphanCount = await countOrphanedCrashSpools();
+      if (!cancelled && orphanCount > 0) {
         pushToast(
-          `Found ${orphans.length} unsaved local recording spool${orphans.length > 1 ? "s" : ""} in Local Projects.`,
+          `Found ${orphanCount} unsaved local recording spool${orphanCount > 1 ? "s" : ""} in Local Projects.`,
           "warning"
         );
       }

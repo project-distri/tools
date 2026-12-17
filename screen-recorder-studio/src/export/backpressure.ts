@@ -480,6 +480,8 @@ export interface BrowserCodecCapabilities {
   h264HardwareSupported: boolean;
   h264SoftwareSupported: boolean;
   vp9Supported: boolean;
+  vp9HardwareSupported: boolean;
+  vp9SoftwareSupported: boolean;
   aacAudioSupported: boolean;
   opusAudioSupported: boolean;
   filePickerStreamSupported: boolean;
@@ -507,6 +509,8 @@ export async function probeExportCodecCapabilities(
       h264HardwareSupported: false,
       h264SoftwareSupported: false,
       vp9Supported: false,
+      vp9HardwareSupported: false,
+      vp9SoftwareSupported: false,
       aacAudioSupported: false,
       opusAudioSupported: false,
       filePickerStreamSupported,
@@ -551,22 +555,31 @@ export async function probeExportCodecCapabilities(
     }
   };
 
-  const [h264HardwareSupported, h264SoftwareSupported, vp9Supported, aacAudioSupported, opusAudioSupported] =
-    await Promise.all([
-      checkVideo(codec, "prefer-hardware"),
-      checkVideo(codec, "prefer-software"),
-      checkVideo("vp09.00.41.08", "prefer-hardware").then((ok) =>
-        ok ? true : checkVideo("vp09.00.41.08", "prefer-software")
-      ),
-      checkAudio("mp4a.40.2"),
-      checkAudio("opus"),
-    ]);
+  const [
+    h264HardwareSupported,
+    h264SoftwareSupported,
+    vp9HardwareSupported,
+    vp9SoftwareSupported,
+    aacAudioSupported,
+    opusAudioSupported,
+  ] = await Promise.all([
+    checkVideo(codec, "prefer-hardware"),
+    checkVideo(codec, "prefer-software"),
+    checkVideo("vp09.00.41.08", "prefer-hardware"),
+    checkVideo("vp09.00.41.08", "prefer-software"),
+    checkAudio("mp4a.40.2"),
+    checkAudio("opus"),
+  ]);
+
+  const vp9Supported = vp9HardwareSupported || vp9SoftwareSupported;
 
   return {
     webCodecsAvailable: h264HardwareSupported || h264SoftwareSupported || vp9Supported,
     h264HardwareSupported,
     h264SoftwareSupported,
     vp9Supported,
+    vp9HardwareSupported,
+    vp9SoftwareSupported,
     aacAudioSupported,
     opusAudioSupported,
     filePickerStreamSupported,

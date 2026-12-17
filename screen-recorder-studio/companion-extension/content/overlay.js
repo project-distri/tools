@@ -10,6 +10,9 @@ const FADE_DURATION_MS = 900;
 
 const DRAW_COLORS = ["#ef4444", "#facc15", "#22c55e", "#3b82f6", "#ffffff"];
 const BRUSH_SIZES = [4, 9, 16];
+const MAX_CURSOR_SAMPLES = 100_000;
+const MAX_MASK_RECTS = 200;
+const CURSOR_MOVE_MIN_INTERVAL_MS = 16;
 
 let initialized = false;
 let currentMode = "idle"; // "idle" | "blur" | "draw"
@@ -24,6 +27,7 @@ const telemetrySession = {
 };
 
 let shadowRoot = null;
+let overlayHost = null;
 let drawCanvas = null;
 let drawCtx = null;
 let blurHighlightEl = null;
@@ -31,6 +35,10 @@ let toolbarEl = null;
 let strokes = [];
 let activeStroke = null;
 let drawRaf = null;
+let listenerAbort = null;
+let lastMoveSampleAt = 0;
+let lastMoveX = -999;
+let lastMoveY = -999;
 
 function setToolbarStatus(text) {
   const statusEl = shadowRoot?.querySelector("[data-status]");
@@ -38,8 +46,24 @@ function setToolbarStatus(text) {
 }
 
 function recordCursorSample(xPx, yPx, type = "move") {
+  const now = performance.now();
+  if (type === "move") {
+    const dt = now - lastMoveSampleAt;
+    const dist = Math.hypot(xPx - lastMoveX, yPx - lastMoveY);
+    if (dt < CURSOR_MOVE_MIN_INTERVAL_MS && dist < 24) return;
+    lastMoveSampleAt = now;
+    lastMoveX = xPx;
+    lastMoveY = yPx;
+  }
+
   const vw = Math.max(1, window.innerWidth);
   const vh = Math.max(1, window.innerHeight);
+  if (telemetrySession.cursorSamples.length >= MAX_CURSOR_SAMPLES) {
+    // Keep cursor ring bounded below Zod max (100,000) cleanly by dropping oldest moves.
+    const trimCount = Math.max(1, Math.floor(MAX_CURSOR_SAMPLES * 0.05));
+    telemetrySession.cursorSamples.splice(0, trimCount);
+    setToolbarStatus("Cursor buffer capped at 100k; oldest samples trimmed");
+  }
   telemetrySession.cursorSamples.push({
     tMs: Math.max(0, Date.now() - telemetrySession.startedAt),
     x: Math.max(0, Math.min(1, xPx / vw)),
@@ -84,13 +108,17 @@ function toggleDomElementBlur(target) {
     target.style.setProperty("user-select", "none", "important");
     target.dataset.distriBlurred = "true";
 
-    telemetrySession.maskRects.push({
-      x: Math.max(0, Math.min(1, rect.left / vw)),
-      y: Math.max(0, Math.min(1, rect.top / vh)),
-      w: Math.max(0.02, Math.min(1, rect.width / vw)),
-      h: Math.max(0.02, Math.min(1, rect.height / vh)),
-    });
-    setToolbarStatus(`Blurred element (${telemetrySession.maskRects.length} masks)`);
+    if (telemetrySession.maskRects.length >= MAX_MASK_RECTS) {
+      setToolbarStatus(`Max ${MAX_MASK_RECTS} blur masks reached for this bundle`);
+    } else {
+      telemetrySession.maskRects.push({
+        x: Math.max(0, Math.min(1, rect.left / vw)),
+        y: Math.max(0, Math.min(1, rect.top / vh)),
+        w: Math.max(0.02, Math.min(1, rect.width / vw)),
+        h: Math.max(0.02, Math.min(1, rect.height / vh)),
+      });
+      setToolbarStatus(`Blurred element (${telemetrySession.maskRects.length} masks)`);
+    }
   }
 }
 
@@ -171,15 +199,34 @@ function syncMode(nextMode) {
   );
 }
 
+function teardownOverlay() {
+  syncMode("idle");
+  if (drawRaf) {
+    cancelAnimationFrame(drawRaf);
+    drawRaf = null;
+  }
+  activeStroke = null;
+  listenerAbort?.abort();
+  listenerAbort = null;
+  overlayHost?.remove();
+  overlayHost = null;
+  shadowRoot = null;
+  drawCanvas = null;
+  drawCtx = null;
+  blurHighlightEl = null;
+  toolbarEl = null;
+  initialized = false;
+}
+
 function buildOverlayDom() {
   let host = document.getElementById(OVERLAY_ROOT_ID);
-  if (!host) {
-    host = document.createElement("div");
-    host.id = OVERLAY_ROOT_ID;
-    host.style.cssText =
-      "position:fixed;inset:0;z-index:2147483647;pointer-events:none;font-family:Inter,system-ui,sans-serif;";
-    document.documentElement.appendChild(host);
-  }
+  if (host) host.remove();
+  host = document.createElement("div");
+  host.id = OVERLAY_ROOT_ID;
+  host.style.cssText =
+    "position:fixed;inset:0;z-index:2147483647;pointer-events:none;font-family:Inter,system-ui,sans-serif;";
+  document.documentElement.appendChild(host);
+  overlayHost = host;
   shadowRoot = host.attachShadow({ mode: "open" });
 
   const style = document.createElement("style");
@@ -237,20 +284,33 @@ function buildOverlayDom() {
   toolbarEl.querySelector("[data-mode-btn='draw']").onclick = () =>
     syncMode(currentMode === "draw" ? "idle" : "draw");
   toolbarEl.querySelector("[data-close]").onclick = () => {
-    syncMode("idle");
-    host.remove();
-    initialized = false;
+    teardownOverlay();
   };
   toolbarEl.querySelector("[data-send]").onclick = () => {
+    const bundleId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const payload = {
-      cursorSamples: telemetrySession.cursorSamples.slice(),
-      maskRects: telemetrySession.maskRects.slice(),
+      bundleId,
+      cursorSamples: telemetrySession.cursorSamples.slice(-MAX_CURSOR_SAMPLES),
+      maskRects: telemetrySession.maskRects.slice(0, MAX_MASK_RECTS),
       sentAt: Date.now(),
     };
-    chrome.runtime.sendMessage(
-      { target: "companion-sw", type: "relay-telemetry-to-studio", payload },
-      (resp) => setToolbarStatus(`Sent to ${resp?.delivered ?? 0} Studio tab(s)`)
-    );
+    try {
+      chrome.runtime.sendMessage(
+        { target: "companion-sw", type: "relay-telemetry-to-studio", payload },
+        (resp) => {
+          if (chrome.runtime.lastError) {
+            setToolbarStatus("Studio relay unavailable — sent via BroadcastChannel");
+            return;
+          }
+          setToolbarStatus(`Sent to ${resp?.delivered ?? 0} Studio tab(s)`);
+        }
+      );
+    } catch {
+      // Extension context invalidated after reload/update
+    }
     try {
       const bc = new BroadcastChannel("distridash-companion-telemetry");
       bc.postMessage({
@@ -293,6 +353,9 @@ function buildOverlayDom() {
 }
 
 function attachGlobalListeners() {
+  listenerAbort?.abort();
+  listenerAbort = new AbortController();
+  const { signal } = listenerAbort;
   let rafMove = null;
   window.addEventListener(
     "pointermove",
@@ -303,6 +366,7 @@ function attachGlobalListeners() {
       if (rafMove) return;
       rafMove = requestAnimationFrame(() => {
         rafMove = null;
+        if (!initialized || !blurHighlightEl) return;
         const el = document.elementFromPoint(e.clientX, e.clientY);
         if (!el || el.id === OVERLAY_ROOT_ID) {
           blurHighlightEl.style.display = "none";
@@ -316,7 +380,7 @@ function attachGlobalListeners() {
         blurHighlightEl.style.height = `${rect.height}px`;
       });
     },
-    { capture: true, passive: true }
+    { capture: true, passive: true, signal }
   );
 
   window.addEventListener(
@@ -331,7 +395,7 @@ function attachGlobalListeners() {
       e.stopPropagation();
       toggleDomElementBlur(el);
     },
-    { capture: true }
+    { capture: true, signal }
   );
 
   window.addEventListener(
@@ -341,7 +405,7 @@ function attachGlobalListeners() {
         syncMode("idle");
       }
     },
-    { capture: true }
+    { capture: true, signal }
   );
 }
 
@@ -352,12 +416,16 @@ export async function initCompanionOverlay(startupMessages = []) {
     attachGlobalListeners();
   }
   for (const msg of startupMessages) {
-    handleOverlayMessage(msg);
+    await handleOverlayMessage(msg);
   }
 }
 
-export function handleOverlayMessage(msg) {
+export async function handleOverlayMessage(msg) {
   if (!msg) return;
+  if (!initialized) {
+    await initCompanionOverlay([msg]);
+    return;
+  }
   if (msg.type === "toggle-blur") syncMode(currentMode === "blur" ? "idle" : "blur");
   if (msg.type === "toggle-draw") syncMode(currentMode === "draw" ? "idle" : "draw");
   if (msg.type === "show-toolbar") syncMode("idle");

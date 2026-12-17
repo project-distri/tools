@@ -453,13 +453,17 @@ export async function moveRecordingSpoolToInMemoryBackup({
   return recovered;
 }
 
-export async function recoverOrphanedRecordingSpools(
+/**
+ * Prunes expired spools and returns metadata records for orphaned sessions without loading chunk
+ * blobs into RAM. Used on boot so counting/listing recoverable takes never spikes memory.
+ */
+export async function listOrphanedRecordingSpoolMetadata(
   backend: RecordingSpoolBackend = new IndexedDbRecordingSpoolBackend(),
   options: { minIdleMs?: number; maxAgeMs?: number; now?: number } = {}
-): Promise<RecoveredRecordingSpool[]> {
+): Promise<RecordingSpoolSessionRecord[]> {
   await backend.initialize();
   const sessions = await backend.listSessions();
-  const recovered: RecoveredRecordingSpool[] = [];
+  const orphans: RecordingSpoolSessionRecord[] = [];
   const minIdleMs = options.minIdleMs ?? RECORDING_SPOOL_LIVE_MIN_IDLE_MS;
   const maxAgeMs = options.maxAgeMs ?? ORPHAN_SPOOL_MAX_AGE_MS;
   const now = options.now ?? Date.now();
@@ -475,7 +479,25 @@ export async function recoverOrphanedRecordingSpools(
     if (minIdleMs > 0 && idleMs < minIdleMs) {
       continue;
     }
+    // Empty metadata record with zero persisted chunks -> clean up without reading chunks
+    if (session.chunkCount <= 0 && session.totalBytes <= 0) {
+      await backend.deleteSession(session.sessionId);
+      continue;
+    }
+    orphans.push(session);
+  }
 
+  return orphans.sort((left, right) => right.updatedAt - left.updatedAt);
+}
+
+export async function recoverOrphanedRecordingSpools(
+  backend: RecordingSpoolBackend = new IndexedDbRecordingSpoolBackend(),
+  options: { minIdleMs?: number; maxAgeMs?: number; now?: number } = {}
+): Promise<RecoveredRecordingSpool[]> {
+  const candidates = await listOrphanedRecordingSpoolMetadata(backend, options);
+  const recovered: RecoveredRecordingSpool[] = [];
+
+  for (const session of candidates) {
     try {
       const chunks = await backend.readChunks(session.sessionId);
       if (chunks.length === 0) {

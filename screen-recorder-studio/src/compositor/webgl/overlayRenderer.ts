@@ -20,6 +20,8 @@ import { computeWebcamTileRect } from "../webcamLayout";
 const CURSOR_BITMAP_SIZE = 1024;
 const cursorCache = new Map<CursorSample["shape"], HTMLCanvasElement>();
 let pixelateScratchCanvas: HTMLCanvasElement | null = null;
+let blurScratchCanvas: HTMLCanvasElement | null = null;
+let blurLowPassCanvas: HTMLCanvasElement | null = null;
 
 function getPixelateScratchCanvas(width: number, height: number): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
@@ -29,6 +31,80 @@ function getPixelateScratchCanvas(width: number, height: number): HTMLCanvasElem
   if (pixelateScratchCanvas.width !== width) pixelateScratchCanvas.width = width;
   if (pixelateScratchCanvas.height !== height) pixelateScratchCanvas.height = height;
   return pixelateScratchCanvas;
+}
+
+function getBlurScratchCanvases(
+  w: number,
+  h: number,
+  lowW: number,
+  lowH: number
+): { scratch: HTMLCanvasElement; low: HTMLCanvasElement } | null {
+  if (typeof document === "undefined") return null;
+  if (!blurScratchCanvas) blurScratchCanvas = document.createElement("canvas");
+  if (blurScratchCanvas.width !== w) blurScratchCanvas.width = w;
+  if (blurScratchCanvas.height !== h) blurScratchCanvas.height = h;
+  if (!blurLowPassCanvas) blurLowPassCanvas = document.createElement("canvas");
+  if (blurLowPassCanvas.width !== lowW) blurLowPassCanvas.width = lowW;
+  if (blurLowPassCanvas.height !== lowH) blurLowPassCanvas.height = lowH;
+  return { scratch: blurScratchCanvas, low: blurLowPassCanvas };
+}
+
+function isDrawableSource(source: CanvasImageSource | null | undefined): source is CanvasImageSource {
+  if (!source) return false;
+  const s = source as {
+    readyState?: number;
+    complete?: boolean;
+    videoWidth?: number;
+    naturalWidth?: number;
+    width?: number;
+    displayWidth?: number;
+    codedWidth?: number;
+  };
+  if (typeof s.readyState === "number" && s.readyState < 2) return false;
+  if (typeof s.complete === "boolean" && !s.complete) return false;
+  if (typeof s.videoWidth === "number" && s.videoWidth <= 0) return false;
+  if (typeof s.naturalWidth === "number" && s.naturalWidth <= 0) return false;
+  if (typeof s.codedWidth === "number" && s.codedWidth <= 0) return false;
+  if (typeof s.width === "number" && s.width <= 0) return false;
+  return true;
+}
+
+function safeDrawImage(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+): boolean {
+  if (!isDrawableSource(source)) return false;
+  try {
+    ctx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeDrawImageFull(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+): boolean {
+  if (!isDrawableSource(source)) return false;
+  try {
+    ctx.drawImage(source, dx, dy, dw, dh);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function getSourceDimensions(source: CanvasImageSource): { width: number; height: number } {
@@ -256,6 +332,13 @@ export function drawStageOverlaysCanvas2D(options: {
     return mapFootagePoint(cu, cv);
   };
 
+  const cardBoundaryPts: PointTuple[] = [
+    mapFootagePoint(0, 0),
+    mapFootagePoint(1, 0),
+    mapFootagePoint(1, 1),
+    mapFootagePoint(0, 1),
+  ];
+
   // 1. Render Active Privacy Masks & Highlight Spotlights inside footage coordinates
   for (const mask of masks) {
     if (timeMs < mask.startMs || timeMs > mask.endMs) continue;
@@ -265,12 +348,7 @@ export function drawStageOverlaysCanvas2D(options: {
       // Trace outer footage boundary + reversed inner mask shape and fill with "evenodd"
       // winding so everything outside the spotlight hole dims cleanly.
       ctx.save();
-      traceQuadPolygon(
-        ctx,
-        [mapFootagePoint(0, 0), mapFootagePoint(1, 0), mapFootagePoint(1, 1), mapFootagePoint(0, 1)],
-        width,
-        height
-      );
+      traceQuadPolygon(ctx, cardBoundaryPts, width, height);
       traceMaskShape(ctx, mask.shape, pts, width, height, false, true);
       ctx.fillStyle = `rgba(9, 9, 11, ${(0.55 * mask.intensity).toFixed(2)})`;
       ctx.fill("evenodd");
@@ -279,6 +357,9 @@ export function drawStageOverlaysCanvas2D(options: {
     }
 
     ctx.save();
+    // Clip to outer footage card quad first so zoomed masks cannot spill onto backdrop wallpaper.
+    traceQuadPolygon(ctx, cardBoundaryPts, width, height);
+    ctx.clip();
     traceMaskShape(ctx, mask.shape, pts, width, height, true, false);
     ctx.clip();
 
@@ -289,56 +370,123 @@ export function drawStageOverlaysCanvas2D(options: {
     const boxW = Math.max(4, Math.max(...xs) - minX);
     const boxH = Math.max(4, Math.max(...ys) - minY);
 
+    // 3D-tilted quad tangent vectors (tl -> tr edge, tl -> bl edge) in output canvas pixels
+    const p0x = pts[0]![0] * width;
+    const p0y = pts[0]![1] * height;
+    const p1x = pts[1]![0] * width;
+    const p1y = pts[1]![1] * height;
+    const p3x = pts[3]![0] * width;
+    const p3y = pts[3]![1] * height;
+    const qMinX = Math.max(0, Math.min(...mask.quad.map((q) => q.x)));
+    const qMaxX = Math.min(1, Math.max(...mask.quad.map((q) => q.x)));
+    const qMinY = Math.max(0, Math.min(...mask.quad.map((q) => q.y)));
+    const qMaxY = Math.min(1, Math.max(...mask.quad.map((q) => q.y)));
+
     if (mask.mode === "solid") {
       ctx.fillStyle = mask.color || "#09090b";
       ctx.globalAlpha = Math.max(0.15, Math.min(1, mask.intensity));
       ctx.fillRect(minX, minY, boxW, boxH);
-    } else if (mask.mode === "pixelate" && screenSource) {
+    } else if (mask.mode === "pixelate" && isDrawableSource(screenSource)) {
       const srcDims = getSourceDimensions(screenSource);
-      const qMinX = Math.max(0, Math.min(...mask.quad.map((q) => q.x)));
-      const qMaxX = Math.min(1, Math.max(...mask.quad.map((q) => q.x)));
-      const qMinY = Math.max(0, Math.min(...mask.quad.map((q) => q.y)));
-      const qMaxY = Math.min(1, Math.max(...mask.quad.map((q) => q.y)));
-
-      // Downsample only the masked source sub-rectangle onto a reusable scratch canvas, then upscale crisp blocks.
       const cellsX = Math.max(3, Math.round(boxW / Math.max(8, 28 * mask.intensity)));
       const cellsY = Math.max(3, Math.round(boxH / Math.max(8, 28 * mask.intensity)));
       const tiny = getPixelateScratchCanvas(cellsX, cellsY);
       const tCtx = tiny?.getContext("2d");
       if (tiny && tCtx) {
         tCtx.clearRect(0, 0, cellsX, cellsY);
-        if (srcDims.width > 0 && srcDims.height > 0) {
-          const sx = qMinX * srcDims.width;
-          const sy = qMinY * srcDims.height;
-          const sw = Math.max(2, (qMaxX - qMinX) * srcDims.width);
-          const sh = Math.max(2, (qMaxY - qMinY) * srcDims.height);
-          tCtx.drawImage(screenSource, sx, sy, sw, sh, 0, 0, cellsX, cellsY);
-        } else {
-          tCtx.drawImage(screenSource, 0, 0, cellsX, cellsY);
+        const drew =
+          srcDims.width > 0 && srcDims.height > 0
+            ? safeDrawImage(
+                tCtx,
+                screenSource,
+                qMinX * srcDims.width,
+                qMinY * srcDims.height,
+                Math.max(2, (qMaxX - qMinX) * srcDims.width),
+                Math.max(2, (qMaxY - qMinY) * srcDims.height),
+                0,
+                0,
+                cellsX,
+                cellsY
+              )
+            : safeDrawImageFull(tCtx, screenSource, 0, 0, cellsX, cellsY);
+        if (drew) {
+          ctx.save();
+          ctx.transform(p1x - p0x, p1y - p0y, p3x - p0x, p3y - p0y, p0x, p0y);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(tiny, 0, 0, 1, 1);
+          ctx.restore();
         }
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(tiny, minX, minY, boxW, boxH);
       }
     } else {
-      ctx.fillStyle = "rgba(18, 18, 24, 0.72)";
+      ctx.fillStyle = "rgba(18, 18, 24, 0.78)";
       ctx.fillRect(minX, minY, boxW, boxH);
-      if (screenSource) {
+      if (isDrawableSource(screenSource)) {
         const srcDims = getSourceDimensions(screenSource);
-        ctx.filter = `blur(${Math.round(6 + mask.intensity * 16)}px)`;
-        if (srcDims.width > 0 && srcDims.height > 0) {
-          const qMinX = Math.max(0, Math.min(...mask.quad.map((q) => q.x)));
-          const qMaxX = Math.min(1, Math.max(...mask.quad.map((q) => q.x)));
-          const qMinY = Math.max(0, Math.min(...mask.quad.map((q) => q.y)));
-          const qMaxY = Math.min(1, Math.max(...mask.quad.map((q) => q.y)));
-          const sx = qMinX * srcDims.width;
-          const sy = qMinY * srcDims.height;
-          const sw = Math.max(2, (qMaxX - qMinX) * srcDims.width);
-          const sh = Math.max(2, (qMaxY - qMinY) * srcDims.height);
-          ctx.drawImage(screenSource, sx, sy, sw, sh, minX, minY, boxW, boxH);
-        } else {
-          ctx.drawImage(screenSource, minX, minY, boxW, boxH);
+        const blurPx = Math.round(6 + mask.intensity * 16);
+        const scratchW = Math.max(16, Math.min(320, Math.round(boxW)));
+        const scratchH = Math.max(16, Math.min(320, Math.round(boxH)));
+        const lowW = Math.max(3, Math.round(scratchW / Math.max(6, 10 + mask.intensity * 10)));
+        const lowH = Math.max(3, Math.round(scratchH / Math.max(6, 10 + mask.intensity * 10)));
+        const canvases = getBlurScratchCanvases(scratchW, scratchH, lowW, lowH);
+        const sCtx = canvases?.scratch.getContext("2d");
+        const lCtx = canvases?.low.getContext("2d");
+        if (canvases && sCtx && lCtx) {
+          sCtx.clearRect(0, 0, scratchW, scratchH);
+          lCtx.clearRect(0, 0, lowW, lowH);
+
+          const hasDims = srcDims.width > 0 && srcDims.height > 0;
+          const padNormX = Math.max(0.015, blurPx / Math.max(1, width));
+          const padNormY = Math.max(0.015, blurPx / Math.max(1, height));
+          const pMinX = Math.max(0, qMinX - padNormX);
+          const pMaxX = Math.min(1, qMaxX + padNormX);
+          const pMinY = Math.max(0, qMinY - padNormY);
+          const pMaxY = Math.min(1, qMaxY + padNormY);
+
+          // Step A: Strong low-pass downsample so sensitive text is unreadable even when ctx.filter is ignored
+          const lowDrew = hasDims
+            ? safeDrawImage(
+                lCtx,
+                screenSource,
+                pMinX * srcDims.width,
+                pMinY * srcDims.height,
+                Math.max(2, (pMaxX - pMinX) * srcDims.width),
+                Math.max(2, (pMaxY - pMinY) * srcDims.height),
+                0,
+                0,
+                lowW,
+                lowH
+              )
+            : safeDrawImageFull(lCtx, screenSource, 0, 0, lowW, lowH);
+
+          if (lowDrew) {
+            sCtx.save();
+            sCtx.imageSmoothingEnabled = true;
+            sCtx.imageSmoothingQuality = "high";
+            const filterSupported = typeof sCtx.filter === "string";
+            if (filterSupported) {
+              sCtx.filter = `blur(${blurPx}px)`;
+              const padOutX = Math.round(scratchW * 0.12);
+              const padOutY = Math.round(scratchH * 0.12);
+              sCtx.drawImage(
+                canvases.low,
+                -padOutX,
+                -padOutY,
+                scratchW + padOutX * 2,
+                scratchH + padOutY * 2
+              );
+              sCtx.filter = "none";
+            } else {
+              sCtx.drawImage(canvases.low, 0, 0, scratchW, scratchH);
+            }
+            sCtx.restore();
+
+            ctx.save();
+            ctx.transform(p1x - p0x, p1y - p0y, p3x - p0x, p3y - p0y, p0x, p0y);
+            ctx.imageSmoothingEnabled = true;
+            ctx.drawImage(canvases.scratch, 0, 0, 1, 1);
+            ctx.restore();
+          }
         }
-        ctx.filter = "none";
       }
       ctx.fillStyle = `rgba(255, 255, 255, ${(0.08 + mask.intensity * 0.14).toFixed(2)})`;
       ctx.fillRect(minX, minY, boxW, boxH);
@@ -475,9 +623,9 @@ export function drawStageOverlaysCanvas2D(options: {
     if (useMirror) {
       ctx.translate(wx + baseSize, wy);
       ctx.scale(-1, 1);
-      ctx.drawImage(webcam.source, sx, sy, cropSide, cropSide, 0, 0, baseSize, baseSize);
+      safeDrawImage(ctx, webcam.source, sx, sy, cropSide, cropSide, 0, 0, baseSize, baseSize);
     } else {
-      ctx.drawImage(webcam.source, sx, sy, cropSide, cropSide, wx, wy, baseSize, baseSize);
+      safeDrawImage(ctx, webcam.source, sx, sy, cropSide, cropSide, wx, wy, baseSize, baseSize);
     }
     ctx.restore();
 

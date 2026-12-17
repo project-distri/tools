@@ -80,8 +80,13 @@ export function SceneCanvasInspector({
       const ctx = c.getContext("2d");
       if (ctx) {
         ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = c.toDataURL("image/jpeg", 0.86);
-        onPatchAppearance({ backgroundType: "image", backgroundValue: dataUrl });
+        try {
+          const dataUrl = c.toDataURL("image/jpeg", 0.86);
+          onPatchAppearance({ backgroundType: "image", backgroundValue: dataUrl });
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        return;
       }
       URL.revokeObjectURL(url);
     };
@@ -216,100 +221,6 @@ export function SceneCanvasInspector({
             );
           })}
         </div>
-
-        <input
-          ref={bgFileRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            handleUploadBackdropImage(e.target.files?.[0]);
-            e.currentTarget.value = "";
-          }}
-        />
-
-        <div className="mt-2 grid grid-cols-3 gap-1.5">
-          <label
-            className="rs-well flex cursor-pointer items-center justify-between rounded-xl px-2 py-1.5 text-[10.5px] font-semibold"
-            style={{ color: "var(--rs-ink-2)" }}
-            title="Pick any solid background color"
-          >
-            <span>Solid</span>
-            <input
-              type="color"
-              aria-label="Custom solid backdrop color"
-              value={solidHex}
-              onChange={(e) =>
-                onPatchAppearance({
-                  backgroundType: "solid",
-                  backgroundValue: e.target.value,
-                })
-              }
-              className="h-4 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
-            />
-          </label>
-
-          <div
-            className="rs-well flex items-center justify-between rounded-xl px-2 py-1.5 text-[10.5px] font-semibold"
-            style={{ color: "var(--rs-ink-2)" }}
-            title="Pick custom dual-stop gradient"
-          >
-            <span>Grad</span>
-            <span className="inline-flex items-center gap-0.5">
-              <input
-                type="color"
-                aria-label="Gradient start color"
-                value={gradStart}
-                onChange={(e) =>
-                  onPatchAppearance({
-                    backgroundType: "gradient",
-                    backgroundValue: `linear-gradient(135deg, ${e.target.value} 0%, ${gradEnd} 100%)`,
-                  })
-                }
-                className="h-4 w-4 cursor-pointer rounded border-0 bg-transparent p-0"
-              />
-              <input
-                type="color"
-                aria-label="Gradient end color"
-                value={gradEnd}
-                onChange={(e) =>
-                  onPatchAppearance({
-                    backgroundType: "gradient",
-                    backgroundValue: `linear-gradient(135deg, ${gradStart} 0%, ${e.target.value} 100%)`,
-                  })
-                }
-                className="h-4 w-4 cursor-pointer rounded border-0 bg-transparent p-0"
-              />
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => bgFileRef.current?.click()}
-            className="rs-btn-ghost justify-center py-1 text-[10.5px]"
-            title="Upload a custom wallpaper image"
-          >
-            <ImagePlus size={12} />
-            <span>Image</span>
-          </button>
-        </div>
-
-        {appearance.backgroundType === "image" && appearance.backgroundValue && (
-          <div className="mt-1.5">
-            <TactileSlider
-              label="Backdrop Blur"
-              min={0}
-              max={1}
-              step={0.05}
-              defaultValue={0}
-              value={appearance.backgroundBlur ?? 0}
-              formatValue={(v) => `${Math.round(v * 100)}%`}
-              onChange={(val, dragging) =>
-                onPatchAppearance({ backgroundBlur: val }, { coalesce: dragging })
-              }
-            />
-          </div>
-        )}
       </InspectorCard>
 
       <InspectorCard

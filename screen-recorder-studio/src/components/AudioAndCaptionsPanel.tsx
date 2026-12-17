@@ -51,6 +51,7 @@ import {
   resolveProjectMediaBlob,
   storeAuxiliaryMediaBlob,
 } from "../storage/projectPersistence";
+import { useProjectStore } from "../store/useProjectStore";
 import {
   InspectorCard,
   SegmentedPill,
@@ -161,6 +162,8 @@ export function AudioAndCaptionsPanel({
           : "Track is mostly silent (< -70 LUFS).",
         "success"
       );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to meter audio loudness.", "warning");
     } finally {
       setAnalyzingLufs(false);
     }
@@ -169,21 +172,23 @@ export function AudioAndCaptionsPanel({
   const handleImportMusicFile = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
+    const expectedProjectId = project.id;
     try {
       let durationMs = Math.max(4000, totalDurationMs);
       if (typeof AudioContext !== "undefined") {
+        const ctx = new AudioContext();
         try {
           const buf = await file.arrayBuffer();
-          const ctx = new AudioContext();
           const decoded = await ctx.decodeAudioData(buf);
           durationMs = Math.max(500, Math.round(decoded.duration * 1000));
+        } finally {
           await ctx.close().catch(() => undefined);
-        } catch {
-          // Fall back to default clip duration if metadata decode fails
         }
       }
+      if (useProjectStore.getState().project.id !== expectedProjectId) return;
       const storageKey = createProjectId("audsrc");
       const storageBackend = await storeAuxiliaryMediaBlob(storageKey, file);
+      if (useProjectStore.getState().project.id !== expectedProjectId) return;
       const assetId = createProjectId("asset");
       const asset: StudioMediaAsset = {
         id: assetId,
@@ -225,6 +230,7 @@ export function AudioAndCaptionsPanel({
       onNotify("Enter voiceover script text first.", "warning");
       return;
     }
+    const expectedProjectId = project.id;
     setGeneratingTts(true);
     try {
       const result = await synthesizePocketTtsVoiceover(ttsScript, {
@@ -232,8 +238,10 @@ export function AudioAndCaptionsPanel({
         speed: ttsSpeed,
         startAtMs: Math.round(playheadMs),
       });
+      if (useProjectStore.getState().project.id !== expectedProjectId) return;
       const storageKey = createProjectId("tts");
       const storageBackend = await storeAuxiliaryMediaBlob(storageKey, result.wavBlob);
+      if (useProjectStore.getState().project.id !== expectedProjectId) return;
       const { asset, region } = result.buildRegionAndAsset(storageKey, storageBackend);
       onAddAudioAssetAndRegion(asset, region, ttsSyncCaptions ? result.wordCues : undefined);
       onNotify(
@@ -248,6 +256,7 @@ export function AudioAndCaptionsPanel({
   };
 
   const handleGenerateAutoCaptions = async () => {
+    const expectedProjectId = project.id;
     setTranscribing(true);
     try {
       let pcm = new Float32Array(0);
@@ -262,12 +271,14 @@ export function AudioAndCaptionsPanel({
           }
         }
       }
+      if (useProjectStore.getState().project.id !== expectedProjectId) return;
       const res = await transcribeAudioToCaptions(pcm, totalDurationMs, {
         engine: asrEngine,
         sampleRate,
         transcriptHint,
         onProgress: (p) => setAsrStatus(p.message),
       });
+      if (useProjectStore.getState().project.id !== expectedProjectId) return;
       onCommitTimelineEdit((draft) => {
         draft.captionCues = res.cues;
       });
