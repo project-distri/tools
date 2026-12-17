@@ -4,6 +4,17 @@
  * Non-linear video studio workspace wired directly to Step 2's 3,000-entry Undo/Redo store
  * (`useProjectStore`), external MP4/WebM OPFS file import, aspect framing, zoom/mask pills,
  * and permanent DistriDash attribution footer.
+ *
+ * Architecture:
+ * - Left Control Rail: swaps inspector panels (`Scene`, `Zoom`, `Cursor`, `Camera`, `Masks`,
+ *   `Audio & CC`) driven by `useShellStore.inspectorSection`.
+ * - Center Stage: `<StageCompositorView />` fed by memoized `sampledZoom` / `sampledCursor`
+ *   snapshots plus a floating transport/action dock.
+ * - Bottom Dock: multi-track `<TimelinePanel />` for clip trims/splits/speeds, zoom spans,
+ *   mask spans, audio waveforms, and caption tracks.
+ * - Auxiliary Drawers & Modals: `NotesDrawer`, `ExportModal`, and `ByokCopilotModal`.
+ *
+ * Exports: `StudioWorkspacePreview`.
  */
 import {
   AudioLines,
@@ -67,6 +78,7 @@ import {
   TactileSlider,
 } from "./ui/StudioControls";
 
+/** Left-rail inspector tab definitions (the `"audio"` tab houses both Audio and Captions sub-views). */
 const RAIL_SECTIONS: readonly {
   id: EditorInspectorSection;
   label: string;
@@ -80,6 +92,11 @@ const RAIL_SECTIONS: readonly {
   { id: "audio", label: "Audio & CC", icon: AudioLines },
 ];
 
+/**
+ * Primary non-linear studio editing workspace orchestrating playback transport, 125 Hz spring
+ * camera physics, cursor choreography, audio preview sync, companion-extension telemetry
+ * ingestion, OPFS video import, and timeline/canvas undoable mutations.
+ */
 export function StudioWorkspacePreview() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -137,6 +154,7 @@ export function StudioWorkspacePreview() {
   const clips = project.timeline.clipRegions;
   const zooms = project.timeline.zoomRegions;
   const masks = project.timeline.maskRegions;
+  // Default to an 18s sandbox canvas when no clip exists so stage presets/zoom previews still scrub cleanly.
   const totalDurationMs =
     clips.length > 0 ? clips.reduce((max, c) => Math.max(max, c.endMs), 0) : 18_000;
 
@@ -156,11 +174,13 @@ export function StudioWorkspacePreview() {
           "success"
         );
       },
+      // Pass a getter so imported companion DOM masks read up-to-date timeline duration even after clips load.
       () => totalDurationMs
     );
   }, [appendCursorSamples, commitTimelineEdit, pushToast, totalDurationMs]);
 
   const handleSplitAtPlayhead = useCallback(() => {
+    // Fall back to midpoint if playhead sits within 50ms of either edge to avoid degenerate zero-width clips.
     const splitPoint = playheadMs > 50 && playheadMs < totalDurationMs - 50
       ? Math.round(playheadMs)
       : Math.round(totalDurationMs / 2);
@@ -174,6 +194,7 @@ export function StudioWorkspacePreview() {
   }, [playheadMs, totalDurationMs, splitClipAt, pushToast]);
 
   const handleRippleDeleteSelected = useCallback(() => {
+    // Delete overlay regions (zoom/mask) before underlying clips so Del never ripples a whole clip unexpectedly.
     if (selectedZoomId) {
       deleteZoomRegion(selectedZoomId);
       return;
@@ -227,6 +248,7 @@ export function StudioWorkspacePreview() {
     let last = performance.now();
     let raf = 0;
     const tick = (now: number) => {
+      // Clamp dt to [4, 80] ms so background tab switches or GC pauses don't skip large segments.
       const dt = Math.min(80, Math.max(4, now - last));
       last = now;
       setPlayheadMs((prev) => {
@@ -239,6 +261,7 @@ export function StudioWorkspacePreview() {
     return () => cancelAnimationFrame(raf);
   }, [demoPlaying, totalDurationMs]);
 
+  // Precompute spring physics & cursor smoothing timelines only when keyframes/samples/presets change.
   const zoomTimeline = useMemo(() => {
     const spring =
       springPreset === "instant"
@@ -266,6 +289,8 @@ export function StudioWorkspacePreview() {
     ]
   );
 
+  // Memoize sampled frame snapshots so unrelated UI state (modals, drawers, hover progress, sound pack)
+  // preserves object identity and avoids triggering redundant paused GPU passes in StageCompositorView.
   const sampledZoom = useMemo(() => zoomTimeline.sample(playheadMs), [zoomTimeline, playheadMs]);
   const sampledCursor = useMemo(
     () => cursorTimeline.sample(playheadMs),
@@ -273,6 +298,7 @@ export function StudioWorkspacePreview() {
   );
   const selectedZoom = zooms.find((z) => z.id === selectedZoomId) ?? null;
 
+  // Sample 49 points into a normalized 200x40 SVG path to visualize spring ease/overshoot across the timeline.
   const zoomCurvePath = useMemo(() => {
     const pts: string[] = [];
     const samples = 48;
@@ -301,6 +327,7 @@ export function StudioWorkspacePreview() {
           );
         }
       } catch {
+        // Ignore frame-analysis failures so click-cluster auto-zoom still succeeds cleanly.
         hoverHits = [];
       } finally {
         setHoverProgress(null);
@@ -322,6 +349,7 @@ export function StudioWorkspacePreview() {
       return;
     }
 
+    // Batch all suggested zoom pills in a single commit so Ctrl/Cmd+Z reverts the entire pass.
     commitTimelineEdit((draft) => {
       draft.zoomRegions = [...draft.zoomRegions, ...generated].sort(
         (a, b) => a.startMs - b.startMs
@@ -382,6 +410,7 @@ export function StudioWorkspacePreview() {
         className="hidden"
         onChange={(e) => {
           void handleImportFile(e.target.files?.[0]);
+          // Reset value so picking the same local file again still triggers onChange.
           e.currentTarget.value = "";
         }}
       />
@@ -677,6 +706,7 @@ export function StudioWorkspacePreview() {
               />
             )}
 
+            {/* Both "audio" and "captions" sub-modes live inside the Audio & CC rail tab. */}
             {(inspectorSection === "captions" || inspectorSection === "audio") && (
               <AudioAndCaptionsPanel
                 mode={inspectorSection}

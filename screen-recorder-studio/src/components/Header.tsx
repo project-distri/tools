@@ -1,3 +1,12 @@
+/**
+ * @module components/Header
+ *
+ * Top 60px studio navigation bar bridging project persistence/history (`useProjectStore`),
+ * global shell routing and modal triggers (`useShellStore`), embed-mode chrome hiding, and
+ * zero-lock desktop PWA installation (`PwaInstallState`).
+ *
+ * Exports: `Header`.
+ */
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -17,13 +26,16 @@ import type { PwaInstallState } from "../pwa/usePwaInstall";
 import { useShellStore, type WorkspaceTab } from "../state/useShellStore";
 import { useProjectStore } from "../store/useProjectStore";
 
+/** Top-level workspace tabs rendered inside the centered mode switcher strip. */
 const TABS: readonly { id: WorkspaceTab; label: string; icon: typeof Video }[] = [
   { id: "record", label: "Record", icon: Video },
   { id: "studio", label: "Studio Editor", icon: Film },
   { id: "projects", label: "Local Projects", icon: FolderKanban },
 ];
 
+/** Props for {@link Header}. */
 interface HeaderProps {
+  /** Live PWA installability, standalone status, and prompt trigger from `usePwaInstall`. */
   pwa: PwaInstallState;
 }
 
@@ -32,6 +44,16 @@ interface HeaderProps {
  * inline editable project name bound to `useProjectStore`, live saved indicator dot, animated
  * mode switcher, working 3,000-entry undo/redo controls, optional zero-gate PWA Desktop App
  * installer, theme switcher, and export trigger.
+ *
+ * Connections:
+ * - Undo/Redo (`canUndo`, `canRedo`, `undo`, `redo`) bind directly to `useProjectStore` and
+ *   render only while `workspaceTab === "studio"`.
+ * - Modal triggers connect to `useShellStore`: `setPwaModalOpen(true)` opens `PwaInfoModal`
+ *   (used directly when standalone, or as fallback when native `pwa.promptInstall()` is
+ *   unavailable/dismissed) and `setExportModalOpen(true)` opens `ExportModal` in Studio mode.
+ *
+ * Wrapped in `React.memo` so 60fps playhead ticks inside sibling workspaces don't re-render
+ * the header bar unless subscribed store slices or `pwa` change.
  */
 export const Header = memo(function Header({ pwa }: HeaderProps) {
   const embed = isEmbedMode();
@@ -62,6 +84,8 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
     anim: false,
   });
 
+  // Measure active tab geometry before paint and suppress CSS transitions on mount/resize
+  // (when responsive `md:inline` labels toggle) so only real tab switches animate.
   useLayoutEffect(() => {
     const root = tabStripRef.current;
     if (!root) return;
@@ -83,6 +107,7 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
     return () => ro?.disconnect();
   }, [workspaceTab]);
 
+  // Prefer native browser install prompt when eligible; otherwise fall back to PwaInfoModal instructions.
   const handleInstallClick = async () => {
     if (pwa.canPromptInstall) {
       const outcome = await pwa.promptInstall();
@@ -179,6 +204,7 @@ export const Header = memo(function Header({ pwa }: HeaderProps) {
             <button
               type="button"
               onClick={() => {
+                // Re-sync draft on click in case project switched or title changed via undo/redo.
                 setTitleDraft(projectTitle);
                 setEditingTitle(true);
               }}

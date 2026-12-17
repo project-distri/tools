@@ -1,40 +1,54 @@
 /**
  * @module physics/cursorPipeline
  *
- * Deterministic cursor motion smoothing, decimation, icon debouncing (`150 ms`), sway rotation,
- * press/hold compression, click ripple triggers, idle opacity fade, and camera-zoom size
- * compensation. Produces a cached `60 Hz` LUT (`CursorTimeline`) so random seeks and exports read
- * identical cursor trajectories.
+ * Deterministic cursor motion smoothing, sub-pixel decimation (`1/1920` UV), icon shape
+ * debouncing (`150 ms`), click lookahead stiffening (`500 ms` / `175 ms`), velocity sway rotation,
+ * press/hold compression, click ripple timers (`450 ms`), idle opacity fade, and camera-zoom
+ * size compensation. Produces a cached `60 Hz` LUT ({@link CursorTimeline}) so random timeline
+ * seeks and final exports evaluate identical cursor trajectories.
  */
 import type { CursorSample } from "../schema/project";
 import { SpringMassDamperSimulation, type SpringConfig } from "./springMassDamper";
 
+/** Minimum Euclidean UV displacement (`1 px` on `1920 px` width) kept during move decimation. */
 export const CURSOR_DECIMATE_MIN_DIST_UV = 1 / 1920;
+/** Minimum dwell time (`ms`) required before passive cursor shape changes commit. */
 export const CURSOR_ICON_DEBOUNCE_MS = 150;
+/** Fixed `60 Hz` (`16.67 ms`) precomputation timestep for {@link CursorTimeline}. */
 export const CURSOR_STEP_MS = 1000 / 60;
+/** Lookahead horizon (`ms`) within which upcoming clicks attract the target prematurely. */
 export const CLICK_LOOKAHEAD_TARGET_MS = 500;
+/** Tighter pre-click window (`ms`) that swaps in {@link CURSOR_CLICK_SNAPPY_SPRING}. */
 export const CLICK_SPRING_WINDOW_MS = 175;
+/** Maximum cursor lean angle (`10°`) at full reference speed and `swayIntensity = 1`. */
 export const CURSOR_SWAY_MAX_ROTATION = Math.PI / 18;
+/** Cursor speed (`px/s`) mapping to saturated velocity sway (`1.0`). */
 export const CURSOR_SWAY_SPEED_REFERENCE = 1400;
+/** Vertical movement contribution weight toward cursor rotational tilt bias. */
 export const CURSOR_SWAY_VERTICAL_WEIGHT = 0.65;
+/** Linear fade-out duration (`ms`) once `idleHideAfterMs` inactivity threshold expires. */
 export const CURSOR_IDLE_FADE_DURATION_MS = 350;
 
+/** Default critically-damped-feeling cursor smoothing spring (`tension=340, friction=35`). */
 export const CURSOR_DEFAULT_SPRING: SpringConfig = {
   tension: 340,
   mass: 1.0,
   friction: 35,
 };
 
+/** Stiffer spring engaged inside {@link CLICK_SPRING_WINDOW_MS} to snap cleanly onto click points. */
 export const CURSOR_CLICK_SNAPPY_SPRING: SpringConfig = {
   tension: 530,
   mass: 1.0,
   friction: 40,
 };
 
+/** Cursor sample annotated with its hover-debounced {@link CursorSample.shape}. */
 export interface DebouncedCursorSample extends CursorSample {
   debouncedShape: CursorSample["shape"];
 }
 
+/** Precomputed pose & interaction state of the cursor at a `60 Hz` frame timestamp. */
 export interface SmoothedCursorFrame {
   tMs: number;
   x: number;
@@ -46,10 +60,13 @@ export interface SmoothedCursorFrame {
   opacity: number;
   pressed: boolean;
   shape: CursorSample["shape"];
+  /** Milliseconds elapsed since the latest `down` click (or `null` after `450 ms`). */
   rippleAgeMs: number | null;
 }
 
+/** Tunable parameters controlling cursor smoothing feel, sway, click bounce, and zoom coupling. */
 export interface CursorPipelineConfig {
+  /** `"on-pointer"` adds `c/k` phase lead; `"trailing"` preserves soft lag; `"hidden"` disables output. */
   mode: "on-pointer" | "trailing" | "hidden";
   cursorScale: number;
   swayIntensity: number;
@@ -58,9 +75,11 @@ export interface CursorPipelineConfig {
   idleHideAfterMs: number | null;
   referenceWidthPx: number;
   referenceHeightPx: number;
+  /** `0` keeps cursor fixed in screen pixels under zoom; `1` scales 1:1 with zoomed footage. */
   zoomSizeFollow: number;
 }
 
+/** Baseline cursor pipeline defaults tuned for 1080p desktop screen demos. */
 export const DEFAULT_CURSOR_PIPELINE_CONFIG: CursorPipelineConfig = {
   mode: "on-pointer",
   cursorScale: 1,
@@ -95,6 +114,8 @@ export function decimateCursorSamples(samples: readonly CursorSample[]): CursorS
       continue;
     }
 
+    // Always keep clicks, scrolls, and shape changes; only prune dense intermediate moves
+    // spaced under half a 60 Hz frame (~8.3 ms) or < 1/1920 UV distance.
     const isDiscrete = sample.type !== "move" || sample.shape !== lastKept.shape;
     const dist = Math.hypot(sample.x - lastKept.x, sample.y - lastKept.y);
     const dt = sample.tMs - lastKept.tMs;
@@ -104,6 +125,7 @@ export function decimateCursorSamples(samples: readonly CursorSample[]): CursorS
     }
   }
 
+  // Always retain the terminal sample so resting cursor position is never truncated.
   const finalSample = sorted[sorted.length - 1];
   if (finalSample && out[out.length - 1] !== finalSample) {
     out.push(finalSample);
@@ -129,6 +151,7 @@ export function debounceCursorShapes(
     if (sample.shape === stableShape) {
       pendingShape = null;
     } else if (sample.type === "down" || sample.type === "up") {
+      // Commit click-associated shape transitions immediately without hover hysteresis.
       stableShape = sample.shape;
       pendingShape = null;
     } else if (pendingShape !== sample.shape) {
@@ -147,7 +170,10 @@ export function debounceCursorShapes(
   return out;
 }
 
-/** Computes rotational cursor lean proportional to velocity and `swayIntensity` (`<= pi/18` max base). */
+/**
+ * Computes rotational cursor lean proportional to velocity and `swayIntensity` (`<= pi/18` max base).
+ * Clamps `dtMs` to `[4, 64] ms` so bursts or sparse gaps cannot cause NaN/infinite velocity spikes.
+ */
 export function computeCursorSwayRotation(
   dxPx: number,
   dyPx: number,
@@ -167,7 +193,10 @@ export function computeCursorSwayRotation(
   return bias * speedFactor * CURSOR_SWAY_MAX_ROTATION * swayIntensity;
 }
 
-/** Counteracts camera magnification on overlaid cursor icons (`0` = fixed screen size, `1` = zoom with screen). */
+/**
+ * Counteracts camera magnification on overlaid cursor icons (`0` = fixed screen pixel size via
+ * `1 / cameraScale`, `1` = zoom 1:1 with screen).
+ */
 export function getCursorZoomCompensation(cameraScale: number, zoomSizeFollow = 0): number {
   if (!Number.isFinite(cameraScale) || cameraScale <= 0) return 1;
   const follow = Number.isFinite(zoomSizeFollow) ? Math.max(0, Math.min(1, zoomSizeFollow)) : 0;
@@ -201,6 +230,7 @@ export function samplePressAndRippleState(
 
   const downAge = Math.max(0, timeMs - latestDown.tMs);
   const pressed = !latestUpAfterDown;
+  // Split bounce duration into press-in compression and release rebound (minimum 40 ms each).
   const halfDur = Math.max(40, bounceDurationMs * 0.5);
 
   let compression = 0;
@@ -212,11 +242,13 @@ export function samplePressAndRippleState(
   }
 
   const scaleFactor = 1 - (1 - bounceScale) * compression;
+  // Keep rippleAgeMs active for the 450 ms click ring animation window in overlayRenderer.
   const rippleAgeMs = downAge <= 450 ? downAge : null;
 
   return { scaleFactor, pressed, rippleAgeMs };
 }
 
+/** Binary-searches sorted debounced samples to interpolate cursor position and velocity `(vx, vy)`. */
 function interpolateRawPosition(
   samples: readonly DebouncedCursorSample[],
   timeMs: number
@@ -278,6 +310,8 @@ export class CursorTimeline {
 
     const clicks = debounced.filter((s) => s.type === "down" || s.type === "up");
     const presses = clicks.filter((s) => s.type === "down");
+    // Analytical steady-state lag of a damped spring tracking constant velocity is friction/tension
+    // (c / k). Sampling tMs + lagMs in "on-pointer" mode cancels phase lag without killing smoothing.
     const lagMs =
       this.config.mode === "on-pointer"
         ? (CURSOR_DEFAULT_SPRING.friction / CURSOR_DEFAULT_SPRING.tension) * 1000
@@ -310,6 +344,8 @@ export class CursorTimeline {
       const target = interpolateRawPosition(debounced, sampleTimeMs);
       sim.setTargetPosition({ x: target.x, y: target.y });
 
+      // Use static-target spring integration during upcomingClick so the cursor locks cleanly
+      // onto click coordinates without velocity-feedforward overshoot.
       const pos =
         i === 0
           ? sim.position
@@ -369,6 +405,11 @@ export class CursorTimeline {
     }
   }
 
+  /**
+   * Samples cursor pose at `timeMs` by linearly interpolating continuous kinematic channels
+   * (`x, y, vx, vy, rotationRad, scale, opacity`) while preserving discrete interaction state
+   * (`pressed, shape, rippleAgeMs`) from the lower frame. Returns `null` if hidden or empty.
+   */
   sample(timeMs: number): SmoothedCursorFrame | null {
     if (this.frames.length === 0 || this.config.mode === "hidden") return null;
     const last = this.frames.length - 1;

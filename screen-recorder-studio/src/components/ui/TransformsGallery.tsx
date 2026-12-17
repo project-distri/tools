@@ -3,17 +3,27 @@
  *
  * Categorized 3D Orbit Angle Gallery (`Popular`, `Basic`, `Dramatic`, `Iso`) inspired directly
  * by DistriDash Screenshot Beautifier's `TransformsGallery`. Renders crisp 2-column CSS-3D
- * miniature window cards showing exact pitch/yaw angles synced 1:1 with the GPU compositor.
+ * miniature window cards showing exact pitch/yaw angles synced 1:1 with `computeProjectedFootageQuad`
+ * in the WebGPU / WebGL2 GPU compositor.
+ *
+ * Exports: `TransformCategoryId`, `VideoTransformPreset`, `VIDEO_TRANSFORM_PRESETS`, `TransformsGallery`.
  */
 import { useState } from "react";
 
+/** Filter tab identifiers organizing {@link VIDEO_TRANSFORM_PRESETS}. */
 export type TransformCategoryId = "popular" | "basic" | "dramatic" | "iso";
 
+/** Single 3D perspective orbit angle preset for the studio stage card. */
 export interface VideoTransformPreset {
+  /** Stable unique preset identifier. */
   id: string;
+  /** Short card label displayed on the preset tile. */
   label: string;
+  /** Category tab under which this preset appears. */
   category: TransformCategoryId;
+  /** X-axis pitch angle in degrees (`[-25, 25]`; negative leans top back). */
   tiltXDeg: number;
+  /** Y-axis yaw angle in degrees (`[-25, 25]`; negative turns card right). */
   tiltYDeg: number;
 }
 
@@ -24,6 +34,7 @@ const CATEGORIES: readonly { id: TransformCategoryId; label: string }[] = [
   { id: "iso", label: "Iso" },
 ];
 
+/** Curated 3D pitch/yaw presets across `popular`, `basic`, `dramatic`, and `iso` categories. */
 export const VIDEO_TRANSFORM_PRESETS: readonly VideoTransformPreset[] = [
   // Popular
   { id: "flat", label: "Flat", category: "popular", tiltXDeg: 0, tiltYDeg: 0 },
@@ -52,13 +63,19 @@ export const VIDEO_TRANSFORM_PRESETS: readonly VideoTransformPreset[] = [
   { id: "angled-deck", label: "Deck Shot", category: "iso", tiltXDeg: -17, tiltYDeg: -19 },
 ];
 
+/**
+ * Tabbed 2-column gallery of 3D tilt presets with live CSS-3D miniature window thumbnails.
+ */
 export function TransformsGallery({
   tiltXDeg,
   tiltYDeg,
   onApply,
 }: {
+  /** Current stage X-axis pitch angle in degrees for active-preset highlighting. */
   tiltXDeg: number;
+  /** Current stage Y-axis yaw angle in degrees for active-preset highlighting. */
   tiltYDeg: number;
+  /** Called with `(tiltXDeg, tiltYDeg)` when a preset card is clicked. */
   onApply: (tiltXDeg: number, tiltYDeg: number) => void;
 }) {
   const [cat, setCat] = useState<TransformCategoryId>("popular");
@@ -88,6 +105,7 @@ export function TransformsGallery({
 
       <div className="grid grid-cols-2 gap-1.5">
         {visible.map((preset) => {
+          // Round current angles so continuous slider/joystick adjustments match integer presets cleanly.
           const active =
             Math.round(tiltXDeg) === preset.tiltXDeg &&
             Math.round(tiltYDeg) === preset.tiltYDeg;
@@ -114,6 +132,7 @@ export function TransformsGallery({
                     ? "1px solid var(--rs-accent)"
                     : "1px solid var(--rs-border-strong)",
                   boxShadow: "var(--rs-shadow-card-sm)",
+                  // Negate angles because CSS +Z faces toward the viewer while GPU homography +Z points into the scene.
                   transform: `rotateX(${-preset.tiltXDeg}deg) rotateY(${-preset.tiltYDeg}deg)`,
                 }}
               >

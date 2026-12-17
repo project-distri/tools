@@ -1,3 +1,15 @@
+/**
+ * @module App
+ *
+ * Root Screen Recorder Studio application shell coordinating:
+ * - Document theme persistence (`distri-studio-theme`) and `?embed=1` iframe theme sync.
+ * - Initial active project restoration and orphaned crash-recovery spool detection.
+ * - Debounced IndexedDB auto-save (`600 ms` trailing debounce when `dirty` is true).
+ * - Global Undo/Redo hotkeys (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, `Ctrl+Y`).
+ * - Top-level routing across `Record`, `Studio Editor`, and `Local Projects`, plus
+ *   floating Document Picture-in-Picture HUD portals, in-app active recording bar,
+ *   pre-roll countdown overlay, PWA installer modal, and transient toast notifications.
+ */
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Pause, Play, Square, X } from "lucide-react";
@@ -20,6 +32,7 @@ import {
 } from "./storage/projectPersistence";
 import { useProjectStore } from "./store/useProjectStore";
 
+/** Root React component orchestrating workspace views, capture lifecycle, and persistence. */
 export function App() {
   const theme = useShellStore((s) => s.theme);
   const setTheme = useShellStore((s) => s.setTheme);

@@ -1,9 +1,13 @@
 /**
  * @module compositor/webgl/WebglFallbackCompositor
  *
- * Automatic GPU fallback compositor using WebGL2 (`GLSL 300 es`) shaders with matching L^4
- * squircle corners, rotated shrink-ring anti-shimmer, 3D Heckbert projective homography warp,
- * liquid-glass rim lighting, and Canvas 2D fallback when WebGL2 is unavailable.
+ * Automatic GPU and software fallback compositor implementing {@link StudioCompositorBackend}:
+ * - Primary fallback (`kind = "webgl2"`): WebGL2 (`GLSL 300 es`) fragment shader rendering
+ *   gradient/transparent backdrops, soft drop shadows, L^p squircle SDF clipping, 3D Heckbert
+ *   projective homography warp, half-texel crop clamping, and liquid-glass rim lighting
+ * - Secondary fallback (`kind = "canvas2d"`): 2D Canvas rounded-rectangle path when WebGL2
+ *   context creation or shader compilation is unavailable
+ * - Shared synchronized 2D overlay pass (`overlayCanvas`) via {@link drawStageOverlaysCanvas2D}
  */
 import type { FootageQuad } from "../maskHomography";
 import { computeProjectedFootageQuad, footagePoint, homographyFromQuad } from "../maskHomography";
@@ -11,6 +15,8 @@ import { hexToRgba01, parseCssStopsForShader } from "../presets";
 import type { FrameCompositeInput, StudioCompositorBackend } from "../types";
 import { drawStageOverlaysCanvas2D } from "./overlayRenderer";
 
+// Fullscreen oversized triangle (-1,-1 -> 3,-1 -> -1,3) avoids vertex buffers and seam splits;
+// vUv flips Y so stage UVs stay top-down [0, 1] matching WebGPU and Canvas 2D coordinates.
 const VS_GL3 = `#version 300 es
 precision highp float;
 out vec2 vUv;
@@ -22,6 +28,7 @@ void main() {
 }
 `;
 
+// Mirrors WebGPU's squircle SDF, inverse 3x3 homography projection, shadow, and rim highlight.
 const FS_GL3 = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -95,6 +102,7 @@ void main() {
 }
 `;
 
+/** Compiles a single GLSL stage and deletes it immediately on failure to avoid leaking GL handles. */
 function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
   const s = gl.createShader(type);
   if (!s) return null;
@@ -107,6 +115,11 @@ function compileShader(gl: WebGL2RenderingContext, type: number, src: string): W
   return s;
 }
 
+/**
+ * WebGL2 / Canvas 2D fallback implementation of {@link StudioCompositorBackend}.
+ * Probes WebGL2 shader compilation at construction time and sets `kind` to `"webgl2"` or
+ * `"canvas2d"` accordingly, while always delegating overlays to `overlayCanvas`.
+ */
 export class WebglFallbackCompositor implements StudioCompositorBackend {
   readonly kind: "webgl2" | "canvas2d";
   private gl: WebGL2RenderingContext | null = null;
@@ -116,6 +129,10 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
   private width = 1280;
   private height = 720;
 
+  /**
+   * @param baseCanvas - Canvas backing the WebGL2 or Canvas 2D primary footage pass.
+   * @param overlayCanvas - Paired 2D canvas stacked above `baseCanvas` for overlays.
+   */
   constructor(
     private readonly baseCanvas: HTMLCanvasElement,
     private readonly overlayCanvas: HTMLCanvasElement
@@ -135,6 +152,7 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
           this.vao = gl.createVertexArray();
           this.texture = gl.createTexture();
           gl.bindTexture(gl.TEXTURE_2D, this.texture);
+          // Clamp edges so linear filtering near crop boundaries never wraps opposite frame pixels.
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -146,6 +164,10 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
     this.resize(baseCanvas.width || 1280, baseCanvas.height || 720);
   }
 
+  /**
+   * Resizes both `baseCanvas` and `overlayCanvas`, clamping dimensions to `>= 2 px` so
+   * WebGL viewports and Canvas 2D backing stores remain valid.
+   */
   resize(width: number, height: number): void {
     this.width = Math.max(2, Math.floor(width));
     this.height = Math.max(2, Math.floor(height));
@@ -155,10 +177,15 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
     this.overlayCanvas.height = this.height;
   }
 
+  /**
+   * Renders a frame using WebGL2 when available (including full 3D projective homography),
+   * or falls back to an axis-aligned rounded-rect Canvas 2D pass, then updates `overlayCanvas`.
+   */
   renderFrame(input: FrameCompositeInput): void {
     const srcW = Math.max(2, Math.floor(input.screenWidth || 1920));
     const srcH = Math.max(2, Math.floor(input.screenHeight || 1080));
 
+    // Aspect-fit the footage card inside the stage padding box.
     const pad = input.appearance.padding;
     const availW = 1 - pad * 2;
     const availH = 1 - pad * 2;
@@ -177,6 +204,7 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
       tiltYDeg: input.appearance.tilt3dDeg.y,
     });
 
+    // Derive normalized source crop [u0, v0]..[u1, v1] from camera SegmentBounds.
     const spanX = Math.max(1e-4, input.zoomBounds.bottomRight.x - input.zoomBounds.topLeft.x);
     const spanY = Math.max(1e-4, input.zoomBounds.bottomRight.y - input.zoomBounds.topLeft.y);
     const u0 = -input.zoomBounds.topLeft.x / spanX;
@@ -209,10 +237,12 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
           );
           hasFrame = 1;
         } catch {
+          // Guard against unready/seeking HTMLVideoElement frames throwing during upload.
           hasFrame = 0;
         }
       }
 
+      // Invert the unit-square -> stage-UV homography so FS_GL3 maps stage pixels -> card UVs.
       const inv = invertMat3(homographyFromQuad(quad));
       gl.uniform1i(gl.getUniformLocation(this.program, "uTex"), 0);
       gl.uniform2f(gl.getUniformLocation(this.program, "uOutputSize"), this.width, this.height);
@@ -242,6 +272,7 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
       gl.uniform1f(gl.getUniformLocation(this.program, "uHasFrame"), hasFrame);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } else {
+      // Pure Canvas 2D software path when WebGL2 is unavailable (axis-aligned card without 3D tilt).
       const ctx = this.baseCanvas.getContext("2d");
       if (ctx) {
         ctx.clearRect(0, 0, this.width, this.height);
@@ -318,6 +349,7 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
     }
   }
 
+  /** Releases owned WebGL2 texture, program, and VAO handles. */
   dispose(): void {
     if (!this.gl) return;
     if (this.texture) this.gl.deleteTexture(this.texture);
@@ -327,6 +359,7 @@ export class WebglFallbackCompositor implements StudioCompositorBackend {
   }
 }
 
+/** Analytical 3x3 adjugate inverse returning identity if the homography determinant is near zero. */
 function invertMat3(m: readonly number[]): number[] {
   const [a, b, c, d, e, f, g, h, i] = m as [
     number,

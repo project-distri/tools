@@ -48,6 +48,7 @@ import {
 } from "./stillCapture";
 import { computeCountdownSchedule } from "../components/CountdownOverlay";
 
+/** Finite-state capture session phase driving UI buttons, overlays, and re-entrancy guards. */
 export type RecorderPhase =
   | "idle"
   | "acquiring"
@@ -56,6 +57,7 @@ export type RecorderPhase =
   | "paused"
   | "finalizing";
 
+/** Completed Instant Composite recording exposed to the quick download / "Edit in Studio" card. */
 export interface InstantFinishedClip {
   blob: Blob;
   filename: string;
@@ -65,11 +67,13 @@ export interface InstantFinishedClip {
   projectId: string;
 }
 
+/** Captured still PNG screenshot modal state with object URL preview and clipboard status. */
 export interface StillCapturedModalState extends StillGrabResult {
   previewUrl: string;
   clipboardCopied: boolean;
 }
 
+/** Mutable runtime handles for an active recording take stored inside `sessionRef`. */
 interface ActiveSession {
   topology: "studio" | "instant";
   displayStream: MediaStream;
@@ -88,12 +92,16 @@ interface ActiveSession {
   cameraMimeType: string | null;
   screenFps: number;
   camFps: number;
+  /** Active elapsed duration accumulated across completed pause segments (ms). */
   accumulatedActiveMs: number;
+  /** Wall-clock timestamp (`Date.now()`) when the current active segment started or resumed (`null` while paused). */
   lastResumedAt: number | null;
   paused: boolean;
+  /** Re-entrancy lock preventing concurrent Stop clicks, track `ended`, and error callbacks from double-finalizing. */
   finalizing: boolean;
 }
 
+/** Stops every live track in `stream` safely, ignoring tracks that have already ended. */
 function stopMediaStreamTracks(stream: MediaStream | null | undefined): void {
   if (!stream) return;
   for (const track of stream.getTracks()) {
@@ -105,6 +113,14 @@ function stopMediaStreamTracks(stream: MediaStream | null | undefined): void {
   }
 }
 
+/**
+ * React controller hook managing the end-to-end screen/webcam/audio capture lifecycle:
+ * - Idle device enumeration + hot-plug listeners (`devicechange`)
+ * - Exclusive pre-flight webcam preview and `sinkId: "none"` mic VU meter polling (`65 ms`)
+ * - Countdown cancellation guard (`140 ms` early unmount before frame 0)
+ * - Dual-topology recording (`"studio"` multi-track vs `"instant"` composited live stream)
+ * - Pause/Resume stopwatch tracking, Document Picture-in-Picture HUD, and SSD direct-save streaming
+ */
 export function useRecorderController() {
   const topology = useShellStore((s) => s.captureTopology);
   const sourceTarget = useShellStore((s) => s.captureSourceTarget);
@@ -170,6 +186,7 @@ export function useRecorderController() {
 
     void acquireCameraStream(selectedCameraId || undefined)
       .then((stream) => {
+        // Guard against slow getUserMedia resolves completing after unmount or after startCapture() started.
         if (cancelled || sessionRef.current) {
           stopMediaStreamTracks(stream);
           return;
@@ -203,6 +220,7 @@ export function useRecorderController() {
         void previewMixerRef.current.dispose();
         previewMixerRef.current = null;
       }
+      // Mute live mixer gain smoothly when toggling mic off mid-recording without tearing down tracks.
       sessionRef.current?.mixer?.setMicMuted(true);
       return undefined;
     }
@@ -230,6 +248,7 @@ export function useRecorderController() {
         });
     }
 
+    // Poll active capture mixer when recording, or pre-flight preview mixer while idle (~15 Hz).
     const levelTimer = window.setInterval(() => {
       const mixer = sessionRef.current?.mixer ?? previewMixerRef.current;
       setMicLevel(mixer ? mixer.sampleMicLevel() : 0);
@@ -299,6 +318,7 @@ export function useRecorderController() {
 
   const finalizeActiveSession = useCallback(async () => {
     const session = sessionRef.current;
+    // Prevent duplicate finalization if browser "Stop sharing" and Stop button fire together.
     if (!session || session.finalizing) return;
     session.finalizing = true;
     setPhase("finalizing");
@@ -309,6 +329,8 @@ export function useRecorderController() {
         : session.accumulatedActiveMs + Math.max(0, Date.now() - session.lastResumedAt);
 
     try {
+      // Drain MediaRecorder pipelines before closing chunk sinks so the final dataavailable
+      // chunks and headers flush cleanly to OPFS / IndexedDB / direct-save writable.
       await Promise.all([
         session.primaryPipeline.stopAndDrain(),
         session.cameraPipeline?.stopAndDrain() ?? Promise.resolve(null),
@@ -327,6 +349,7 @@ export function useRecorderController() {
       directWritableRef.current = null;
       setDirectSaveName(null);
 
+      // Tear down floating Document PiP HUD automatically once the recording concludes.
       if (pipWindow && !pipWindow.closed) {
         try {
           pipWindow.close();
@@ -479,7 +502,8 @@ export function useRecorderController() {
     setInstantClip(null);
     setPhase("acquiring");
 
-    // Stop pre-flight preview handles cleanly before live capture allocates hardware
+    // Release exclusive pre-flight mic/webcam hardware handles before live capture requests
+    // streams so single-consumer camera/audio drivers never conflict.
     if (previewMixerRef.current) {
       await previewMixerRef.current.dispose();
       previewMixerRef.current = null;
@@ -574,7 +598,7 @@ export function useRecorderController() {
         mixer.setSystemMuted(!systemAudioEnabled);
       }
 
-      // 6. Optional Pre-Roll Countdown (unmounts 140ms early so frame 0 never captures overlay)
+      // 6. Optional Pre-Roll Countdown (unmounts 140ms early via schedule.unmountMs so frame 0 never captures overlay)
       if (countdownDelay > 0) {
         setPhase("countdown");
         const schedule = computeCountdownSchedule(countdownDelay);
@@ -586,6 +610,7 @@ export function useRecorderController() {
             countdownCancelRef.current = null;
             resolve(false);
           }, schedule.unmountMs);
+          // Expose cancellation hook for Esc / "Cancel Take" button during countdown wait.
           countdownCancelRef.current = () => {
             if (finished) return;
             finished = true;
@@ -595,6 +620,7 @@ export function useRecorderController() {
           };
         });
         if (aborted) {
+          // Release already-granted streams & mixer cleanly if the user cancels pre-roll.
           await mixer?.dispose();
           stopMediaStreamTracks(displayStream);
           stopMediaStreamTracks(micStream);
@@ -725,6 +751,7 @@ export function useRecorderController() {
       setRecordedBytes(0);
       setPhase("recording");
     } catch (err) {
+      // Roll back every partially-initialized sink, mixer, compositor, and stream on error/cancel.
       compositor?.dispose();
       await mixer?.dispose().catch(() => undefined);
       await primarySink?.abortCleanup().catch(() => undefined);

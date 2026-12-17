@@ -6,6 +6,15 @@
  * screen + webcam `<video>` elements with `playheadMs`, drives `createPreviewRenderLoop` with
  * tab-visibility suspension and `33 ms -> 150 ms` high-res settle passes, and overlays
  * interactive `<MaskGimbalOverlay />` handles.
+ *
+ * Performance & Coordinate Invariants:
+ * - GPU compositor initialization is mount-once (`latestPropsRef` feeds fresh state into `drawNow`).
+ * - Welcome/empty-state UI omits CSS `backdrop-blur` over the active GPU `<canvas>` to avoid
+ *   forcing browser compositor readback/blur passes on every swapchain present.
+ * - `cardQuad` calls `computeProjectedFootageQuad` with identical padding/aspect/tilt parameters
+ *   as the GPU backend so DOM mask handles lock 1:1 to screen footage without GPU readback.
+ *
+ * Exports: `StageCompositorView`.
  */
 import { FolderOpen, ShieldCheck, Video } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -37,33 +46,59 @@ import type {
 import { resolveProjectMediaBlob } from "../storage/projectPersistence";
 import { MaskGimbalOverlay } from "./MaskGimbalOverlay";
 
+/** Props for {@link StageCompositorView}. */
 interface StageCompositorViewProps {
+  /** Current timeline playhead position in milliseconds. */
   playheadMs: number;
+  /** Whether continuous playback is active (`true`) vs paused/scrubbing (`false`). */
   playing: boolean;
+  /** Stage framing, wallpaper, corner radius, shadow, tilt, cursor, and webcam styling. */
   appearance: CanvasAppearance;
+  /** Primary screen/mixed recording asset loaded from OPFS/IDB, or `null` when empty. */
   screenAsset: StudioMediaAsset | null;
+  /** Optional secondary picture-in-picture webcam asset. */
   webcamAsset: StudioMediaAsset | null;
+  /** Memoized spring-interpolated camera zoom crop & normalized center at `playheadMs`. */
   sampledZoom: InterpolatedZoom;
+  /** Memoized smoothed cursor position/click pulse state at `playheadMs`, or `null`. */
   sampledCursor: SmoothedCursorFrame | null;
+  /** Privacy/spotlight mask regions rendered by the compositor and editable via gimbal handles. */
   masks: readonly MaskRegion[];
+  /** Non-linear clip cuts/speeds used to map timeline `playheadMs` to source video time. */
   clips?: ClipRegion[];
+  /** Timed caption cues rendered onto the overlay 2D canvas when `appearance.burnCaptions` is enabled. */
   captionCues?: CaptionCue[];
+  /** Currently selected mask ID for highlighting corner handles in `<MaskGimbalOverlay />`. */
   selectedMaskId: string | null;
+  /** Enables crosshair cursor and click-to-focus zoom targeting across the stage surface. */
   selectedZoomActive: boolean;
+  /** Called when a user clicks a mask box inside `<MaskGimbalOverlay />`. */
   onSelectMask: (id: string) => void;
+  /** Called during/after dragging a mask quad (`coalesce: true` folds drag steps into one undo entry). */
   onUpdateMaskQuad: (
     id: string,
     quad: readonly [Point2D, Point2D, Point2D, Point2D],
     coalesce: boolean
   ) => void;
+  /** Updates the active zoom segment's normalized focus `(cx, cy)` when clicking the stage. */
   onStageClickFocus: (cx: number, cy: number) => void;
+  /** Navigates to the Record tab from the empty-stage welcome card. */
   onRequestRecord?: () => void;
+  /** Triggers the hidden file input picker from the empty-stage welcome card. */
   onRequestImport?: () => void;
+  /** Handles video files dropped directly onto the stage container. */
   onDropVideoFile?: (file: File) => void;
+  /** Reports which GPU/fallback backend (`"webgpu"` | `"webgl2"` | `"canvas2d"`) initialized. */
   onBackendReady?: (kind: CompositorBackendKind) => void;
+  /** Reports offline segmentation model cache & active processing state from `WebcamCutoutProcessor`. */
   onWebcamEffectStatusChange?: (status: WebcamEffectStatus) => void;
 }
 
+/**
+ * Live GPU preview stage hosting the WebGPU/WebGL2 compositor `<canvas>`, burned-caption 2D
+ * overlay `<canvas>`, homography-projected `<MaskGimbalOverlay />`, drag-and-drop video import,
+ * and empty-state welcome card.
+ */
 export function StageCompositorView({
   playheadMs,
   playing,
@@ -99,6 +134,8 @@ export function StageCompositorView({
   const [dragOverStage, setDragOverStage] = useState(false);
   const lastBackendSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
 
+  // Mirror reactive props into a ref so the mount-once GPU render loop reads fresh frame state
+  // without tearing down or recreating WebGPU/WebGL2 swapchains and textures on every edit.
   const latestPropsRef = useRef({
     playheadMs,
     appearance,
@@ -203,6 +240,8 @@ export function StageCompositorView({
         vid.playbackRate = Math.max(0.25, Math.min(4, activeSpeed));
       }
 
+      // Allow ±350ms drift during live playback so hardware decoders aren't stalled by constant seeks,
+      // while paused scrubbing snaps within 30ms (~1 frame). Always skip writes while a seek is in flight.
       if (playing) {
         if (!vid.seeking && Math.abs(vid.currentTime - clampedSec) > 0.35) {
           vid.currentTime = clampedSec;
@@ -277,6 +316,7 @@ export function StageCompositorView({
       if (!backend) return;
       const p = latestPropsRef.current;
       const outDims = resolveCanvasDimensions(p.appearance.aspectRatio);
+      // Cap interactive preview width at 1280px so 60fps live editing stays fluid regardless of 4K export settings.
       const scale = Math.min(1, 1280 / outDims.width);
       const w = Math.max(320, Math.round(outDims.width * scale));
       const h = Math.max(180, Math.round(outDims.height * scale));
@@ -296,6 +336,7 @@ export function StageCompositorView({
             onWebcamEffectStatusChange?.(s)
           );
         }
+        // When cutout mode switches back to "off", notify the processor with null so it releases idle state cleanly.
         const processed =
           p.appearance.webcamCutoutMode === "off"
             ? (cutoutRef.current?.processFrame(null, 0, 0, p.appearance), null)
@@ -350,6 +391,7 @@ export function StageCompositorView({
     loopRef.current = loop;
 
     void WebGpuCompositor.create(base, overlay).then((gpu) => {
+      // Guard against async WebGPU adapter resolution completing after React unmount / StrictMode cleanup.
       if (disposed) {
         gpu?.dispose();
         return;
@@ -374,6 +416,7 @@ export function StageCompositorView({
       backendRef.current?.dispose();
       backendRef.current = null;
     };
+    // Intentional mount-once GPU lifecycle: dynamic props flow via `latestPropsRef` and effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -391,6 +434,8 @@ export function StageCompositorView({
     loop.requestRender({ immediateScrub: true });
   }, [playheadMs, playing, appearance, sampledZoom, sampledCursor, masks, captionCues]);
 
+  // Project the same fitted card rectangle & 3D tilt angles as the GPU shaders so DOM mask
+  // gimbal corners stay locked 1:1 to screen footage without reading pixels back from the GPU.
   const cardQuad = useMemo(() => {
     const pad = appearance.padding;
     const availW = 1 - pad * 2;
@@ -415,6 +460,7 @@ export function StageCompositorView({
   return (
     <div
       className="relative flex min-h-0 flex-1 items-center justify-center p-4"
+      // CSS size container lets the inner canvas fit any aspect ratio via cqw/cqh without ResizeObserver loops.
       style={{ containerType: "size" }}
       onDragOver={(e) => {
         if (!onDropVideoFile) return;
@@ -475,6 +521,8 @@ export function StageCompositorView({
             <div
               className="pointer-events-auto flex w-full max-w-[360px] flex-col items-center rounded-2xl px-6 py-5 text-center"
               style={{
+                // Avoid CSS `backdrop-blur` over the live GPU <canvas>: blurring an active WebGPU/WebGL2
+                // surface forces expensive compositor readback passes on every frame; 96% opacity stays crisp.
                 background: "color-mix(in srgb, var(--rs-surface) 96%, transparent)",
                 border: "1px solid var(--rs-border-strong)",
                 boxShadow: "var(--rs-shadow-float)",
@@ -499,6 +547,7 @@ export function StageCompositorView({
                   <button
                     type="button"
                     onClick={(e) => {
+                      // Prevent empty-stage button clicks from firing stage click-to-focus zoom targeting.
                       e.stopPropagation();
                       onRequestRecord();
                     }}
@@ -512,6 +561,7 @@ export function StageCompositorView({
                   <button
                     type="button"
                     onClick={(e) => {
+                      // Prevent empty-stage button clicks from firing stage click-to-focus zoom targeting.
                       e.stopPropagation();
                       onRequestImport();
                     }}

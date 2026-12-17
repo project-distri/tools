@@ -1,3 +1,11 @@
+/**
+ * @module pwa/usePwaInstall
+ *
+ * React hook managing Progressive Web App (PWA) installation prompts, Service Worker
+ * registration (`sw.js`), persistent storage eviction-protection upgrades, and offline
+ * AI/WASM cache inspection. Every feature works equally in regular browser tabs or standalone
+ * installed desktop mode.
+ */
 import { useCallback, useEffect, useState } from "react";
 import type { BeforeInstallPromptEvent } from "../vite-env";
 import {
@@ -15,6 +23,7 @@ import {
   type SwCacheStats,
 } from "./pwaUtils";
 
+/** Snapshot and imperative helpers exposed by `usePwaInstall`. */
 export interface PwaInstallState {
   isStandalone: boolean;
   canPromptInstall: boolean;

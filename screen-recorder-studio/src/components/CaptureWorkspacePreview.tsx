@@ -44,6 +44,7 @@ import { DistriDashBridge } from "./DistriDashBridge";
 import { TeleprompterOverlay } from "./TeleprompterOverlay";
 import { InspectorCard, SegmentedPill, TactileSwitch } from "./ui/StudioControls";
 
+/** Return handle shape returned by `useRecorderController()`. */
 export type RecorderControllerHandle = ReturnType<typeof useRecorderController>;
 
 interface Props {
@@ -94,6 +95,7 @@ function formatBytesCompact(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+/** Record workspace component hosting live capture stage, mic VU meter, camera preview, and hardware controls. */
 export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
   const topology = useShellStore((s) => s.captureTopology);
   const setTopology = useShellStore((s) => s.setCaptureTopology);

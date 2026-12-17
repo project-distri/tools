@@ -57,11 +57,13 @@ interface TimelinePanelProps {
 
 const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
 
+/** Cycles clip playback speed through curated presets (`1x -> 1.25x -> 1.5x -> 2x -> 0.75x`). */
 export function nextClipSpeed(current: number): number {
   const idx = SPEEDS.findIndex((s) => Math.abs(s - current) < 0.05);
   return SPEEDS[(idx + 1) % SPEEDS.length] ?? 1;
 }
 
+/** Expandable NLE timeline container managing playhead seeking, track strips, zoom level, and audio peaks. */
 export function TimelinePanel({
   totalDurationMs,
   playheadMs,

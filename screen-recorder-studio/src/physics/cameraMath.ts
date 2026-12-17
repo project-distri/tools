@@ -17,26 +17,41 @@ import {
   type SpringConfig,
 } from "./springMassDamper";
 
+/** Fixed `8 ms` (`125 Hz`) LUT sampling interval balancing spring accuracy and memory footprint. */
 export const ZOOM_LUT_STEP_MS = 8.0; // 125 Hz quantized precompute step
+/** Default outer band ratio (`25%`) snapped flush to `0` or `1` during auto-follow framing. */
 export const DEFAULT_EDGE_SNAP_RATIO = 0.25;
+/** Zoom threshold (`<= 1.0005x`) under which center position snaps silently toward upcoming targets. */
 export const CENTER_PREAIM_MAX_AMOUNT = 1.0005;
+/** Max horizontal span of a single stationary {@link ClickCluster} as a fraction of the zoomed viewport. */
 export const CLUSTER_WIDTH_RATIO = 0.52;
+/** Max vertical span of a single stationary {@link ClickCluster} as a fraction of the zoomed viewport. */
 export const CLUSTER_HEIGHT_RATIO = 0.55;
+/** Synthetic dwell weight (`ms`) appended to the final sample of a cluster so terminal rests dominate. */
 export const LAST_SAMPLE_WEIGHT_MS = 100.0;
 
+/**
+ * Axis-aligned card display bounds produced by zoom magnification (`(0,0)-(1,1)` at `1.0x`).
+ * Coordinates outside `[0, 1]` represent virtual canvas expansion around the zoomed viewport.
+ */
 export interface SegmentBounds {
   topLeft: { x: number; y: number };
   bottomRight: { x: number; y: number };
 }
 
+/** Evaluates camera zoom state sampled at an arbitrary timeline timestamp. */
 export interface InterpolatedZoom {
   /** Normalized `[0..1]` active zoom spring response (used e.g. for webcam auto-shrink). */
   t: number;
+  /** Scalar zoom magnification (`>= 1`). */
   amount: number;
+  /** Normalized `[0..1]` zoom focus anchor point. */
   center: { x: number; y: number };
+  /** Projected card bounds guaranteed to enclose `[0, 1]` with no exposed void. */
   bounds: SegmentBounds;
 }
 
+/** Built-in quadrant/center focus presets for one-click manual zoom regions. */
 export type QuickZoomPresetPosition =
   | "top-left"
   | "top-right"
@@ -44,6 +59,7 @@ export type QuickZoomPresetPosition =
   | "bottom-left"
   | "bottom-right";
 
+/** Maps a {@link QuickZoomPresetPosition} to inset `(0.2 / 0.8)` normalized focus coordinates. */
 export function presetTargetCenter(preset: QuickZoomPresetPosition): { cx: number; cy: number } {
   switch (preset) {
     case "top-left":
@@ -60,6 +76,7 @@ export function presetTargetCenter(preset: QuickZoomPresetPosition): { cx: numbe
   }
 }
 
+/** Clamps `v` into `[0, 1]`, returning `fallback` when `v` is `NaN` or non-finite. */
 export function clampUnit(v: number, fallback = 0.5): number {
   if (!Number.isFinite(v)) return fallback;
   return Math.max(0, Math.min(1, v));
@@ -73,11 +90,13 @@ export function snapToEdges(scalar: number, edgeSnapRatio = DEFAULT_EDGE_SNAP_RA
   const safe = clampUnit(scalar);
   if (edgeSnapRatio <= 0) return safe;
   const lo = edgeSnapRatio;
+  // +0.0001 epsilon prevents strict `1 - edgeSnapRatio` boundary float inaccuracy from falling shy of 1.
   const hi = 1 - edgeSnapRatio + 0.0001;
   if (hi <= lo) return 0.5;
   return Math.max(0, Math.min(1, (safe - lo) / (hi - lo)));
 }
 
+/** Applies {@link snapToEdges} independently on X and Y to compute a clamped auto-follow center. */
 export function calculateFollowCenter(
   focusX: number,
   focusY: number,
@@ -91,8 +110,9 @@ export function calculateFollowCenter(
 
 /**
  * Builds zoom display bounds expressed in card coordinates. `(0,0)-(1,1)` is identity (`amount=1`).
- * Because travel space is proportional (`center * amount - center`), `topLeft <= 0` and
- * `bottomRight >= 1` is mathematically guaranteed across all valid inputs (`amount >= 1`).
+ * Because travel space is proportional (`diff = center * (amount - 1)`), `topLeft = -diff <= 0` and
+ * `bottomRight = amount - diff = 1 + (1 - center) * (amount - 1) >= 1` is guaranteed whenever
+ * `amount >= 1` and `center` lies in `[0, 1]`.
  */
 export function segmentBoundsFromAmountCenter(
   amount: number,
@@ -124,6 +144,7 @@ export function stepCursorFollowSafeZoneFocus(
   const scale = Math.max(1, zoomAmount);
   const halfSpan = 1 / (2 * scale);
   const visibleSpan = halfSpan * 2;
+  // Cap safeZoneRatio strictly below 0.5 so safeLeft <= safeRight and the inner dead-zone never inverts.
   const ratio = Number.isFinite(safeZoneRatio) ? Math.max(0, Math.min(0.49, safeZoneRatio)) : 0.25;
   const inset = visibleSpan * ratio;
 
@@ -137,12 +158,14 @@ export function stepCursorFollowSafeZoneFocus(
   const nextCy =
     cursorFocus.cy < safeTop || cursorFocus.cy > safeBottom ? cursorFocus.cy : currentFocus.cy;
 
+  // Clamp focus inside [halfSpan, 1 - halfSpan] so the zoomed camera rectangle never crosses [0, 1].
   return {
     cx: Math.max(halfSpan, Math.min(1 - halfSpan, clampUnit(nextCx))),
     cy: Math.max(halfSpan, Math.min(1 - halfSpan, clampUnit(nextCy))),
   };
 }
 
+/** Time-weighted bounding cluster of cursor activity inside a single auto-follow zoom region. */
 interface ClickCluster {
   minX: number;
   maxX: number;
@@ -213,6 +236,8 @@ export function buildTimeWeightedClusters(
     ];
   }
 
+  // Prepend the last known sample prior to segmentStartMs if the first in-range event happens
+  // later, preserving initial dwell position when the cursor starts stationary inside the window.
   const stream: CursorSample[] =
     previous && inRange[0]!.tMs > segmentStartMs ? [previous, ...inRange] : inRange;
 
@@ -282,6 +307,8 @@ export function buildTimeWeightedClusters(
     }
   }
 
+  // Credit the closing sample with LAST_SAMPLE_WEIGHT_MS so a sudden stop at a target weighs more
+  // than brief transit points preceding it.
   finalizeCluster(current, current.lastTimeMs + LAST_SAMPLE_WEIGHT_MS);
   clusters.push(current);
   return clusters;
@@ -296,12 +323,24 @@ interface LutSample {
 
 /**
  * Precomputed `8 ms` (`125 Hz`) analytic spring lookup table over `ZoomRegion[]`.
- * Sequential playback, random timeline seeks, and export read identical interpolated bounds.
+ * Stepping fixed `8 ms` analytic spring transitions upfront ensures sequential playback, random
+ * timeline scrubbing, and offline export evaluate identical camera trajectories.
  */
 export class ZoomTransformTimeline {
   private readonly stepMs: number;
   private readonly samples: LutSample[] = [];
 
+  /**
+   * Builds the `125 Hz` quantized camera spring LUT over all valid zoom segments.
+   *
+   * @param options.zoomRegions - Timeline zoom segments (manual or auto-follow).
+   * @param options.cursorSamples - Raw cursor samples used to build auto-follow focus clusters.
+   * @param options.totalDurationMs - Timeline length (`600 ms` extra tail is simulated so closing
+   *   zoom-out springs finish cleanly).
+   * @param options.spring - Spring preset configuration (defaults to `CAMERA_SPRING_PRESETS.smooth`).
+   * @param options.stepMs - LUT step size in ms (clamped `>= 2 ms`, defaults to `8 ms`).
+   * @param options.edgeSnapRatio - Edge-snapping margin passed to {@link calculateFollowCenter}.
+   */
   constructor(options: {
     zoomRegions: readonly ZoomRegion[];
     cursorSamples?: readonly CursorSample[];
@@ -331,8 +370,12 @@ export class ZoomTransformTimeline {
       options.totalDurationMs,
       sortedZooms.reduce((m, z) => Math.max(m, z.endMs), 0)
     );
+    // Simulate 600 ms past totalMs so any closing zoom-out spring settles back to 1.0x cleanly.
     const totalSteps = Math.max(2, Math.ceil((totalMs + 600) / this.stepMs) + 1);
 
+    // Dual independent closed-form oscillators:
+    // - centerSim tracks normalized (cx, cy) focus
+    // - auxSim.x tracks magnification amount (>= 1), auxSim.y tracks [0..1] zoom activity
     const centerSim = new SpringMassDamperSimulation(springConfig);
     const auxSim = new SpringMassDamperSimulation(springConfig);
     centerSim.setPosition({ x: 0.5, y: 0.5 });
@@ -340,6 +383,8 @@ export class ZoomTransformTimeline {
     auxSim.setPosition({ x: 1, y: 0 });
     auxSim.setTargetPosition({ x: 1, y: 0 });
 
+    // Retain the most recent active center so post-zoom unwind eases straight back to 1.0x without
+    // drifting sideways toward (0.5, 0.5).
     let heldCenter = { x: 0.5, y: 0.5 };
 
     const findActiveOrPreAimTarget = (
@@ -404,6 +449,8 @@ export class ZoomTransformTimeline {
       centerSim.setTargetPosition(targets.center);
       auxSim.setTargetPosition({ x: targets.amount, y: targets.active ? 1 : 0 });
 
+      // While unzoomed (amount <= 1.0005), teleport centerSim directly to the pre-aim target so
+      // zooming in launches straight onto the destination rather than curving laterally mid-zoom.
       if (auxSim.position.x <= CENTER_PREAIM_MAX_AMOUNT) {
         centerSim.setPosition(targets.center);
         centerSim.setVelocity({ x: 0, y: 0 });
@@ -412,6 +459,7 @@ export class ZoomTransformTimeline {
       centerSim.run(this.stepMs);
       auxSim.run(this.stepMs);
 
+      // Guard against slight underdamped overshoot dipping below 1.0x magnification.
       if (auxSim.position.x < 1) {
         auxSim.position.x = 1;
         auxSim.velocity.x = 0;
@@ -426,10 +474,15 @@ export class ZoomTransformTimeline {
     }
   }
 
+  /** Total number of precomputed `8 ms` (`125 Hz`) LUT samples. */
   get sampleCount(): number {
     return this.samples.length;
   }
 
+  /**
+   * Linearly interpolates between neighboring `8 ms` LUT entries for `timelineMs` and derives
+   * void-free {@link SegmentBounds}. Identical across live scrub, 30/60 fps playback, and export.
+   */
   sample(timelineMs: number): InterpolatedZoom {
     const last = this.samples.length - 1;
     if (last < 0) {

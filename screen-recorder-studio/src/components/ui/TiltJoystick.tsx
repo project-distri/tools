@@ -4,10 +4,28 @@
  * Interactive 2D Tilt Joystick & Miniature CSS-3D Card Preview modeled directly after
  * DistriDash Screenshot Beautifier (`TiltJoystick` + `TransformPreview`), aligned 1:1 with
  * `computeProjectedFootageQuad` in the WebGPU / WebGL2 compositor pipeline.
+ *
+ * Coordinate & Sign Alignment Invariant:
+ * - `computeProjectedFootageQuad` (`compositor/maskHomography.ts`) defines `+Z` *into* the screen
+ *   (`w = dist / (dist + z2)`), computing `z1 = -lx * sin(tiltY)` and `z2 = ly * sin(tiltX) + z1 * cos(tiltX)`.
+ *   Thus `tiltYDeg < 0` recedes the right edge (`+lx`) so the card turns rightward, and
+ *   `tiltXDeg < 0` recedes the top edge (`-ly`) so the card leans backward.
+ * - Both `TiltJoystick` and `TiltStagePreview` map right/up pointer motion to negative
+ *   `tiltYDeg` / `tiltXDeg`, while CSS-3D miniature previews negate both angles
+ *   (`rotateX(-tiltXDeg) rotateY(-tiltYDeg)`) because CSS `+Z` points *toward* the viewer.
+ *
+ * Exports: `TiltJoystickProps`, `TiltJoystick`, `TiltStagePreview`.
  */
 import { RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+/**
+ * Attaches `window`-level pointer listeners during active drags and coalesces `pointermove`
+ * updates to at most one callback invocation per `requestAnimationFrame`.
+ *
+ * Uses `moveRef`/`endRef` indirection so callers never tear down listeners mid-drag when parent
+ * callbacks re-render, and flushes the final buffered pointer sample before calling `onEnd`.
+ */
 function useCoalescedPointerDrag(
   dragging: boolean,
   onMoveClient: (clientX: number, clientY: number) => void,
@@ -23,6 +41,7 @@ function useCoalescedPointerDrag(
     let rafId: number | null = null;
     let pendingPt: { x: number; y: number } | null = null;
 
+    // Deliver any buffered move sample synchronously on pointerup/cancel before `onEnd` commits.
     const flushPending = () => {
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
@@ -63,12 +82,19 @@ function useCoalescedPointerDrag(
   }, [dragging]);
 }
 
+/** Props for {@link TiltJoystick}. */
 export interface TiltJoystickProps {
+  /** Current X-axis pitch angle in degrees (negative leans top edge back). */
   tiltXDeg: number;
+  /** Current Y-axis yaw angle in degrees (negative turns card toward the right). */
   tiltYDeg: number;
+  /** Emits `(nextX, nextY, dragging)` on scrub frames and a final `dragging: false` on release. */
   onChange: (nextX: number, nextY: number, dragging: boolean) => void;
+  /** Resets both pitch and yaw back to `(0, 0)`. */
   onReset: () => void;
+  /** Symmetric angle clamp in degrees (defaults to `25`). */
   maxAngle?: number;
+  /** Circular pad diameter in CSS pixels (defaults to `104`). */
   size?: number;
 }
 
@@ -88,7 +114,9 @@ export function TiltJoystick({
   const padRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
 
+  // Reserve 12px margin from the well edge so the 20px knob stays inside the circular border.
   const radius = size / 2 - 12;
+  // Negate tiltYDeg so negative yaw (rightward card turn) maps to positive +X right knob travel.
   const knobX = Math.max(-radius, Math.min(radius, (-tiltYDeg / maxAngle) * radius));
   const knobY = Math.max(-radius, Math.min(radius, (tiltXDeg / maxAngle) * radius));
 
@@ -101,11 +129,13 @@ export function TiltJoystick({
       const cy = rect.top + rect.height / 2;
       let dx = clientX - cx;
       let dy = clientY - cy;
+      // Project onto the circular boundary rather than clamping X/Y independently into a square.
       const dist = Math.hypot(dx, dy);
       if (dist > radius) {
         dx = (dx / dist) * radius;
         dy = (dy / dist) * radius;
       }
+      // Match computeProjectedFootageQuad sign polarity: +dx -> negative yaw, -dy -> negative pitch.
       const nextY = -Math.round((dx / radius) * maxAngle);
       const nextX = Math.round((dy / radius) * maxAngle);
       onChange(nextX, nextY, true);
@@ -137,6 +167,7 @@ export function TiltJoystick({
         onDoubleClick={onReset}
         onKeyDown={(e) => {
           const step = e.shiftKey ? 5 : 2;
+          // Arrow direction tracks visual knob motion & card turn: Right decreases yaw, Up decreases pitch.
           if (e.key === "ArrowLeft") {
             e.preventDefault();
             onChange(tiltXDeg, Math.min(maxAngle, tiltYDeg + step), false);
@@ -206,6 +237,7 @@ export function TiltJoystick({
           className="pointer-events-none absolute flex h-5 w-5 items-center justify-center rounded-full"
           style={{
             transform: `translate(${knobX}px, ${knobY}px)`,
+            // Disable CSS easing while scrubbing so the puck tracks the pointer with zero lag.
             transition: dragging ? "none" : "transform 120ms ease-out",
             background: "var(--rs-grad-knob)",
             boxShadow: "var(--rs-shadow-knob)",
@@ -242,6 +274,7 @@ export function TiltJoystick({
   );
 }
 
+/** 3x3 normalized perspective guide dots rendered behind the miniature 3D card. */
 const GUIDE_DOTS: readonly { x: number; y: number }[] = [
   { x: -0.22, y: -0.22 },
   { x: 0, y: -0.22 },
@@ -258,6 +291,11 @@ const GUIDE_DOTS: readonly { x: number; y: number }[] = [
  * Interactive miniature CSS-3D window stage card matching Screenshot Beautifier's
  * `TransformPreview`: renders a crisp elevated macOS frame card inside real CSS
  * perspective (`260px`) and lets you drag directly on the card box to orbit X/Y pitch/yaw.
+ *
+ * Uses relative delta-from-pointer-down (`startRef`) with `65°` full-box sensitivity and the
+ * exact same rotation sign convention as `TiltJoystick`, while negating `rotateX` / `rotateY`
+ * in CSS so CSS `+Z` (toward viewer) aligns 1:1 with `computeProjectedFootageQuad`'s `+Z`
+ * (into the scene).
  */
 export function TiltStagePreview({
   tiltXDeg,
@@ -266,14 +304,20 @@ export function TiltStagePreview({
   onChange,
   onReset,
 }: {
+  /** Current X-axis pitch angle in degrees. */
   tiltXDeg: number;
+  /** Current Y-axis yaw angle in degrees. */
   tiltYDeg: number;
+  /** Symmetric pitch/yaw clamp in degrees (defaults to `25`). */
   maxAngle?: number;
+  /** Emits `(nextX, nextY, dragging)` during orbit drag and `dragging: false` on release. */
   onChange: (nextX: number, nextY: number, dragging: boolean) => void;
+  /** Resets pitch and yaw to `(0, 0)` on double-click. */
   onReset: () => void;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
+  // Capture start coordinates + angles so grabbing anywhere orbits relative to the current tilt.
   const startRef = useRef({ clientX: 0, clientY: 0, rX: 0, rY: 0 });
 
   const handleMove = useCallback(
@@ -283,6 +327,7 @@ export function TiltStagePreview({
       const rect = box.getBoundingClientRect();
       const dxNorm = (clientX - startRef.current.clientX) / Math.max(1, rect.width);
       const dyNorm = (clientY - startRef.current.clientY) / Math.max(1, rect.height);
+      // Scale by 65° so traversing ~38% of the card spans the full [-25°, +25°] range comfortably.
       const nextY = Math.max(
         -maxAngle,
         Math.min(maxAngle, Math.round(startRef.current.rY - dxNorm * 65))
@@ -350,6 +395,7 @@ export function TiltStagePreview({
             background: "var(--rs-surface)",
             border: isTilted ? "1px solid var(--rs-accent)" : "1px solid var(--rs-border-strong)",
             boxShadow: "var(--rs-shadow-card-sm)",
+            // Negate X/Y because CSS +Z faces the viewer whereas GPU `computeProjectedFootageQuad` +Z faces into the screen.
             transform: `rotateX(${-tiltXDeg}deg) rotateY(${-tiltYDeg}deg)`,
             transition: dragging ? "none" : "transform 130ms ease-out",
           }}

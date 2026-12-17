@@ -6,6 +6,11 @@
  * curated mesh/solid/transparent wallpapers, card padding/squircle corners/shadow/motion-blur,
  * interactive 3D Tilt Joystick + miniature CSS-3D window preview (`TransformPreview`), categorized
  * 3D Transform Presets (`TransformsGallery`), and 4-corner homography privacy masks.
+ *
+ * Continuous scrubbers forward `dragging` into `onPatchAppearance(..., { coalesce: dragging })`
+ * so live drags update the GPU canvas at 60fps while folding into a single undo entry on release.
+ *
+ * Exports: `SceneCanvasInspector`, `MasksInspectorPanel`.
  */
 import { EyeOff, Trash2 } from "lucide-react";
 import {
@@ -22,13 +27,23 @@ import {
 import { TiltJoystick, TiltStagePreview } from "./ui/TiltJoystick";
 import { TransformsGallery } from "./ui/TransformsGallery";
 
+/** Props for {@link SceneCanvasInspector}. */
 interface SceneInspectorProps {
+  /** Current stage appearance settings stored in the project timeline. */
   appearance: CanvasAppearance;
+  /** Active compositor backend label (`"webgpu"` | `"webgl2"` | `"canvas2d"`) shown as a badge. */
   backendKind: string;
+  /** Updates the project's output aspect ratio and viewport framing. */
   onSetAspectRatio: (ratio: AspectRatio) => void;
+  /** Applies a partial appearance update; `coalesce: true` folds drag frames into one undo step. */
   onPatchAppearance: (patch: Partial<CanvasAppearance>, opts?: { coalesce?: boolean }) => void;
 }
 
+/**
+ * Left-rail inspector for the `"scene"` tab, organizing frame aspect ratio, stage look presets,
+ * backdrop wallpapers, bezel/motion-blur sliders, window chrome, interactive 3D orbit controls,
+ * and categorized 3D angle presets.
+ */
 export function SceneCanvasInspector({
   appearance,
   backendKind,
@@ -69,6 +84,7 @@ export function SceneCanvasInspector({
         <div className="grid grid-cols-3 gap-1.5">
           {STUDIO_SCENE_PRESETS.map((preset) => {
             const p = preset.patch;
+            // Presets may omit fields they leave untouched; fall back to current values (or 0° tilt) when matching.
             const active =
               appearance.padding === (p.padding ?? appearance.padding) &&
               appearance.deviceFrame === (p.deviceFrame ?? appearance.deviceFrame) &&
@@ -107,6 +123,7 @@ export function SceneCanvasInspector({
                         ? "1px solid rgba(255,255,255,0.45)"
                         : "1px solid rgba(255,255,255,0.16)",
                       boxShadow: "0 4px 10px rgba(0,0,0,0.42)",
+                      // Negate tilt angles so CSS 3D (+Z toward viewer) matches GPU homography (+Z into screen).
                       transform: `rotateX(${-tx}deg) rotateY(${-ty}deg)`,
                     }}
                   >
@@ -176,6 +193,7 @@ export function SceneCanvasInspector({
 
       <InspectorCard title="Padding, Bezel &amp; Window">
         <div className="space-y-1">
+          {/* Forward `dragging` as `coalesce` so scrubbing doesn't flood the 3,000-entry undo stack. */}
           <TactileSlider
             label="Padding"
             min={0}
@@ -322,16 +340,28 @@ export function SceneCanvasInspector({
   );
 }
 
+/** Props for {@link MasksInspectorPanel}. */
 interface MasksInspectorProps {
+  /** Timeline privacy/spotlight mask regions currently in the project. */
   masks: readonly MaskRegion[];
+  /** Currently selected mask ID (highlighted in both the inspector list and stage gimbal). */
   selectedMaskId: string | null;
+  /** Current timeline playhead in milliseconds, shown for temporal context. */
   playheadMs: number;
+  /** Total project timeline duration in milliseconds. */
   totalDurationMs: number;
+  /** Inserts a new mask region anchored around the current playhead. */
   onAddMask: (mode: MaskRegion["mode"]) => void;
+  /** Selects a mask region for editing on the stage gimbal overlay. */
   onSelectMask: (id: string) => void;
+  /** Deletes a mask region by ID. */
   onDeleteMask: (id: string) => void;
 }
 
+/**
+ * Left-rail inspector for the `"masks"` tab, providing 1-click mask creation (`blur`, `pixelate`,
+ * `solid`, `highlight`) and a selectable list of active homography-locked masks.
+ */
 export function MasksInspectorPanel({
   masks,
   selectedMaskId,
@@ -383,6 +413,7 @@ export function MasksInspectorPanel({
               <button
                 type="button"
                 onClick={(e) => {
+                  // Prevent bubbling to the row click handler, which would select a mask as it's deleted.
                   e.stopPropagation();
                   onDeleteMask(m.id);
                 }}

@@ -1,11 +1,13 @@
 /**
  * @module compositor/webgpu/WebGpuCompositor
  *
- * Dual-tier WebGPU WGSL GPU compositor backend implementing:
+ * Primary WebGPU WGSL GPU compositor backend implementing:
  * - Two compiled render pipelines (`plain` bypass vs `full` shrink-ring + directional blur + RCAS)
- *   selected per frame using `usesLayerFilters(...)`
- * - Heckbert 3x3 inverse homography matrix upload for perspective-locked 3D orbit tilt & zoom
- * - Privacy mask quad compositing overlay + crisp vector `1024 px` cursor overlay pass
+ *   selected per frame via {@link usesLayerFilters} to keep idle/unscaled frames fast
+ * - Heckbert 3x3 inverse homography matrix upload (`176`-byte uniform buffer) for
+ *   perspective-locked 3D orbit tilt, drop shadow, and L^4 squircle card clipping
+ * - Synchronized Canvas 2D overlay pass (`overlayCanvas`) rendering privacy masks, device window
+ *   chrome, crisp `1024 px` vector cursors, and auto-shrinking webcam corner bubbles
  */
 import type { FootageQuad } from "../maskHomography";
 import { computeProjectedFootageQuad, footagePoint, homographyFromQuad } from "../maskHomography";
@@ -19,7 +21,14 @@ import { drawStageOverlaysCanvas2D } from "../webgl/overlayRenderer";
 import compositeWgsl from "./shaders/compositeFrame.wgsl?raw";
 import maskWgsl from "./shaders/mask.wgsl?raw";
 
-/** Minimal structural syntax check so headless unit tests can verify WGSL shader integrity. */
+/**
+ * Minimal structural syntax check so headless unit tests can verify WGSL shader integrity
+ * (balanced braces, declared `@vertex`/`@fragment`/`@compute` entrypoints, and `@group(0)`
+ * bindings) without requiring a live WebGPU device.
+ *
+ * @param source - Raw WGSL shader source code.
+ * @returns Validation status, discovered entrypoint names, and any structural errors.
+ */
 export function validateWgslShaderStructure(source: string): {
   valid: boolean;
   entryPoints: string[];
@@ -55,9 +64,15 @@ export function validateWgslShaderStructure(source: string): {
   return { valid: errors.length === 0, entryPoints, errors };
 }
 
+/** Raw WGSL source for the primary stage compositor pass (`vs_main`, `fs_main_plain`, `fs_main_full`). */
 export const COMPOSITE_SHADER_SOURCE = compositeWgsl;
+/** Raw WGSL source for GPU privacy mask & spotlight evaluation (`fs_mask`). */
 export const MASK_SHADER_SOURCE = maskWgsl;
 
+/**
+ * Probes whether WebGPU rendering is both exposed on `navigator.gpu` and backed by an active
+ * graphics adapter (returns `false` in headless/VM environments lacking GPU adapter support).
+ */
 export async function supportsWebGpuRendering(): Promise<boolean> {
   if (typeof navigator === "undefined" || !("gpu" in navigator)) return false;
   try {
@@ -69,6 +84,9 @@ export async function supportsWebGpuRendering(): Promise<boolean> {
   }
 }
 
+// Numeric WebGPU bitflag constants declared locally so module evaluation works cleanly in
+// SSR or Node test environments where global `GPUShaderStage` / `GPUBufferUsage` namespaces
+// may not be defined.
 const GPU_SHADER_STAGE_FRAGMENT = 0x2;
 const GPU_BUFFER_USAGE_COPY_DST = 0x0008;
 const GPU_BUFFER_USAGE_UNIFORM = 0x0040;
@@ -76,6 +94,7 @@ const GPU_TEXTURE_USAGE_COPY_DST = 0x02;
 const GPU_TEXTURE_USAGE_TEXTURE_BINDING = 0x04;
 const GPU_TEXTURE_USAGE_RENDER_ATTACHMENT = 0x10;
 
+/** Owned WebGPU device, pipelines, `176`-byte uniform buffer, and reusable source texture handles. */
 interface GpuHandles {
   device: GPUDevice;
   context: GPUCanvasContext;
@@ -90,6 +109,12 @@ interface GpuHandles {
   sourceHeight: number;
 }
 
+/**
+ * Hardware-accelerated WebGPU implementation of {@link StudioCompositorBackend}.
+ * Renders the gradient/solid backdrop, drop shadow, squircle-clipped 3D-tilted screen card,
+ * and optional anti-shimmer/blur/sharpen shaders on `gpuCanvas`, then composites masks,
+ * window chrome, cursor, and webcam overlays onto the paired `overlayCanvas`.
+ */
 export class WebGpuCompositor implements StudioCompositorBackend {
   readonly kind = "webgpu" as const;
   private handles: GpuHandles | null = null;
@@ -107,6 +132,15 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     this.resize(gpuCanvas.width || 1280, gpuCanvas.height || 720);
   }
 
+  /**
+   * Requests a high-performance WebGPU adapter/device and compiles both the `plain` and `full`
+   * compositor pipelines plus the `mask` shader pipeline.
+   *
+   * @param gpuCanvas - Primary canvas receiving WebGPU render pass output.
+   * @param overlayCanvas - Stacked 2D canvas receiving synchronized overlays.
+   * @returns Initialized compositor instance, or `null` if WebGPU is unavailable/unsupported so
+   *   callers can fall back to {@link WebglFallbackCompositor}.
+   */
   static async create(
     gpuCanvas: HTMLCanvasElement,
     overlayCanvas: HTMLCanvasElement
@@ -125,6 +159,8 @@ export class WebGpuCompositor implements StudioCompositorBackend {
       const compModule = device.createShaderModule({ code: compositeWgsl });
       const maskModule = device.createShaderModule({ code: maskWgsl });
 
+      // Both plain and full shaders share the exact same @group(0) uniform/texture/sampler layout
+      // so pipeline switching per frame requires zero bind-group-layout reallocation.
       const bindGroupLayout = device.createBindGroupLayout({
         entries: [
           { binding: 0, visibility: GPU_SHADER_STAGE_FRAGMENT, buffer: { type: "uniform" } },
@@ -146,6 +182,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
       const fullPipeline = makePipe(compModule, "fs_main_full");
       const maskPipeline = makePipe(maskModule, "fs_mask");
 
+      // 44 float32 slots = 176 bytes aligned to 16-byte WGSL uniform struct boundaries.
       const uniformBuffer = device.createBuffer({
         size: 176,
         usage: GPU_BUFFER_USAGE_UNIFORM | GPU_BUFFER_USAGE_COPY_DST,
@@ -156,6 +193,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
         minFilter: "linear",
       });
 
+      // Seed a minimal 2x2 dummy texture until the first real video/image source arrives.
       const sourceTexture = device.createTexture({
         size: [2, 2, 1],
         format: "rgba8unorm",
@@ -183,6 +221,10 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     }
   }
 
+  /**
+   * Resizes both the WebGPU swapchain canvas and the paired 2D overlay canvas, clamping each
+   * axis to at least `2 px` to keep GPU textures and render attachments valid.
+   */
   resize(width: number, height: number): void {
     this.width = Math.max(2, Math.floor(width));
     this.height = Math.max(2, Math.floor(height));
@@ -192,6 +234,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     this.overlayCanvas.height = this.height;
   }
 
+  /** Reallocates `sourceTexture` only when the incoming video dimensions change. */
   private ensureSourceTexture(w: number, h: number): void {
     if (!this.handles) return;
     if (this.handles.sourceWidth === w && this.handles.sourceHeight === h) return;
@@ -208,6 +251,10 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     this.handles.sourceHeight = h;
   }
 
+  /**
+   * Composites a single scene frame onto `gpuCanvas` via WebGPU and synchronizes privacy
+   * masks, device chrome, cursor, and webcam overlays onto `overlayCanvas`.
+   */
   renderFrame(input: FrameCompositeInput): void {
     const h = this.handles;
     if (!h) return;
@@ -224,10 +271,11 @@ export class WebGpuCompositor implements StudioCompositorBackend {
           { width: srcW, height: srcH }
         );
       } catch {
-        // Ignore frame not ready yet during seek
+        // Video elements can temporarily throw during seek or before first decoded frame.
       }
     }
 
+    // Fit the screen card proportionally inside the stage padding box while preserving source aspect.
     const pad = input.appearance.padding;
     const availW = 1 - pad * 2;
     const availH = 1 - pad * 2;
@@ -249,11 +297,13 @@ export class WebGpuCompositor implements StudioCompositorBackend {
       tiltYDeg: input.appearance.tilt3dDeg.y,
     });
 
-    // Build homography (unit card -> stage UV) then invert analytically for WGSL sampling
+    // Build Heckbert unit-square -> stage-UV homography and invert it so the fragment shader
+    // can map any output stage pixel directly back into local card [0, 1] coordinates.
     const m = homographyFromQuad(quad);
     const inv = invertMat3RowMajor(m);
 
-    // Compute visible source crop inside [0, 1] from SegmentBounds
+    // Convert SegmentBounds (card space occupied by the full source frame) into the visible
+    // normalized source crop [u0, v0]..[u1, v1] inside [0, 1] corresponding to card [0, 1].
     const spanX = Math.max(1e-4, input.zoomBounds.bottomRight.x - input.zoomBounds.topLeft.x);
     const spanY = Math.max(1e-4, input.zoomBounds.bottomRight.y - input.zoomBounds.topLeft.y);
     const u0 = -input.zoomBounds.topLeft.x / spanX;
@@ -266,6 +316,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     const targetPxW = cardW * this.width;
     const targetPxH = cardH * this.height;
 
+    // Gate between the lightweight plain pipeline and the multi-tap full shader per frame.
     const useFull = usesLayerFilters({
       frameWidth: srcW,
       frameHeight: srcH,
@@ -293,6 +344,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
           ? 0
           : 1;
 
+    // Pack 176-byte StageUniforms buffer; trailing 0s in invH rows satisfy WGSL vec4<f32> alignment.
     const f32 = new Float32Array(44);
     f32[0] = this.width;
     f32[1] = this.height;
@@ -392,6 +444,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
     }
   }
 
+  /** Releases owned GPU textures, buffers, and device context. */
   dispose(): void {
     if (!this.handles) return;
     this.handles.sourceTexture.destroy();
@@ -401,6 +454,7 @@ export class WebGpuCompositor implements StudioCompositorBackend {
   }
 }
 
+/** Analytical 3x3 cofactor/adjugate inverse with an identity fallback for degenerate quads. */
 function invertMat3RowMajor(m: readonly number[]): number[] {
   const [a, b, c, d, e, f, g, h, i] = m as [
     number,

@@ -1,19 +1,27 @@
 /**
  * @module compositor/webgl/overlayRenderer
  *
- * Shared 2D overlay layer rendering privacy masks (`pixelate`, `blur`, `solid`, `highlight`),
- * optional macOS / Browser device window chrome, crisp `1024 px` SVG pointer cursors with
- * velocity sway & click ripples, and zoom-aware auto-shrinking webcam bubbles cleanly on top of
- * either WebGPU or WebGL2 primary video frames.
+ * Shared Canvas 2D overlay layer stacked atop both {@link WebGpuCompositor} and
+ * {@link WebglFallbackCompositor}. Draws four depth-ordered passes per frame:
+ * 1. Privacy masks (`pixelate`, `blur`, `solid`) & spotlight `highlight` cutouts in footage space
+ * 2. Optional macOS / Browser top window chrome attached to the projected card top edge
+ * 3. Cached high-DPI (`1024 px`) vector pointer sprites with velocity sway & click ripples
+ * 4. Bottom-right webcam bubble with center-square crop, mirror flip, and zoom auto-shrink
  */
 import type { PointTuple, FootageQuad } from "../maskHomography";
 import type { SmoothedCursorFrame } from "../../physics/cursorPipeline";
 import type { CanvasAppearance, CursorSample, MaskRegion } from "../../schema/project";
 import type { CompositorWebcamInput } from "../types";
 
+// Rasterizing cursor geometry once at 1024x1024 keeps pointers razor-sharp at 4K/upscaled
+// exports without re-tessellating vector paths on every frame.
 const CURSOR_BITMAP_SIZE = 1024;
 const cursorCache = new Map<CursorSample["shape"], HTMLCanvasElement>();
 
+/**
+ * Returns a cached `1024x1024` offscreen canvas sprite for the given cursor shape, or
+ * rasterizes it on first use (`null` in non-DOM SSR environments).
+ */
 function getOrRasterizeVectorCursor(shape: CursorSample["shape"]): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
   const cached = cursorCache.get(shape);
@@ -74,6 +82,8 @@ function getOrRasterizeVectorCursor(shape: CursorSample["shape"]): HTMLCanvasEle
       ctx.lineTo(s * 0.78, s * 0.62);
       ctx.closePath();
     };
+    // Fill first with drop shadow, then clear shadow before stroking the white outline so the
+    // halo does not muddy the border, and re-fill to keep interior edges crisp.
     drawArrow();
     ctx.fillStyle = shape === "pointer" ? "#111827" : "#09090b";
     ctx.fill();
@@ -90,7 +100,7 @@ function getOrRasterizeVectorCursor(shape: CursorSample["shape"]): HTMLCanvasEle
   return c;
 }
 
-/** Projects a quad polygon into stage pixels and clips Canvas 2D to it. */
+/** Projects normalized `[0, 1]` stage polygon vertices into canvas pixels and closes the path. */
 function traceQuadPolygon(
   ctx: CanvasRenderingContext2D,
   pts: readonly PointTuple[],
@@ -105,6 +115,15 @@ function traceQuadPolygon(
   ctx.closePath();
 }
 
+/**
+ * Draws all synchronized 2D stage overlays onto the paired overlay canvas after the primary
+ * GPU/2D screen frame has been rendered.
+ *
+ * @param options.zoomCrop - Active normalized source crop `[u0, v0]..[u1, v1]` used to convert
+ *   raw source `[0, 1]` mask/cursor coordinates into card `[0, 1]` space before projecting.
+ * @param options.mapFootagePoint - Projects normalized card UV `(u, v)` into stage `(x, y)`
+ *   through the active Heckbert homography / quad warp.
+ */
 export function drawStageOverlaysCanvas2D(options: {
   ctx: CanvasRenderingContext2D;
   width: number;
@@ -148,6 +167,8 @@ export function drawStageOverlaysCanvas2D(options: {
     const pts = mask.quad.map((q) => srcToCard(q.x, q.y));
 
     if (mask.mode === "highlight") {
+      // Trace outer footage boundary + reversed inner mask polygon and fill with "evenodd"
+      // winding so everything outside the spotlight quad dims cleanly.
       ctx.save();
       traceQuadPolygon(ctx, [mapFootagePoint(0, 0), mapFootagePoint(1, 0), mapFootagePoint(1, 1), mapFootagePoint(0, 1)], width, height);
       ctx.moveTo(pts[0]![0] * width, pts[0]![1] * height);
@@ -177,6 +198,7 @@ export function drawStageOverlaysCanvas2D(options: {
       ctx.globalAlpha = Math.max(0.15, Math.min(1, mask.intensity));
       ctx.fillRect(minX, minY, boxW, boxH);
     } else if (mask.mode === "pixelate" && screenSource) {
+      // Downsample onto a tiny scratch grid then upscale with smoothing disabled for crisp blocks.
       const cellsX = Math.max(3, Math.round(boxW / Math.max(8, 28 * mask.intensity)));
       const cellsY = Math.max(3, Math.round(boxH / Math.max(8, 28 * mask.intensity)));
       const tiny = document.createElement("canvas");
@@ -202,7 +224,8 @@ export function drawStageOverlaysCanvas2D(options: {
     ctx.restore();
   }
 
-  // 2. Render Optional macOS / Browser Top Window Chrome attached to top edge of cardQuad
+  // 2. Render Optional macOS / Browser Top Window Chrome attached to top edge of cardQuad.
+  // Requires padding > 0.015 so full-bleed recordings don't place the title bar off-canvas.
   if (appearance.deviceFrame !== "none" && appearance.padding > 0.015) {
     const tl = mapFootagePoint(0, 0);
     const tr = mapFootagePoint(1, 0);
@@ -269,6 +292,7 @@ export function drawStageOverlaysCanvas2D(options: {
         ctx.globalAlpha = cursor.opacity;
         ctx.translate(cx, cy);
         ctx.rotate(cursor.rotationRad);
+        // Offset by (-0.22, -0.12) * sizePx so the arrow tip hotspot sits exactly on (cx, cy).
         ctx.drawImage(sprite, -sizePx * 0.22, -sizePx * 0.12, sizePx, sizePx);
         ctx.restore();
       }
@@ -277,6 +301,7 @@ export function drawStageOverlaysCanvas2D(options: {
 
   // 4. Render Webcam Corner Bubble with Dynamic Auto-Shrink During Active Zooms
   if (webcam?.source && webcam.width > 0 && webcam.height > 0) {
+    // Shrink bubble up to 32% when zoomActivity -> 1 so zoomed screen content stays unobstructed.
     const shrinkFactor = 1 - 0.32 * Math.max(0, Math.min(1, webcam.zoomActivity));
     const baseSize = Math.round(Math.min(width, height) * appearance.webcamSize * shrinkFactor);
     const margin = Math.max(16, Math.round(width * 0.022));
@@ -289,6 +314,7 @@ export function drawStageOverlaysCanvas2D(options: {
           ? Math.round(baseSize * 0.28)
           : 12;
 
+    // Center-crop rectangular webcam feeds into a 1:1 square before masking.
     const cropSide = Math.min(webcam.width, webcam.height);
     const sx = (webcam.width - cropSide) * 0.5;
     const sy = (webcam.height - cropSide) * 0.5;

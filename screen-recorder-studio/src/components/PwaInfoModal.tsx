@@ -1,3 +1,12 @@
+/**
+ * @module components/PwaInfoModal
+ *
+ * Modal displaying browser vs installed standalone PWA parity (zero feature locks), adaptive
+ * install actions/instructions per browser engine, persistent storage quota management, offline
+ * AI/WASM model cache clearing, and live WebGPU / WebCodecs / OPFS capability diagnostics.
+ *
+ * Exports: `PwaInfoModal`.
+ */
 import { useEffect } from "react";
 import {
   CheckCircle2,
@@ -15,15 +24,23 @@ import { formatBytes } from "../pwa/pwaUtils";
 import type { PwaInstallState } from "../pwa/usePwaInstall";
 import { useShellStore } from "../state/useShellStore";
 
+/** Props for {@link PwaInfoModal}. */
 interface PwaInfoModalProps {
+  /** Live PWA install prompt, storage persistence, model cache stats, and engine capability flags. */
   pwa: PwaInstallState;
 }
 
+/**
+ * Dialog triggered by {@link Header} or the stage settings chip when `useShellStore.pwaModalOpen`
+ * is `true`. Refreshes live storage/cache telemetry lazily upon opening and supports `Escape` or
+ * backdrop click dismissal.
+ */
 export function PwaInfoModal({ pwa }: PwaInfoModalProps) {
   const open = useShellStore((s) => s.pwaModalOpen);
   const setOpen = useShellStore((s) => s.setPwaModalOpen);
   const pushToast = useShellStore((s) => s.pushToast);
 
+  // Refresh storage/cache stats lazily on open and only bind global Escape listener while visible.
   useEffect(() => {
     if (!open) return;
     void pwa.refreshStats();
@@ -73,6 +90,7 @@ export function PwaInfoModal({ pwa }: PwaInfoModalProps) {
     >
       <div
         className="rs-surface max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl p-6 shadow-2xl"
+        // Prevent clicks inside the dialog surface from bubbling to the backdrop close handler.
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -129,7 +147,7 @@ export function PwaInfoModal({ pwa }: PwaInfoModalProps) {
           </div>
         </div>
 
-        {/* Manual / Direct Install Instructions */}
+        {/* Manual / Direct Install Instructions (branches on native prompt vs engine-specific steps) */}
         {!pwa.isStandalone && (
           <div
             className="mt-4 rounded-xl p-3.5"

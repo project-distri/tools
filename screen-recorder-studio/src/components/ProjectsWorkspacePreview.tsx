@@ -40,6 +40,7 @@ interface Props {
   pwa: PwaInstallState;
 }
 
+/** Local OPFS project library, crash recovery spool promoter, and quota dashboard. */
 export function ProjectsWorkspacePreview({ pwa }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 

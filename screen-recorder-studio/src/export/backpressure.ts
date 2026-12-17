@@ -3,13 +3,17 @@
  *
  * Adaptive WebCodecs/WASM queue backpressure, unified broadcast bitrate estimation,
  * Apple/iOS H.264 AVC Level clamping (`0x3e/0x34 -> 0x2a`), Firefox AAC/Opus audio codec
- * probing, and retry-safe in-memory vs streaming save policies.
+ * probing, and retry-safe `2 GiB - 1` in-memory vs streaming save policies.
  */
 
+/** Export visual quality preset mapping to bits-per-pixel density in {@link BITS_PER_PIXEL_BY_PRESET}. */
 export type ExportQualityPreset = "maximum" | "social" | "web" | "potato";
+/** Export speed vs queue depth preset controlling GOP cadence and encoder buffer limits. */
 export type ExportEncodingMode = "fast" | "balanced" | "quality";
+/** Active frame-encoding engine (`webcodecs` hardware/browser vs `wasm` software fallback). */
 export type ExportEncodeBackend = "webcodecs" | "wasm";
 
+/** Target bits per effective pixel-second for each {@link ExportQualityPreset}. */
 export const BITS_PER_PIXEL_BY_PRESET: Record<ExportQualityPreset, number> = {
   maximum: 0.3,
   social: 0.15,
@@ -17,9 +21,13 @@ export const BITS_PER_PIXEL_BY_PRESET: Record<ExportQualityPreset, number> = {
   potato: 0.04,
 };
 
+/** Highest H.264 AVC level tolerated by mobile Apple hardware decoders (`0x34` = Level 5.2). */
 export const AVC_LEVEL_IOS_HARDWARE_CEILING = 0x34; // Level 5.2
+/** Conservative H.264 AVC level tag written for <= 1080p streams (`0x2a` = Level 4.2). */
 export const AVC_LEVEL_MOBILE_SAFE_TARGET = 0x2a; // Level 4.2
+// Level 5.2 max frame size in 16x16 macroblocks (36,864 macroblocks ~ 4096x2304).
 const AVC_LEVEL_5_2_MAX_FRAME_MACROBLOCKS = 36_864;
+// Distance from parent `avc1`/`avc3` VisualSampleEntry box start to child `avcC` type header.
 const AVC_SAMPLE_ENTRY_TO_AVCC_BYTES = 86;
 
 const MAX_LEVEL_4_2_WIDTH = 2048;
@@ -27,12 +35,15 @@ const MAX_LEVEL_4_2_HEIGHT = 1088;
 const MAX_LEVEL_5_1_WIDTH = 4096;
 const MAX_LEVEL_5_1_HEIGHT = 2304;
 
+// H.264 High Profile (`0x6400`) codec strings for Levels 4.2 (`2A`), 5.1 (`33`), and 5.2 (`34`).
 const LEVEL_4_2_CODEC = "avc1.64002A";
 const LEVEL_5_1_CODEC = "avc1.640033";
 const LEVEL_5_2_CODEC = "avc1.640034";
 
+/** Signed 32-bit byte limit (`2 GiB - 1`) above which exports must stream rather than buffer in RAM. */
 export const MAX_IN_MEMORY_EXPORT_BYTES = 0x7fffffff; // 2 GiB - 1
 
+// 720p60 reference throughput used to normalize 1080p/4K pixel rate scaling.
 const BASELINE_PIXELS_PER_SECOND = 1280 * 720 * 60;
 
 const TARGET_QUEUE_SECONDS: Record<ExportEncodingMode, number> = {
@@ -59,6 +70,7 @@ const KEYFRAME_INTERVAL_SECONDS: Record<ExportEncodingMode, number> = {
   quality: 2.5,
 };
 
+/** Bounded queue limits returned by {@link getExportBackpressureProfile} for export scheduling. */
 export interface ExportBackpressureProfile {
   name: string;
   maxEncodeQueue: number;
@@ -67,6 +79,7 @@ export interface ExportBackpressureProfile {
   maxInFlightWrites: number;
 }
 
+/** Input parameters characterizing export workload intensity and host concurrency. */
 export interface ExportBackpressureOptions {
   encodeBackend: ExportEncodeBackend;
   width: number;
@@ -172,6 +185,10 @@ export function getWebCodecsKeyFrameInterval(
   return Math.max(1, Math.round(frameRate * KEYFRAME_INTERVAL_SECONDS[encodingMode]));
 }
 
+/**
+ * Computes encoder input queue depth clamped between mode-specific min (`36/72/96`) and max
+ * (`96/120/180`) frame thresholds.
+ */
 export function getWebCodecsEncodeQueueLimit(
   frameRate: number,
   encodingMode: ExportEncodingMode = "balanced"
@@ -191,12 +208,15 @@ function getEffectiveHardwareConcurrency(hardwareConcurrency?: number): number {
   ) {
     return Math.max(1, Math.floor(navigator.hardwareConcurrency));
   }
+  // Safe default when hardwareConcurrency is masked or unavailable in SSR/tests.
   return 8;
 }
 
 /**
  * Computes hardware-aware decode/encode queue depths so heavy 4K60 or low-core laptops
  * never exhaust GPU/JS memory or trigger OOM tab crashes.
+ * Caps `maxInFlightWrites` at `1` on WebCodecs (sequential muxer ordering) while allowing
+ * higher parallelism (`2`/`4`/`8`) on WASM worker pipelines.
  */
 export function getExportBackpressureProfile(
   options: ExportBackpressureOptions
@@ -282,6 +302,10 @@ export function pickMobileSafeAvcCodec(width?: number, height?: number): string 
   return LEVEL_5_2_CODEC;
 }
 
+/**
+ * Rewrites `avc1.*` codec strings to the minimal resolution-safe H.264 level from
+ * {@link pickMobileSafeAvcCodec}, leaving non-H.264 codecs (VP9, AV1) untouched.
+ */
 export function rewriteAvcCodecString(
   codec: string,
   width?: number,
@@ -293,7 +317,7 @@ export function rewriteAvcCodecString(
 
 /**
  * Temporarily wraps `VideoEncoder.prototype.configure` to clamp over-high H.264 levels
- * during encoding and returns a clean restore callback.
+ * during encoding and returns an idempotent restore callback.
  */
 export function installAvcLevelClamp(): () => void {
   if (typeof globalThis === "undefined") return () => {};
@@ -330,6 +354,7 @@ export function installAvcLevelClamp(): () => void {
   };
 }
 
+/** Result returned by {@link patchMp4AvcLevel} indicating whether any box was modified. */
 export interface PatchMp4AvcLevelResult {
   patched: boolean;
   originalLevel: number | null;
@@ -360,6 +385,8 @@ export function patchMp4AvcLevel(
       continue;
     }
 
+    // ISO/IEC 14496-15 AVCDecoderConfigurationRecord layout:
+    // +0 configurationVersion (0x01), +1 profile_idc, +2 compatibility, +3 AVCLevelIndication.
     const payloadStart = i + 4;
     if (bytes[payloadStart] !== 0x01) continue; // configurationVersion === 1
     const levelOffset = payloadStart + 3;
@@ -371,6 +398,7 @@ export function patchMp4AvcLevel(
     bytes[levelOffset] = target;
     patched = true;
 
+    // Lower 5 bits of byte +5 store numOfSequenceParameterSets; update each SPS NALU's byte +3 (`level_idc`).
     const numSpsByte = bytes[payloadStart + 5];
     if (numSpsByte === undefined) continue;
     const numSps = numSpsByte & 0x1f;
@@ -396,12 +424,17 @@ export function patchMp4AvcLevel(
   return { patched, originalLevel: firstObservedLevel };
 }
 
+/** Extracted H.264 AVC level and video dimensions from an MP4 `moov` prefix buffer. */
 export interface Mp4AvcProbe {
   level: number;
   width: number | null;
   height: number | null;
 }
 
+/**
+ * Scans an MP4 byte prefix for the `avcC` configuration box and inspects its parent `avc*`
+ * `VisualSampleEntry` (`86` bytes upstream) to recover coded width/height alongside AVC level.
+ */
 export function readAvcFromMp4Prefix(bytes: Uint8Array): Mp4AvcProbe | null {
   for (let i = 0; i + 8 < bytes.length; i++) {
     if (
@@ -430,6 +463,10 @@ export function readAvcFromMp4Prefix(bytes: Uint8Array): Mp4AvcProbe | null {
   return null;
 }
 
+/**
+ * Returns `true` when the probed MP4 advertises an AVC level above {@link AVC_LEVEL_IOS_HARDWARE_CEILING}
+ * (`0x34` / 5.2) yet its frame macroblock count fits within Level 5.2 (`<= 36,864` macroblocks).
+ */
 export function shouldPatchAvcLevelForIos(probe: Mp4AvcProbe | null): boolean {
   if (!probe || probe.level <= AVC_LEVEL_IOS_HARDWARE_CEILING) return false;
   if (probe.width === null || probe.height === null) return true;
@@ -437,6 +474,7 @@ export function shouldPatchAvcLevelForIos(probe: Mp4AvcProbe | null): boolean {
   return macroblocks <= AVC_LEVEL_5_2_MAX_FRAME_MACROBLOCKS;
 }
 
+/** Snapshot of browser WebCodecs video/audio support and File System Access streaming support. */
 export interface BrowserCodecCapabilities {
   webCodecsAvailable: boolean;
   h264HardwareSupported: boolean;
@@ -535,6 +573,7 @@ export async function probeExportCodecCapabilities(
   };
 }
 
+/** Returns `true` if `byteLength` fits inside the signed 32-bit `2 GiB - 1` in-memory save cap. */
 export function canUseInMemorySave(byteLength: number): boolean {
   return byteLength > 0 && byteLength <= MAX_IN_MEMORY_EXPORT_BYTES;
 }

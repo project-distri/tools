@@ -1,9 +1,21 @@
+/**
+ * @module state/useShellStore
+ *
+ * Volatile UI shell state store (Zustand) managing layout tabs, pre-flight capture
+ * configuration, active Studio inspector section, timeline viewport expansion/zoom,
+ * active color theme (`dark` | `light`), modal dialogs, and transient toast alerts.
+ * Persisted document history lives separately in `store/useProjectStore.ts`.
+ */
 import { create } from "zustand";
 import type { ThemeMode } from "../lib/embed";
 
+/** Top-level workspace mode tabs rendered in `Header`. */
 export type WorkspaceTab = "record" | "studio" | "projects";
+/** Capture pipeline topology: split multi-track raw capture vs live canvas compositing. */
 export type CaptureTopology = "studio" | "instant";
+/** Preferred surface mode selector pre-configured before launching `getDisplayMedia`. */
 export type CaptureSourceTarget = "screen" | "window" | "tab" | "still";
+/** Active inspector tab inside the Studio Left Control Rail (`audio` & `captions` share the Audio & CC workflow). */
 export type EditorInspectorSection =
   | "scene"
   | "zoom"
@@ -13,6 +25,7 @@ export type EditorInspectorSection =
   | "captions"
   | "audio";
 
+/** Transient non-blocking banner notification displayed in `<App />`. */
 export interface StudioToast {
   id: string;
   message: string;
@@ -68,6 +81,7 @@ interface ShellState {
 
 const THEME_STORAGE_KEY = "distri-studio-theme";
 
+/** Resolves initial UI theme from pre-hydrated DOM `<html data-theme>` attribute or `localStorage`. */
 function resolveInitialTheme(): ThemeMode {
   if (typeof document !== "undefined") {
     const attr = document.documentElement.getAttribute("data-theme");
@@ -82,6 +96,7 @@ function resolveInitialTheme(): ThemeMode {
   return "dark";
 }
 
+/** Applies the selected theme onto `document.documentElement` and persists to `localStorage`. */
 export function applyDocumentTheme(theme: ThemeMode): void {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("data-theme", theme);
@@ -92,6 +107,7 @@ export function applyDocumentTheme(theme: ThemeMode): void {
   }
 }
 
+/** Zustand store hook for volatile Screen Studio workspace shell controls. */
 export const useShellStore = create<ShellState>((set, get) => ({
   projectTitle: "Product Launch Demo",
   workspaceTab: "record",
