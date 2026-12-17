@@ -5,7 +5,7 @@
  * bring their own OpenAI / Anthropic / Gemini API key cleanly in-browser (`Ctrl/Cmd+Z` undoable).
  */
 import { Bot, Sparkles, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   executeByokOperations,
   runByokPrompt,
@@ -37,24 +37,45 @@ export function ByokCopilotModal({
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("zoom 2x at playhead, enable noise cleanup & normalize audio");
   const [running, setRunning] = useState(false);
+  const [lastLog, setLastLog] = useState<string[]>([]);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      return undefined;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        abortControllerRef.current?.abort();
         onClose();
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
   }, [onClose, open]);
-  const [lastLog, setLastLog] = useState<string[]>([]);
+
+  useEffect(
+    () => () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    },
+    []
+  );
 
   if (!open) return null;
 
   const handleRun = async () => {
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || running) return;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setRunning(true);
     try {
       const res = await runByokPrompt({
@@ -65,7 +86,9 @@ export function ByokCopilotModal({
         project,
         playheadMs,
         totalDurationMs,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted || !openRef.current) return;
       if (res.operations.length === 0) {
         setLastLog([res.summary]);
         onNotify(res.summary, "info");
@@ -81,11 +104,19 @@ export function ByokCopilotModal({
         "success"
       );
     } catch (err) {
+      const aborted =
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err as { name?: string })?.name === "AbortError";
+      if (aborted) return;
       const msg = err instanceof Error ? err.message : "BYOK request failed";
       setLastLog([msg]);
       onNotify(msg, "warning");
     } finally {
-      setRunning(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setRunning(false);
+      }
     }
   };
 

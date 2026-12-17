@@ -147,11 +147,13 @@ export class IndexedDbRecordingSpoolBackend implements RecordingSpoolBackend {
 
   async deleteSession(sessionId: string): Promise<void> {
     const database = await this.openDatabase();
-    const existingChunks = await this.readChunkKeys(sessionId);
     const transaction = database.transaction([SESSIONS_STORE, CHUNKS_STORE], "readwrite");
     transaction.objectStore(SESSIONS_STORE).delete(sessionId);
     const chunksStore = transaction.objectStore(CHUNKS_STORE);
-    existingChunks.forEach((key) => {
+    const keys = await requestToPromise(
+      chunksStore.index("by-session").getAllKeys(IDBKeyRange.only(sessionId))
+    );
+    keys.forEach((key) => {
       chunksStore.delete(key);
     });
     await transactionToPromise(transaction);
@@ -178,20 +180,27 @@ export class IndexedDbRecordingSpoolBackend implements RecordingSpoolBackend {
             chunksStore.createIndex("by-session", "sessionId", { unique: false });
           }
         };
-        request.onsuccess = () => resolve(request.result);
+        request.onsuccess = () => {
+          const db = request.result;
+          db.onclose = () => {
+            this.databasePromise = null;
+          };
+          db.onversionchange = () => {
+            this.databasePromise = null;
+            db.close();
+          };
+          resolve(db);
+        };
+        request.onblocked = () =>
+          reject(new Error("Recording spool IndexedDB upgrade blocked by another tab"));
         request.onerror = () => reject(normalizeError(request.error));
+      }).catch((err) => {
+        // Clear rejected open promise so transient IDB locks or closures can recover cleanly.
+        this.databasePromise = null;
+        throw err;
       });
     }
     return this.databasePromise;
-  }
-
-  private async readChunkKeys(sessionId: string): Promise<IDBValidKey[]> {
-    const database = await this.openDatabase();
-    const transaction = database.transaction(CHUNKS_STORE, "readonly");
-    const index = transaction.objectStore(CHUNKS_STORE).index("by-session");
-    const keys = await requestToPromise(index.getAllKeys(IDBKeyRange.only(sessionId)));
-    await transactionToPromise(transaction);
-    return keys;
   }
 }
 

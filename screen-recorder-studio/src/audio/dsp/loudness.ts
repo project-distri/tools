@@ -228,6 +228,31 @@ export function computeNormalizationGainDb(
   return Math.max(-18, Math.min(24, targetLufs - measuredLufs));
 }
 
+/** Evaluates 4x Catmull-Rom cubic inter-sample peak across `[i, i + 1]` on a mono buffer. */
+function sampleInterval4xTruePeak(ch: Float32Array, i: number): number {
+  const n = ch.length;
+  const s1 = ch[i] ?? 0;
+  let peak = Math.abs(s1);
+  if (i + 1 < n) {
+    const s0 = ch[Math.max(0, i - 1)] ?? 0;
+    const s2 = ch[i + 1] ?? 0;
+    const s3 = ch[Math.min(n - 1, i + 2)] ?? 0;
+    for (const t of [0.25, 0.5, 0.75]) {
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const interp =
+        0.5 *
+        (2 * s1 +
+          (-s0 + s2) * t +
+          (2 * s0 - 5 * s1 + 4 * s2 - s3) * t2 +
+          (-s0 + 3 * s1 - 3 * s2 + s3) * t3);
+      const absI = Math.abs(interp);
+      if (absI > peak) peak = absI;
+    }
+  }
+  return peak;
+}
+
 /**
  * Estimates 4x oversampled inter-sample true peak across all channels using
  * Catmull-Rom cubic interpolation to catch fast between-sample overshoots.
@@ -237,27 +262,8 @@ export function measureTruePeakLinear(channels: Float32Array[]): number {
   for (const ch of channels) {
     const n = ch.length;
     for (let i = 0; i < n; i++) {
-      const s1 = ch[i] ?? 0;
-      const abs1 = Math.abs(s1);
-      if (abs1 > maxPeak) maxPeak = abs1;
-
-      if (i + 1 < n) {
-        const s0 = ch[Math.max(0, i - 1)] ?? 0;
-        const s2 = ch[i + 1] ?? 0;
-        const s3 = ch[Math.min(n - 1, i + 2)] ?? 0;
-        for (const t of [0.25, 0.5, 0.75]) {
-          const t2 = t * t;
-          const t3 = t2 * t;
-          const interp =
-            0.5 *
-            (2 * s1 +
-              (-s0 + s2) * t +
-              (2 * s0 - 5 * s1 + 4 * s2 - s3) * t2 +
-              (-s0 + 3 * s1 - 3 * s2 + s3) * t3);
-          const absI = Math.abs(interp);
-          if (absI > maxPeak) maxPeak = absI;
-        }
-      }
+      const peak = sampleInterval4xTruePeak(ch, i);
+      if (peak > maxPeak) maxPeak = peak;
     }
   }
   return maxPeak;
@@ -265,7 +271,7 @@ export function measureTruePeakLinear(channels: Float32Array[]): number {
 
 /**
  * Lookahead envelope-smoothed true-peak brickwall limiter ensuring no output sample
- * (and inter-sample envelope peaks) exceeds `ceilingLinear` (`-2 dBTP = 0.794328`).
+ * (and 4x oversampled inter-sample envelope peaks) exceeds `ceilingLinear` (`-2 dBTP = 0.794328`).
  */
 export function applyTruePeakLimiterInPlace(
   channels: Float32Array[],
@@ -280,14 +286,14 @@ export function applyTruePeakLimiterInPlace(
   const releaseCoeff = Math.exp(-1 / Math.max(1, sampleRate * 0.06));
   const peakEnv = new Float32Array(length);
 
-  // Compute stereo/multichannel linked peak sample curve
-  for (let i = 0; i < length; i++) {
-    let p = 0;
-    for (let c = 0; c < channels.length; c++) {
-      const val = Math.abs(channels[c]![i] ?? 0);
-      if (val > p) p = val;
+  // Compute multichannel linked 4x inter-sample peak curve covering interval neighbors
+  for (let c = 0; c < channels.length; c++) {
+    const ch = channels[c]!;
+    for (let i = 0; i < length; i++) {
+      const p = sampleInterval4xTruePeak(ch, i);
+      if (p > peakEnv[i]!) peakEnv[i] = p;
+      if (i + 1 < length && p > peakEnv[i + 1]!) peakEnv[i + 1] = p;
     }
-    peakEnv[i] = p;
   }
 
   // Sliding lookahead maximum + smooth gain recovery
@@ -322,6 +328,19 @@ export function applyTruePeakLimiterInPlace(
     const applied = Math.min(1, Math.max(0, maxSafe));
     for (let c = 0; c < channels.length; c++) {
       channels[c]![i] = (channels[c]![i] ?? 0) * applied;
+    }
+  }
+
+  // Final post-scaling 4x inter-sample verification clamp across rapid attack transitions
+  for (let c = 0; c < channels.length; c++) {
+    const ch = channels[c]!;
+    for (let i = 0; i < length; i++) {
+      const isp = sampleInterval4xTruePeak(ch, i);
+      if (isp > ceilingLinear) {
+        const ratio = ceilingLinear / isp;
+        ch[i] = ch[i]! * ratio;
+        if (i + 1 < length) ch[i + 1] = ch[i + 1]! * ratio;
+      }
     }
   }
 }

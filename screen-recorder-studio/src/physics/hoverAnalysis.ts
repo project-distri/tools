@@ -338,13 +338,16 @@ function pointerAtTime(
   width: number,
   height: number
 ): { pointer: [number, number] | null; busy: boolean } {
-  if (samples.length === 0) {
+  const finiteSamples = samples.filter(
+    (s) => Number.isFinite(s.tMs) && Number.isFinite(s.x) && Number.isFinite(s.y)
+  );
+  if (finiteSamples.length === 0 || !Number.isFinite(timeMs)) {
     return { pointer: [Math.round(width * 0.5), Math.round(height * 0.5)], busy: false };
   }
-  let nearest = samples[0]!;
+  let nearest = finiteSamples[0]!;
   let minDiff = Math.abs(nearest.tMs - timeMs);
   let busy = false;
-  for (const s of samples) {
+  for (const s of finiteSamples) {
     const diff = Math.abs(s.tMs - timeMs);
     if (diff < minDiff) {
       minDiff = diff;
@@ -553,11 +556,14 @@ export async function analyzeMediaBlobHoversWithTargets(
       video.currentTime = 0;
     }
 
+    if (signal?.aborted) return { timestampsMs: [], hoverPoints: [] };
+    if (video.videoWidth <= 0 || video.videoHeight <= 0) {
+      // Avoid 48-second timeout seek storm when decoding audio-only or dimension-less tracks.
+      return { timestampsMs: [], hoverPoints: [] };
+    }
+
     const durationMs = resolveFiniteAnalysisDurationMs(video.duration, durationHintMs);
-    const { width, height } = computeAnalysisDimensions(
-      video.videoWidth || 1920,
-      video.videoHeight || 1080
-    );
+    const { width, height } = computeAnalysisDimensions(video.videoWidth, video.videoHeight);
 
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -565,166 +571,192 @@ export async function analyzeMediaBlobHoversWithTargets(
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return { timestampsMs: [], hoverPoints: [] };
 
+    const cleanCursorSamples = cursorSamples.filter(
+      (s) => Number.isFinite(s.tMs) && Number.isFinite(s.x) && Number.isFinite(s.y)
+    );
+
     let worker: Worker | null = null;
     let workerFailed = false;
     let directDetector: HoverDetector | null = null;
-
-    if (typeof Worker !== "undefined") {
-      try {
-        const w = new Worker(new URL("./hoverAnalysisWorker.ts", import.meta.url), {
-          type: "module",
-        });
-        w.onerror = () => {
-          workerFailed = true;
-        };
-        w.postMessage({ type: "init", width, height });
-        worker = w;
-      } catch {
-        worker = null;
-      }
-    }
-    if (!worker) {
-      directDetector = new HoverDetector(width, height);
-    }
-
-    const hasCursorTrack = cursorSamples.length > 0;
-    let prevLuma: Uint8Array | null = null;
-    let lastFallbackPx: [number, number] = [Math.round(width * 0.5), Math.round(height * 0.5)];
-    const candidateTargetsByTime: Array<{ timeMs: number; cx: number; cy: number }> = [];
-
-    // Sample at ~12.5 Hz (80ms) for crisp short bursts, scaling step cleanly on longer clips
-    // (capped at <= 220 frame decodes) so the main thread stays responsive.
-    const stepMs = Math.max(80, Math.ceil(durationMs / 220));
-    const maxSeekSec = Math.max(0.05, durationMs / 1000 - 0.01);
-    let frameIndex = 0;
-
-    for (let tMs = 0; tMs <= durationMs; tMs += stepMs) {
-      if (signal?.aborted) break;
-      const targetSec = Math.min(maxSeekSec, tMs / 1000);
-      if (Math.abs(video.currentTime - targetSec) > 0.004 || video.readyState < 2) {
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const finishSeek = () => {
-            if (settled) return;
-            settled = true;
-            video.removeEventListener("seeked", finishSeek);
-            clearTimeout(timer);
-            resolve();
-          };
-          const timer = globalThis.setTimeout(finishSeek, 220);
-          video.addEventListener("seeked", finishSeek);
-          try {
-            video.currentTime = targetSec;
-          } catch {
-            finishSeek();
-          }
-        });
-      }
-      if (signal?.aborted) break;
-
-      ctx.drawImage(video, 0, 0, width, height);
-      const rgba = ctx.getImageData(0, 0, width, height).data;
-      const luma = rgbaToGrayLuma(rgba);
-
-      let pointer: [number, number] | null;
-      let busy = false;
-      if (hasCursorTrack) {
-        const pt = pointerAtTime(cursorSamples, tMs, width, height);
-        pointer = pt.pointer;
-        busy = pt.busy;
-      } else {
-        if (prevLuma) {
-          const hit = detectLocalizedActivityTarget(prevLuma, luma, width, height);
-          if (hit) {
-            lastFallbackPx = [hit.px, hit.py];
-            candidateTargetsByTime.push({ timeMs: tMs, cx: hit.cx, cy: hit.cy });
-          }
-        }
-        pointer = lastFallbackPx;
-        prevLuma = new Uint8Array(luma);
-      }
-
-      if (worker && !workerFailed) {
-        worker.postMessage({ type: "frame", timeMs: tMs, luma, pointer, busy }, [luma.buffer]);
-      } else {
-        if (!directDetector) directDetector = new HoverDetector(width, height);
-        directDetector.pushFrame(tMs, luma, pointer, busy);
-      }
-      onProgress?.(Math.min(0.98, Math.max(0.02, tMs / durationMs)));
-
-      // Yield briefly every 6 seeks so React UI, tooltips, and Cancel clicks stay instantaneous.
-      frameIndex += 1;
-      if (frameIndex % 6 === 0) {
-        await new Promise<void>((r) => globalThis.setTimeout(r, 0));
-      }
-    }
-
-    let timestampsMs: number[] = [];
-    if (worker && !workerFailed) {
-      timestampsMs = await new Promise<number[]>((resolve) => {
-        let done = false;
-        const finish = (res: number[]) => {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          resolve(res);
-        };
-        const timer = globalThis.setTimeout(() => finish([]), 3000);
-        worker!.onmessage = (ev: MessageEvent<{ type: string; changesMs?: number[] }>) => {
-          if (ev.data.type === "result") {
-            finish(ev.data.changesMs ?? []);
-          }
-        };
-        worker!.onerror = () => finish([]);
-        worker!.postMessage({ type: "finish" });
-      });
-      worker.terminate();
-    } else {
+    const abortWorker = () => {
+      workerFailed = true;
       worker?.terminate();
-      timestampsMs = directDetector?.finish() ?? [];
-    }
-    onProgress?.(1);
+      worker = null;
+    };
+    signal?.addEventListener("abort", abortWorker, { once: true });
 
-    const hoverPoints: Array<{ timeMs: number; cx: number; cy: number; source: "hover" }> = [];
-    if (!hasCursorTrack) {
-      // Pair detected hover timestamps with nearby spatial targets (and retain spaced salient bursts).
-      for (const ts of timestampsMs) {
-        let bestTarget = candidateTargetsByTime[0];
-        let bestDist = Infinity;
-        for (const cand of candidateTargetsByTime) {
-          const d = Math.abs(cand.timeMs - ts);
-          if (d < bestDist) {
-            bestDist = d;
-            bestTarget = cand;
-          }
+    try {
+      if (typeof Worker !== "undefined" && !signal?.aborted) {
+        try {
+          const w = new Worker(new URL("./hoverAnalysisWorker.ts", import.meta.url), {
+            type: "module",
+          });
+          w.onerror = () => {
+            abortWorker();
+          };
+          w.onmessageerror = () => {
+            abortWorker();
+          };
+          w.postMessage({ type: "init", width, height });
+          worker = w;
+        } catch {
+          worker = null;
         }
-        if (bestTarget && bestDist <= 600) {
-          hoverPoints.push({
-            timeMs: ts,
-            cx: bestTarget.cx,
-            cy: bestTarget.cy,
-            source: "hover",
+      }
+      if (!worker) {
+        directDetector = new HoverDetector(width, height);
+      }
+
+      const hasCursorTrack = cleanCursorSamples.length > 0;
+      let prevLuma: Uint8Array | null = null;
+      let lastFallbackPx: [number, number] = [Math.round(width * 0.5), Math.round(height * 0.5)];
+      const candidateTargetsByTime: Array<{ timeMs: number; cx: number; cy: number }> = [];
+
+      // Sample at ~12.5 Hz (80ms) for crisp short bursts, scaling step cleanly on longer clips
+      // (capped at <= 220 frame decodes) so the main thread stays responsive.
+      const stepMs = Math.max(80, Math.ceil(durationMs / 220));
+      const maxSeekSec = Math.max(0.05, durationMs / 1000 - 0.01);
+      let frameIndex = 0;
+
+      for (let tMs = 0; tMs <= durationMs; tMs += stepMs) {
+        if (signal?.aborted) break;
+        const targetSec = Math.min(maxSeekSec, tMs / 1000);
+        if (Math.abs(video.currentTime - targetSec) > 0.004 || video.readyState < 2) {
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const finishSeek = () => {
+              if (settled) return;
+              settled = true;
+              video.removeEventListener("seeked", finishSeek);
+              signal?.removeEventListener("abort", finishSeek);
+              clearTimeout(timer);
+              resolve();
+            };
+            const timer = globalThis.setTimeout(finishSeek, 220);
+            video.addEventListener("seeked", finishSeek);
+            signal?.addEventListener("abort", finishSeek, { once: true });
+            try {
+              video.currentTime = targetSec;
+            } catch {
+              finishSeek();
+            }
           });
         }
+        if (signal?.aborted) break;
+
+        ctx.drawImage(video, 0, 0, width, height);
+        const rgba = ctx.getImageData(0, 0, width, height).data;
+        const luma = rgbaToGrayLuma(rgba);
+
+        let pointer: [number, number] | null;
+        let busy = false;
+        if (hasCursorTrack) {
+          const pt = pointerAtTime(cleanCursorSamples, tMs, width, height);
+          pointer = pt.pointer;
+          busy = pt.busy;
+        } else {
+          if (prevLuma) {
+            const hit = detectLocalizedActivityTarget(prevLuma, luma, width, height);
+            if (hit) {
+              lastFallbackPx = [hit.px, hit.py];
+              candidateTargetsByTime.push({ timeMs: tMs, cx: hit.cx, cy: hit.cy });
+            }
+          }
+          pointer = lastFallbackPx;
+          prevLuma = new Uint8Array(luma);
+        }
+
+        if (worker && !workerFailed) {
+          worker.postMessage({ type: "frame", timeMs: tMs, luma, pointer, busy }, [luma.buffer]);
+        } else {
+          if (!directDetector) directDetector = new HoverDetector(width, height);
+          directDetector.pushFrame(tMs, luma, pointer, busy);
+        }
+        onProgress?.(Math.min(0.98, Math.max(0.02, tMs / durationMs)));
+
+        // Yield briefly every 6 seeks so React UI, tooltips, and Cancel clicks stay instantaneous.
+        frameIndex += 1;
+        if (frameIndex % 6 === 0) {
+          await new Promise<void>((r) => globalThis.setTimeout(r, 0));
+        }
       }
-      // If strict quiet-burst gating filtered everything on an active screen recording, sample top spaced localized UI changes (~1.8s spacing).
-      if (hoverPoints.length === 0 && candidateTargetsByTime.length > 0) {
-        let lastAddedMs = -Infinity;
-        for (const cand of candidateTargetsByTime) {
-          if (cand.timeMs >= 200 && cand.timeMs - lastAddedMs >= 1800) {
+
+      if (signal?.aborted) {
+        return { timestampsMs: [], hoverPoints: [] };
+      }
+
+      let timestampsMs: number[] = [];
+      if (worker && !workerFailed) {
+        const activeWorker = worker;
+        timestampsMs = await new Promise<number[]>((resolve) => {
+          let done = false;
+          const finish = (res: number[]) => {
+            if (done) return;
+            done = true;
+            signal?.removeEventListener("abort", onAbortFinish);
+            clearTimeout(timer);
+            resolve(res);
+          };
+          const onAbortFinish = () => finish([]);
+          const timer = globalThis.setTimeout(() => finish([]), 3000);
+          signal?.addEventListener("abort", onAbortFinish, { once: true });
+          activeWorker.onmessage = (ev: MessageEvent<{ type: string; changesMs?: number[] }>) => {
+            if (ev.data.type === "result") {
+              finish(ev.data.changesMs ?? []);
+            }
+          };
+          activeWorker.onerror = () => finish([]);
+          activeWorker.postMessage({ type: "finish" });
+        });
+      } else {
+        timestampsMs = directDetector?.finish() ?? [];
+      }
+      onProgress?.(1);
+
+      const hoverPoints: Array<{ timeMs: number; cx: number; cy: number; source: "hover" }> = [];
+      if (!hasCursorTrack) {
+        // Pair detected hover timestamps with nearby spatial targets (and retain spaced salient bursts).
+        for (const ts of timestampsMs) {
+          let bestTarget = candidateTargetsByTime[0];
+          let bestDist = Infinity;
+          for (const cand of candidateTargetsByTime) {
+            const d = Math.abs(cand.timeMs - ts);
+            if (d < bestDist) {
+              bestDist = d;
+              bestTarget = cand;
+            }
+          }
+          if (bestTarget && bestDist <= 600) {
             hoverPoints.push({
-              timeMs: cand.timeMs,
-              cx: cand.cx,
-              cy: cand.cy,
+              timeMs: ts,
+              cx: bestTarget.cx,
+              cy: bestTarget.cy,
               source: "hover",
             });
-            lastAddedMs = cand.timeMs;
+          }
+        }
+        // If strict quiet-burst gating filtered everything on an active screen recording, sample top spaced localized UI changes (~1.8s spacing).
+        if (hoverPoints.length === 0 && candidateTargetsByTime.length > 0) {
+          let lastAddedMs = -Infinity;
+          for (const cand of candidateTargetsByTime) {
+            if (cand.timeMs >= 200 && cand.timeMs - lastAddedMs >= 1800) {
+              hoverPoints.push({
+                timeMs: cand.timeMs,
+                cx: cand.cx,
+                cy: cand.cy,
+                source: "hover",
+              });
+              lastAddedMs = cand.timeMs;
+            }
           }
         }
       }
-    }
 
-    return { timestampsMs, hoverPoints };
+      return { timestampsMs, hoverPoints };
+    } finally {
+      signal?.removeEventListener("abort", abortWorker);
+      worker?.terminate();
+    }
   } finally {
     URL.revokeObjectURL(url);
     video.src = "";

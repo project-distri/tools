@@ -62,10 +62,11 @@ export function buildClosedFormSpringStep(
   mass: number,
   friction: number
 ): PreparedSpringStep {
-  const t = Math.max(0, dtMs) / 1000;
-  const safeMass = Math.max(0.001, mass);
-  const stiffness = Math.max(0, tension);
-  const damping = Math.max(0, friction);
+  const safeDtMs = Number.isFinite(dtMs) && dtMs > 0 ? dtMs : 0;
+  const t = safeDtMs / 1000;
+  const safeMass = Number.isFinite(mass) ? Math.max(0.001, mass) : 1;
+  const stiffness = Number.isFinite(tension) ? Math.max(0, tension) : 0;
+  const damping = Number.isFinite(friction) ? Math.max(0, friction) : 0;
 
   const omega0 = Math.sqrt(stiffness / safeMass);
   const zeta = stiffness <= 0 ? 1 : damping / (2 * Math.sqrt(stiffness * safeMass));
@@ -158,15 +159,15 @@ export class SpringMassDamperSimulation {
   private cachedStep: PreparedSpringStep | null = null;
 
   constructor(config: SpringConfig) {
-    this.tension = config.tension;
-    this.mass = config.mass;
-    this.friction = config.friction;
+    this.tension = Number.isFinite(config.tension) ? Math.max(0, config.tension) : 0;
+    this.mass = Number.isFinite(config.mass) ? Math.max(0.001, config.mass) : 1;
+    this.friction = Number.isFinite(config.friction) ? Math.max(0, config.friction) : 0;
   }
 
   setConfig(config: SpringConfig): void {
-    this.tension = config.tension;
-    this.mass = config.mass;
-    this.friction = config.friction;
+    this.tension = Number.isFinite(config.tension) ? Math.max(0, config.tension) : 0;
+    this.mass = Number.isFinite(config.mass) ? Math.max(0.001, config.mass) : 1;
+    this.friction = Number.isFinite(config.friction) ? Math.max(0, config.friction) : 0;
   }
 
   setPosition(pos: Vec2): void {
@@ -202,7 +203,13 @@ export class SpringMassDamperSimulation {
   }
 
   run(dtMs: number): Vec2 {
-    if (dtMs <= 0) return this.position;
+    if (Number.isNaN(dtMs) || dtMs <= 0) return this.position;
+    if (dtMs === Infinity) {
+      // Infinite time elapsed -> snap immediately to rest without computing 0 * Infinity = NaN.
+      this.position = { x: this.targetPosition.x, y: this.targetPosition.y };
+      this.velocity = { x: 0, y: 0 };
+      return this.position;
+    }
 
     const step = this.getStep(dtMs);
     const dispX = this.position.x - this.targetPosition.x;
@@ -231,12 +238,19 @@ export class SpringMassDamperSimulation {
    * units per second so constant-speed pointer glides do not incur a 1-frame phase delay.
    */
   runTowardMovingTarget(dtMs: number, targetVelocity: Vec2): Vec2 {
-    if (dtMs <= 0) return this.position;
-    if (this.tension <= 0 || (targetVelocity.x === 0 && targetVelocity.y === 0)) {
+    if (Number.isNaN(dtMs) || dtMs <= 0) return this.position;
+    const tvx = Number.isFinite(targetVelocity.x) ? targetVelocity.x : 0;
+    const tvy = Number.isFinite(targetVelocity.y) ? targetVelocity.y : 0;
+    if (!Number.isFinite(dtMs)) {
+      this.position = { x: this.targetPosition.x, y: this.targetPosition.y };
+      this.velocity = { x: 0, y: 0 };
+      return this.position;
+    }
+    if (this.tension <= 0 || (tvx === 0 && tvy === 0)) {
       const t = dtMs / 1000;
       this.targetPosition = {
-        x: this.targetPosition.x + targetVelocity.x * t,
-        y: this.targetPosition.y + targetVelocity.y * t,
+        x: this.targetPosition.x + tvx * t,
+        y: this.targetPosition.y + tvy * t,
       };
       return this.run(dtMs);
     }
@@ -255,18 +269,18 @@ export class SpringMassDamperSimulation {
       this.position.x,
       this.velocity.x,
       this.targetPosition.x,
-      targetVelocity.x
+      tvx
     );
     const [ny, vy] = solveAxis(
       this.position.y,
       this.velocity.y,
       this.targetPosition.y,
-      targetVelocity.y
+      tvy
     );
 
     this.targetPosition = {
-      x: this.targetPosition.x + targetVelocity.x * t,
-      y: this.targetPosition.y + targetVelocity.y * t,
+      x: this.targetPosition.x + tvx * t,
+      y: this.targetPosition.y + tvy * t,
     };
     this.position = { x: nx, y: ny };
     this.velocity = { x: vx, y: vy };

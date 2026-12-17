@@ -26,17 +26,29 @@ let detector: HoverDetector | null = null;
 
 self.onmessage = (event: MessageEvent<HoverWorkerRequest>) => {
   const msg = event.data;
-  if (msg.type === "init") {
-    detector = new HoverDetector(msg.width, msg.height);
-    return;
-  }
-  if (msg.type === "frame") {
-    detector?.pushFrame(msg.timeMs, msg.luma, msg.pointer, msg.busy);
-    return;
-  }
-  if (msg.type === "finish") {
-    const changesMs = detector ? detector.finish() : [];
+  if (!msg || typeof msg !== "object") return;
+  try {
+    if (msg.type === "init") {
+      const w = Number.isFinite(msg.width) ? Math.max(1, Math.floor(msg.width)) : 1;
+      const h = Number.isFinite(msg.height) ? Math.max(1, Math.floor(msg.height)) : 1;
+      detector = new HoverDetector(w, h);
+      return;
+    }
+    if (msg.type === "frame") {
+      if (Number.isFinite(msg.timeMs)) {
+        detector?.pushFrame(msg.timeMs, msg.luma, msg.pointer, msg.busy);
+      }
+      return;
+    }
+    if (msg.type === "finish") {
+      const changesMs = detector ? detector.finish() : [];
+      detector = null;
+      self.postMessage({ type: "result", changesMs } satisfies HoverWorkerResponse);
+    }
+  } catch {
     detector = null;
-    self.postMessage({ type: "result", changesMs } satisfies HoverWorkerResponse);
+    if (msg.type === "finish") {
+      self.postMessage({ type: "result", changesMs: [] } satisfies HoverWorkerResponse);
+    }
   }
 };

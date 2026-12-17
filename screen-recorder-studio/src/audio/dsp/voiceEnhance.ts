@@ -18,7 +18,25 @@ export const RNNOISE_DELAY_SAMPLES = 960;
 export const RNNOISE_WET_MIX = 0.9;
 export const RNNOISE_VAD_SPEECH_THRESHOLD = 0.6;
 export const RNNOISE_CACHE_NAME = "distridash-recorder-models-v1";
-export const RNNOISE_WASM_URL = "/tools/screen-recorder-studio/models/rnnoise.wasm";
+export const RNNOISE_WASM_URL = "./models/rnnoise.wasm";
+
+export function resolveRnnoiseWasmUrl(relUrl = RNNOISE_WASM_URL): string {
+  if (/^https?:\/\//i.test(relUrl)) return relUrl;
+  const cleanRel = relUrl.replace(/^\.\//, "");
+  try {
+    if (typeof document !== "undefined" && document.baseURI) {
+      return new URL(cleanRel, document.baseURI).toString();
+    }
+    if (typeof self !== "undefined" && typeof self.location?.href === "string") {
+      const base = self.location.href;
+      const adjusted = /\/assets\/[^/]*$/i.test(base) ? `../${cleanRel}` : cleanRel;
+      return new URL(adjusted, base).toString();
+    }
+  } catch {
+    // Keep relative fallback
+  }
+  return relUrl;
+}
 
 const BUTTERWORTH_Q: readonly [number, number] = [0.541196100146197, 1.3065629648763765];
 
@@ -326,47 +344,40 @@ export function declickPlanarAudio(
 
 export interface RnnoiseModelHandle {
   ready: boolean;
-  source: "wasm-cached" | "cpu-spectral-fallback";
+  source: "cpu-spectral-fallback";
+  hasCachedWeights?: boolean;
   processFrame(frame: Float32Array): { denoised: Float32Array; vadProbability: number };
 }
-
-let cachedDenoiserSource: "wasm-cached" | "cpu-spectral-fallback" | null = null;
 
 /**
  * Resolves the RNNoise frame denoiser on demand, checking Cache API (`distridash-recorder-models-v1`)
  * before returning an isolated per-session frame denoiser instance.
  */
 export async function loadRnnoiseDenoiserOnDemand(): Promise<RnnoiseModelHandle> {
-  if (cachedDenoiserSource) {
-    return createCpuFrameDenoiser(cachedDenoiserSource);
-  }
-
-  // Probe local Cache API first so installed PWAs never hit network if pre-cached.
+  let hasCachedWeights = false;
   try {
     if (typeof caches !== "undefined") {
       const cache = await caches.open(RNNOISE_CACHE_NAME);
-      const cachedResp = await cache.match(RNNOISE_WASM_URL);
-      if (cachedResp) {
-        cachedDenoiserSource = "wasm-cached";
-        return createCpuFrameDenoiser("wasm-cached");
-      }
+      const cachedResp = await cache.match(resolveRnnoiseWasmUrl(RNNOISE_WASM_URL));
+      hasCachedWeights = Boolean(cachedResp);
     }
   } catch {
     // Non-browser test environments skip Cache API silently.
   }
 
-  cachedDenoiserSource = "cpu-spectral-fallback";
-  return createCpuFrameDenoiser("cpu-spectral-fallback");
+  return createCpuFrameDenoiser("cpu-spectral-fallback", hasCachedWeights);
 }
 
 export function createCpuFrameDenoiser(
-  source: "wasm-cached" | "cpu-spectral-fallback" = "cpu-spectral-fallback"
+  source: "cpu-spectral-fallback" = "cpu-spectral-fallback",
+  hasCachedWeights = false
 ): RnnoiseModelHandle {
   let noiseFloorRms = 0.012;
 
   return {
     ready: true,
     source,
+    hasCachedWeights,
     processFrame(frame: Float32Array): { denoised: Float32Array; vadProbability: number } {
       const len = frame.length;
       let energy = 0;

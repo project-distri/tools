@@ -283,7 +283,7 @@ export function AudioAndCaptionsPanel({
         draft.captionCues = res.cues;
       });
       setAsrStatus(
-        `${res.cues.length} cues ready (${res.modelSource === "cached-onnx" ? "Cached ONNX" : "Local VAD Aligner"})`
+        `${res.cues.length} cues ready (Local VAD Aligner${res.hasCachedWeights ? " · cached weights ready" : ""})`
       );
       onNotify(`Generated ${res.cues.length} timed captions on timeline.`, "success");
     } catch (err) {

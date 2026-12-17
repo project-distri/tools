@@ -341,7 +341,7 @@ export async function createTrackChunkSink(options: {
           const blob = file ?? new Blob([], { type: options.mimeType });
           return {
             blob,
-            sizeBytes: file?.size ?? 0,
+            sizeBytes: blob.size,
             storageKey: entryKey,
             storageBackend: "opfs" as const,
           };
@@ -352,7 +352,7 @@ export async function createTrackChunkSink(options: {
           const blob = (await spool.toBlob()) ?? new Blob([], { type: options.mimeType });
           return {
             blob,
-            sizeBytes: blob.size || totalBytes,
+            sizeBytes: blob.size,
             storageKey: spool.sessionId,
             storageBackend: "idb-spool" as const,
           };

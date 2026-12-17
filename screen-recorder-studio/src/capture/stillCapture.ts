@@ -67,48 +67,64 @@ export async function captureStillPngFromStream(
   video.playsInline = true;
   video.srcObject = new MediaStream([track]);
 
-  await new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new Error("Timed out reading video frame")), 4000);
-    video.onloadeddata = () => {
-      window.clearTimeout(timer);
-      resolve();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error("Timed out reading video frame")), 4000);
+      video.onloadeddata = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      video.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error("Failed decoding video track for screenshot"));
+      };
+      void video.play().catch(() => undefined);
+    });
+
+    // Give Chromium one frame paint to avoid blank first frame on some GPUs, bounded by a timeout
+    // so stopped/stalled tracks cannot hang still capture indefinitely.
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        resolve();
+      };
+      const fallbackTimer = window.setTimeout(done, 250);
+      const rvfc = (video as HTMLVideoElement & {
+        requestVideoFrameCallback?: (cb: () => void) => void;
+      }).requestVideoFrameCallback;
+      if (typeof rvfc === "function") {
+        rvfc.call(video, done);
+      } else {
+        window.setTimeout(done, 60);
+      }
+    });
+
+    width = video.videoWidth || track.getSettings?.().width || 1920;
+    height = video.videoHeight || track.getSettings?.().height || 1080;
+    canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable.");
+    ctx.drawImage(video, 0, 0, width, height);
+
+    const blob = await canvasToPngBlob(canvas);
+    return {
+      blob,
+      width,
+      height,
+      filename: buildScreenshotFilename(filenamePrefix),
     };
-    video.onerror = () => {
-      window.clearTimeout(timer);
-      reject(new Error("Failed decoding video track for screenshot"));
-    };
-    void video.play().catch(() => undefined);
-  });
-
-  // Give Chromium one frame paint to avoid blank first frame on some GPUs.
-  await new Promise<void>((resolve) => {
-    const rvfc = (video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: () => void) => void;
-    }).requestVideoFrameCallback;
-    if (typeof rvfc === "function") {
-      rvfc.call(video, () => resolve());
-    } else {
-      window.setTimeout(resolve, 60);
-    }
-  });
-
-  width = video.videoWidth || track.getSettings?.().width || 1920;
-  height = video.videoHeight || track.getSettings?.().height || 1080;
-  canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas 2D context unavailable.");
-  ctx.drawImage(video, 0, 0, width, height);
-  video.srcObject = null;
-
-  const blob = await canvasToPngBlob(canvas);
-  return {
-    blob,
-    width,
-    height,
-    filename: buildScreenshotFilename(filenamePrefix),
-  };
+  } finally {
+    video.onloadeddata = null;
+    video.onerror = null;
+    video.pause();
+    video.srcObject = null;
+    video.removeAttribute("src");
+  }
 }
 
 function buildScreenshotFilename(prefix: string): string {

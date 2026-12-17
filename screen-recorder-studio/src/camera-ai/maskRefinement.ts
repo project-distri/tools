@@ -67,22 +67,25 @@ class ConnectedComponents {
     this.rowStarts.length = 0;
     this.roots.length = 0;
 
-    const height = Math.floor(mask.length / width);
+    if (!Number.isFinite(width) || width < 1 || mask.length === 0) return;
+    const safeWidth = Math.floor(width);
+    const height = Math.floor(mask.length / safeWidth);
+    if (height < 1) return;
     let previousRow = 0;
 
     for (let y = 0; y < height; y++) {
-      const rowOffset = y * width;
+      const rowOffset = y * safeWidth;
       const rowStart = this.runs.length;
       this.rowStarts.push(rowStart);
 
       let x = 0;
-      while (x < width) {
+      while (x < safeWidth) {
         if (!predicate(mask[rowOffset + x]!)) {
           x += 1;
           continue;
         }
         const start = x;
-        while (x < width && predicate(mask[rowOffset + x]!)) {
+        while (x < safeWidth && predicate(mask[rowOffset + x]!)) {
           x += 1;
         }
         this.roots.push(this.runs.length);
@@ -121,8 +124,8 @@ export class MaskRefiner {
   private components = new ConnectedComponents();
 
   constructor(width: number, height: number) {
-    this.width = Math.max(1, Math.floor(width));
-    this.height = Math.max(1, Math.floor(height));
+    this.width = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1;
+    this.height = Number.isFinite(height) ? Math.max(1, Math.floor(height)) : 1;
     const len = this.width * this.height;
     this.previousFrame = new Uint8Array(len * 4);
     this.frameDifference = new Uint8Array(len);

@@ -43,19 +43,30 @@ async function sendTabCommand(tabId, message) {
   return { ok: false, error: "Content script did not acknowledge command." };
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+const ALLOWED_OVERLAY_COMMANDS = new Set(["toggle-blur", "toggle-draw", "show-toolbar"]);
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.target !== "companion-sw") return false;
 
   if (message.type === "companion-command") {
+    // Reject commands sent from arbitrary web content scripts; only trusted extension pages/popup may trigger overlays.
+    if (sender?.tab || !ALLOWED_OVERLAY_COMMANDS.has(message.command)) {
+      sendResponse({ ok: false, error: "Unauthorized companion command source." });
+      return false;
+    }
     const tabId = message.tabId;
     if (typeof tabId !== "number") {
-      sendResponse({ ok: false });
+      sendResponse({ ok: false, error: "Missing target tab id." });
       return false;
     }
     void (async () => {
-      await chrome.storage.session.set({
-        [COMPANION_STATE_KEY]: { active: true, mode: message.mode ?? "toolbar" },
-      });
+      try {
+        await chrome.storage.session?.set?.({
+          [COMPANION_STATE_KEY]: { active: true, mode: message.mode ?? "toolbar" },
+        });
+      } catch {
+        // Non-fatal in private windows or restricted storage contexts
+      }
       const res = await sendTabCommand(tabId, {
         target: "companion-overlay",
         type: message.command,

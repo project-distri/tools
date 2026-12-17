@@ -85,6 +85,10 @@ export function usePwaInstall(): PwaInstallState {
       void refreshStats();
     };
 
+    const onControllerChange = () => {
+      void refreshStats();
+    };
+
     const mq =
       typeof window.matchMedia === "function"
         ? window.matchMedia("(display-mode: standalone)")
@@ -93,11 +97,13 @@ export function usePwaInstall(): PwaInstallState {
 
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
     window.addEventListener("appinstalled", onAppInstalled);
+    navigator.serviceWorker?.addEventListener?.("controllerchange", onControllerChange);
     mq?.addEventListener?.("change", onDisplayModeChange);
 
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       window.removeEventListener("appinstalled", onAppInstalled);
+      navigator.serviceWorker?.removeEventListener?.("controllerchange", onControllerChange);
       mq?.removeEventListener?.("change", onDisplayModeChange);
     };
   }, [refreshStats]);
@@ -105,11 +111,13 @@ export function usePwaInstall(): PwaInstallState {
   const promptInstall = useCallback(async (): Promise<"accepted" | "dismissed" | "unavailable"> => {
     if (!deferredPrompt) return "unavailable";
     setInstalling(true);
+    const activePrompt = deferredPrompt;
+    // BeforeInstallPromptEvent is single-use: clear it even on dismissal so clicking twice never throws.
+    setDeferredPrompt(null);
     try {
-      await deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
+      await activePrompt.prompt();
+      const { outcome } = await activePrompt.userChoice;
       if (outcome === "accepted") {
-        setDeferredPrompt(null);
         setIsStandalone(true);
       }
       return outcome;

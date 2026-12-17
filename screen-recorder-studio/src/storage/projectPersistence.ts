@@ -82,8 +82,23 @@ export class IndexedDbProjectBackend implements ProjectPersistenceBackend {
             db.createObjectStore(STORE_PROJECTS, { keyPath: "id" });
           }
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onclose = () => {
+            this.dbPromise = null;
+          };
+          db.onversionchange = () => {
+            this.dbPromise = null;
+            db.close();
+          };
+          resolve(db);
+        };
+        req.onblocked = () => reject(new Error("Projects IndexedDB upgrade blocked by another tab"));
         req.onerror = () => reject(req.error ?? new Error("Failed opening projects DB"));
+      }).catch((err) => {
+        // Clear rejected open promise so subsequent IndexedDB operations can retry cleanly.
+        this.dbPromise = null;
+        throw err;
       });
     }
     return this.dbPromise;

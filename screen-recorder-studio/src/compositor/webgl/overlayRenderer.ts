@@ -122,6 +122,18 @@ function getSourceDimensions(source: CanvasImageSource): { width: number; height
 }
 
 /**
+ * Returns normalized `[x, y]` hotspot fractions within the `1024x1024` vector cursor sprite so
+ * centered shapes (`"text"` I-beam, `"crosshair"`) align around `(0.5, 0.5)` while directional
+ * pointers anchor at the tip `(0.22, 0.12)`.
+ */
+export function getCursorHotspotNormalized(shape: CursorSample["shape"]): [number, number] {
+  if (shape === "text" || shape === "crosshair") {
+    return [0.5, 0.5];
+  }
+  return [0.22, 0.12];
+}
+
+/**
  * Returns a cached `1024x1024` offscreen canvas sprite for the given cursor shape, or
  * rasterizes it on first use (`null` in non-DOM SSR environments).
  */
@@ -499,37 +511,47 @@ export function drawStageOverlaysCanvas2D(options: {
   if (appearance.deviceFrame !== "none" && appearance.padding > 0.015) {
     const tl = mapFootagePoint(0, 0);
     const tr = mapFootagePoint(1, 0);
-    const barH = Math.max(18, Math.round(screenRect.height * 0.042));
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(tl[0] * width, tl[1] * height - barH);
-    ctx.lineTo(tr[0] * width, tr[1] * height - barH);
-    ctx.lineTo(tr[0] * width, tr[1] * height);
-    ctx.lineTo(tl[0] * width, tl[1] * height);
-    ctx.closePath();
-    ctx.fillStyle =
-      appearance.deviceFrame === "macos" ? "rgba(24, 24, 27, 0.94)" : "rgba(39, 39, 46, 0.95)";
-    ctx.fill();
+    const tlPxX = tl[0] * width;
+    const tlPxY = tl[1] * height;
+    const trPxX = tr[0] * width;
+    const trPxY = tr[1] * height;
+    const edgeDx = trPxX - tlPxX;
+    const edgeDy = trPxY - tlPxY;
+    const edgeLen = Math.hypot(edgeDx, edgeDy);
+    if (edgeLen > 8) {
+      const edgeAngle = Math.atan2(edgeDy, edgeDx);
+      const barH = Math.max(18, Math.round(screenRect.height * 0.042));
+      const topR = Math.max(0, Math.min(appearance.cornerRadius, barH * 0.65, edgeLen * 0.12));
 
-    const dotY = tl[1] * height - barH * 0.5;
-    const dotX = tl[0] * width + 14;
-    const dotColors = ["#ef4444", "#f59e0b", "#10b981"];
-    dotColors.forEach((col, i) => {
+      ctx.save();
+      ctx.translate(tlPxX, tlPxY);
+      ctx.rotate(edgeAngle);
       ctx.beginPath();
-      ctx.arc(dotX + i * 14, dotY, 4.2, 0, Math.PI * 2);
-      ctx.fillStyle = col;
-      ctx.fill();
-    });
+      ctx.roundRect(0, -barH, edgeLen, barH, [topR, topR, 0, 0]);
+      ctx.clip();
+      ctx.fillStyle =
+        appearance.deviceFrame === "macos" ? "rgba(24, 24, 27, 0.94)" : "rgba(39, 39, 46, 0.95)";
+      ctx.fillRect(0, -barH, edgeLen, barH);
 
-    if (appearance.deviceFrame === "browser") {
-      const pillW = Math.min(260, screenRect.width * 0.36);
-      const pillX = (tl[0] + tr[0]) * 0.5 * width - pillW * 0.5;
-      ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
-      ctx.beginPath();
-      ctx.roundRect(pillX, dotY - 7, pillW, 14, 7);
-      ctx.fill();
+      const dotY = -barH * 0.5;
+      const dotColors = ["#ef4444", "#f59e0b", "#10b981"];
+      dotColors.forEach((col, i) => {
+        ctx.beginPath();
+        ctx.arc(14 + i * 14, dotY, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+      });
+
+      if (appearance.deviceFrame === "browser" && edgeLen >= 90) {
+        const pillW = Math.min(260, edgeLen * 0.36);
+        const pillX = edgeLen * 0.5 - pillW * 0.5;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+        ctx.beginPath();
+        ctx.roundRect(pillX, dotY - 7, pillW, 14, 7);
+        ctx.fill();
+      }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   // 3. Render High-DPI Vector Cursor + Click Ripple
@@ -576,12 +598,12 @@ export function drawStageOverlaysCanvas2D(options: {
       const sprite = getOrRasterizeVectorCursor(cursor.shape);
       if (sprite) {
         const sizePx = Math.max(18, Math.round(30 * (width / 1280) * cursor.scale));
+        const [hx, hy] = getCursorHotspotNormalized(cursor.shape);
         ctx.save();
         ctx.globalAlpha = cursor.opacity;
         ctx.translate(cx, cy);
         ctx.rotate(cursor.rotationRad);
-        // Offset by (-0.22, -0.12) * sizePx so the arrow tip hotspot sits exactly on (cx, cy).
-        ctx.drawImage(sprite, -sizePx * 0.22, -sizePx * 0.12, sizePx, sizePx);
+        ctx.drawImage(sprite, -sizePx * hx, -sizePx * hy, sizePx, sizePx);
         ctx.restore();
       }
     }

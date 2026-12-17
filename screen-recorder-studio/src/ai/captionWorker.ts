@@ -13,8 +13,27 @@
 import { createProjectId, type CaptionCue, type CaptionWord } from "../schema/project";
 
 export const CAPTION_MODEL_CACHE_NAME = "distridash-recorder-models-v1";
-export const MOONSHINE_MODEL_URL = "/tools/screen-recorder-studio/models/moonshine-tiny.onnx";
-export const WHISPER_MODEL_URL = "/tools/screen-recorder-studio/models/whisper-tiny-en.onnx";
+export const MOONSHINE_MODEL_URL = "./models/moonshine-tiny.onnx";
+export const WHISPER_MODEL_URL = "./models/whisper-tiny-en.onnx";
+
+/** Resolves a model path accurately from `document.baseURI` or bundled `assets/` worker scripts. */
+export function resolveWorkerModelUrl(modelRelUrl: string): string {
+  if (/^https?:\/\//i.test(modelRelUrl)) return modelRelUrl;
+  const cleanRel = modelRelUrl.replace(/^\.\//, "");
+  try {
+    if (typeof document !== "undefined" && document.baseURI) {
+      return new URL(cleanRel, document.baseURI).toString();
+    }
+    if (typeof self !== "undefined" && typeof self.location?.href === "string") {
+      const base = self.location.href;
+      const adjusted = /\/assets\/[^/]*$/i.test(base) ? `../${cleanRel}` : cleanRel;
+      return new URL(adjusted, base).toString();
+    }
+  } catch {
+    // Keep relative fallback
+  }
+  return modelRelUrl;
+}
 
 export type AsrEngineId = "moonshine-tiny" | "whisper-tiny";
 
@@ -36,7 +55,8 @@ export interface TranscribeOptions {
 export interface TranscribeResult {
   cues: CaptionCue[];
   engineUsed: AsrEngineId;
-  modelSource: "cached-onnx" | "acoustic-vad-aligner";
+  modelSource: "acoustic-vad-aligner";
+  hasCachedWeights: boolean;
   speechSegmentsCount: number;
 }
 
@@ -97,7 +117,9 @@ export async function probeCachedAsrModel(engine: AsrEngineId): Promise<boolean>
   try {
     if (typeof caches === "undefined") return false;
     const cache = await caches.open(CAPTION_MODEL_CACHE_NAME);
-    const url = engine === "moonshine-tiny" ? MOONSHINE_MODEL_URL : WHISPER_MODEL_URL;
+    const url = resolveWorkerModelUrl(
+      engine === "moonshine-tiny" ? MOONSHINE_MODEL_URL : WHISPER_MODEL_URL
+    );
     const match = await cache.match(url);
     return Boolean(match);
   } catch {
@@ -214,22 +236,31 @@ export function buildCuesFromSpeechSegments(
 
     const timedWords: CaptionWord[] = [];
     let tCursor = seg.startMs;
+    const minWordMs = Math.max(1, Math.floor(segDurMs / Math.max(1, segWords.length)));
+    const clampedMinWord = Math.min(40, minWordMs);
     for (let i = 0; i < segWords.length; i++) {
-      const shareMs =
+      const remainingSlots = segWords.length - i;
+      const availableMs = Math.max(1, seg.endMs - tCursor);
+      const rawShare =
         i === segWords.length - 1
-          ? Math.max(60, seg.endMs - tCursor)
-          : Math.max(80, Math.round(((weights[i] ?? 2) / totalWeight) * segDurMs));
-      const wordEnd = Math.min(seg.endMs, tCursor + shareMs);
+          ? availableMs
+          : Math.max(clampedMinWord, Math.round(((weights[i] ?? 2) / totalWeight) * segDurMs));
+      const maxAllowable = Math.max(1, availableMs - (remainingSlots - 1));
+      const wordEnd = Math.min(
+        seg.endMs,
+        tCursor + Math.min(rawShare, maxAllowable)
+      );
+      const boundedEnd = Math.max(Math.min(seg.endMs, tCursor + 1), wordEnd);
       const token = segWords[i]!;
       timedWords.push({
         id: createProjectId("cw"),
         startMs: tCursor,
-        endMs: Math.max(tCursor + 40, wordEnd),
+        endMs: boundedEnd,
         text: token,
         originalText: token,
         source: "asr",
       });
-      tCursor = Math.max(tCursor + 40, wordEnd);
+      tCursor = boundedEnd;
     }
 
     // Chunk into readable caption cards (`maxWordsPerCue`)
@@ -273,9 +304,7 @@ export async function transcribeAudioToCaptions(
   options?.onProgress?.({
     stage: "transcribing",
     progress: 0.55,
-    message: hasCachedModel
-      ? `Running ${engineUsed} ONNX speech recognition...`
-      : `Segmenting speech cadence (${engineUsed} local VAD aligner)...`,
+    message: `Segmenting speech cadence (${engineUsed} local VAD aligner)...`,
   });
 
   let segments = detectSpeechSegments(samples, sampleRate);
@@ -306,7 +335,8 @@ export async function transcribeAudioToCaptions(
   return {
     cues,
     engineUsed,
-    modelSource: hasCachedModel ? "cached-onnx" : "acoustic-vad-aligner",
+    modelSource: "acoustic-vad-aligner",
+    hasCachedWeights: hasCachedModel,
     speechSegmentsCount: segments.length,
   };
 }

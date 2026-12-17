@@ -64,6 +64,7 @@ export async function streamBlobToOpfsDir(
     chunkBytes?: number;
     signal?: AbortSignal;
     onProgress?: (progress: OpfsCopyProgress) => void;
+    reuseIfSameSize?: boolean;
   } = {}
 ): Promise<File> {
   const chunkBytes = Math.max(1024, options.chunkBytes ?? OPFS_COPY_CHUNK_BYTES);
@@ -78,15 +79,17 @@ export async function streamBlobToOpfsDir(
   throwIfAborted();
 
   const handle = await dir.getFileHandle(entryKey, { create: true });
-  try {
-    const existing = await handle.getFile();
-    if (existing.size === totalBytes && totalBytes > 0) {
-      options.onProgress?.({ copiedBytes: totalBytes, totalBytes });
-      retainOpfsSource(entryKey);
-      return existing;
+  if (options?.reuseIfSameSize) {
+    try {
+      const existing = await handle.getFile();
+      if (existing.size === totalBytes && totalBytes > 0) {
+        options.onProgress?.({ copiedBytes: totalBytes, totalBytes });
+        retainOpfsSource(entryKey);
+        return existing;
+      }
+    } catch {
+      // Handle may not contain readable bytes yet; overwrite freshly below.
     }
-  } catch {
-    // Handle may not contain readable bytes yet; overwrite freshly below.
   }
 
   if (!handle.createWritable) {
@@ -123,6 +126,9 @@ export async function streamBlobToOpfsDir(
 
   const written = await handle.getFile();
   if (written.size !== totalBytes) {
+    if (!activeCacheRefs.has(entryKey)) {
+      await dir.removeEntry(entryKey).catch(() => undefined);
+    }
     throw new Error(`OPFS copy mismatch: wrote ${written.size} of ${totalBytes} bytes`);
   }
   retainOpfsSource(entryKey);
@@ -137,6 +143,7 @@ export async function copyMediaToBrowserOpfs(
     chunkBytes?: number;
     signal?: AbortSignal;
     onProgress?: (progress: OpfsCopyProgress) => void;
+    reuseIfSameSize?: boolean;
   }
 ): Promise<File> {
   if (!hasOpfsSupport()) {

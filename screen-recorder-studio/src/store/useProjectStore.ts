@@ -11,6 +11,7 @@ import {
   createProjectId,
   parseAndNormalizeProject,
   type AspectRatio,
+  type AudioRegion,
   type CanvasAppearance,
   type ClipRegion,
   type CursorSample,
@@ -68,6 +69,13 @@ interface ProjectStoreState extends TimelineSelection {
     asset: StudioMediaAsset,
     options?: { appendClip?: boolean; cursorSamples?: CursorSample[] }
   ) => ClipRegion | null;
+
+  /** Attach an audio asset + its timeline region (and optional aligned captions) atomically. */
+  addAudioAssetAndRegion: (
+    asset: StudioMediaAsset,
+    region: AudioRegion,
+    extraCues?: StudioProject["timeline"]["captionCues"]
+  ) => void;
 
   /** Append recorded or companion extension pointer telemetry sorted chronologically. */
   appendCursorSamples: (samples: CursorSample[]) => void;
@@ -130,6 +138,7 @@ function snapshotFromProject(
   selection: TimelineSelection
 ): EditorHistorySnapshot {
   return {
+    assets: project.assets,
     clipRegions: project.timeline.clipRegions,
     zoomRegions: project.timeline.zoomRegions,
     maskRegions: project.timeline.maskRegions,
@@ -162,6 +171,7 @@ function applySnapshotToState(
   return {
     project: {
       ...prevProject,
+      assets: snapshot.assets ?? prevProject.assets,
       updatedAt: Date.now(),
       timeline: {
         clipRegions: snapshot.clipRegions,
@@ -260,7 +270,6 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const s = get();
     const existingEnd = computeTimelineTotalMs(s.project.timeline.clipRegions, 0);
     const durationMs = Math.max(250, asset.durationMs || 18_000);
-    let createdClip: ClipRegion | null = null;
 
     const nextAssets = [...s.project.assets, asset];
     const nextCursor = options?.cursorSamples
@@ -269,38 +278,70 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
           .sort((a, b) => a.tMs - b.tMs)
       : s.project.cursorSamples;
 
-    set((curr) => ({
-      project: {
-        ...curr.project,
-        assets: nextAssets,
-        cursorSamples: nextCursor,
-        updatedAt: Date.now(),
-      },
-      dirty: true,
-    }));
+    set((curr) => {
+      if (!appendClip) {
+        if (curr.history.current) {
+          curr.history.current = { ...curr.history.current, assets: nextAssets };
+        }
+        curr.history.past = curr.history.past.map((snap) =>
+          snap.assets ? { ...snap, assets: [...snap.assets, asset] } : snap
+        );
+      }
+      return {
+        project: {
+          ...curr.project,
+          assets: nextAssets,
+          cursorSamples: nextCursor,
+          updatedAt: Date.now(),
+        },
+        dirty: true,
+      };
+    });
 
-    if (appendClip) {
-      get().commitTimelineEdit((draft) => {
-        createdClip = {
-          id: createProjectId("clip"),
-          assetId: asset.id,
-          startMs: existingEnd,
-          endMs: existingEnd + durationMs,
-          sourceStartMs: 0,
-          sourceEndMs: durationMs,
-          sourceMinMs: 0,
-          sourceMaxMs: durationMs,
-          speed: 1,
-          muted: false,
-          gain: 1,
-          showSourceAudio: true,
-        };
-        draft.clipRegions = closeClipGaps([...draft.clipRegions, createdClip]);
-        draft.selectedClipId = createdClip.id;
-      });
-    }
+    if (!appendClip) return null;
 
-    return createdClip;
+    const nextClip: ClipRegion = {
+      id: createProjectId("clip"),
+      assetId: asset.id,
+      startMs: existingEnd,
+      endMs: existingEnd + durationMs,
+      sourceStartMs: 0,
+      sourceEndMs: durationMs,
+      sourceMinMs: 0,
+      sourceMaxMs: durationMs,
+      speed: 1,
+      muted: false,
+      gain: 1,
+      showSourceAudio: true,
+    };
+    get().commitTimelineEdit((draft) => {
+      draft.clipRegions = closeClipGaps([...draft.clipRegions, { ...nextClip }]);
+      draft.selectedClipId = nextClip.id;
+      draft.selectedZoomId = null;
+      draft.selectedMaskId = null;
+      draft.selectedAudioId = null;
+      draft.selectedCaptionId = null;
+    });
+
+    return { ...nextClip };
+  },
+
+  addAudioAssetAndRegion: (asset, region, extraCues) => {
+    get().commitTimelineEdit((draft) => {
+      draft.assets = [...(draft.assets ?? []), globalThis.structuredClone(asset)];
+      draft.audioRegions.push(globalThis.structuredClone(region));
+      if (extraCues && extraCues.length > 0) {
+        draft.captionCues = [
+          ...draft.captionCues,
+          ...globalThis.structuredClone(extraCues),
+        ].sort((a, b) => a.startMs - b.startMs);
+      }
+      draft.selectedAudioId = region.id;
+      draft.selectedClipId = null;
+      draft.selectedZoomId = null;
+      draft.selectedMaskId = null;
+      draft.selectedCaptionId = null;
+    });
   },
 
   appendCursorSamples: (samples) => {
@@ -453,6 +494,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       if (draft.selectedMaskId && !draft.maskRegions.some((m) => m.id === draft.selectedMaskId)) {
         draft.selectedMaskId = null;
       }
+      if (draft.selectedAudioId && !draft.audioRegions.some((a) => a.id === draft.selectedAudioId)) {
+        draft.selectedAudioId = null;
+      }
       if (draft.selectedCaptionId && !draft.captionCues.some((c) => c.id === draft.selectedCaptionId)) {
         draft.selectedCaptionId = null;
       }
@@ -474,6 +518,18 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       draft.maskRegions = rippleRegions(draft.maskRegions, before, after);
       draft.audioRegions = rippleRegionAnchors(draft.audioRegions, before, after);
       draft.captionCues = rippleCaptionCues(draft.captionCues, before, after);
+      if (draft.selectedZoomId && !draft.zoomRegions.some((z) => z.id === draft.selectedZoomId)) {
+        draft.selectedZoomId = null;
+      }
+      if (draft.selectedMaskId && !draft.maskRegions.some((m) => m.id === draft.selectedMaskId)) {
+        draft.selectedMaskId = null;
+      }
+      if (draft.selectedAudioId && !draft.audioRegions.some((a) => a.id === draft.selectedAudioId)) {
+        draft.selectedAudioId = null;
+      }
+      if (draft.selectedCaptionId && !draft.captionCues.some((c) => c.id === draft.selectedCaptionId)) {
+        draft.selectedCaptionId = null;
+      }
       changed = true;
     });
     return changed;
@@ -507,7 +563,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         if (blocker) {
           draft.selectedZoomId = blocker.id;
           draft.selectedMaskId = null;
-          chosenItem = blocker;
+          draft.selectedClipId = null;
+          draft.selectedAudioId = null;
+          draft.selectedCaptionId = null;
+          chosenItem = { ...blocker, focus: { ...blocker.focus } };
         }
         return;
       }
@@ -552,7 +611,10 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       draft.zoomRegions = [...draft.zoomRegions, item].sort((a, b) => a.startMs - b.startMs);
       draft.selectedZoomId = item.id;
       draft.selectedMaskId = null;
-      chosenItem = item;
+      draft.selectedClipId = null;
+      draft.selectedAudioId = null;
+      draft.selectedCaptionId = null;
+      chosenItem = { ...item, focus: { ...item.focus } };
     });
 
     return (
@@ -561,7 +623,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         startMs: desiredStart,
         endMs: Math.min(maxMs, desiredStart + desiredDur),
         depth: region?.depth ?? 1.8,
-        focus: region?.focus ?? { cx: 0.5, cy: 0.5 },
+        focus: region?.focus ? { ...region.focus } : { cx: 0.5, cy: 0.5 },
         mode: region?.mode ?? "manual",
         focusSpace: region?.focusSpace ?? "source",
       }
@@ -601,6 +663,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         finalStart = existing.startMs;
         finalEnd = existing.endMs;
       }
+      const rechecked = clampSpanAgainstNeighbours(
+        { start: finalStart, end: finalEnd },
+        others,
+        { start: existing.startMs, end: existing.endMs }
+      );
+      finalStart = Math.round(rechecked.start);
+      finalEnd = Math.round(rechecked.end);
     }
     const nextZooms = state.project.timeline.zoomRegions.map((z) =>
       z.id === id
@@ -688,22 +757,30 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       shape: region?.shape ?? "rect",
       intensity: region?.intensity ?? 0.75,
       color: region?.color ?? "#09090b",
-      quad: region?.quad ?? [
-        { x: 0.35, y: 0.35 },
-        { x: 0.65, y: 0.35 },
-        { x: 0.65, y: 0.65 },
-        { x: 0.35, y: 0.65 },
-      ],
+      quad: region?.quad
+        ? (region.quad.map((pt) => ({ x: pt.x, y: pt.y })) as MaskRegion["quad"])
+        : [
+            { x: 0.35, y: 0.35 },
+            { x: 0.65, y: 0.35 },
+            { x: 0.65, y: 0.65 },
+            { x: 0.35, y: 0.65 },
+          ],
     };
 
     get().commitTimelineEdit((draft) => {
-      draft.maskRegions = [...draft.maskRegions, item].sort((a, b) => a.startMs - b.startMs);
+      draft.maskRegions = [...draft.maskRegions, globalThis.structuredClone(item)].sort(
+        (a, b) => a.startMs - b.startMs
+      );
       draft.selectedMaskId = item.id;
       draft.selectedZoomId = null;
       draft.selectedClipId = null;
       draft.selectedAudioId = null;
+      draft.selectedCaptionId = null;
     });
-    return item;
+    return {
+      ...item,
+      quad: item.quad.map((pt) => ({ x: pt.x, y: pt.y })) as MaskRegion["quad"],
+    };
   },
 
   updateMaskRegion: (id, patch, options) => {

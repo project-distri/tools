@@ -89,7 +89,10 @@ export function convertExtensionMasksToMaskRegions(
   rects: CompanionMaskRect[],
   durationMs: number
 ): MaskRegion[] {
-  const safeEnd = Math.max(1000, Math.round(durationMs));
+  const safeEnd =
+    Number.isFinite(durationMs) && durationMs > 0
+      ? Math.max(1000, Math.round(durationMs))
+      : 1000;
   return rects.map((r) => ({
     id: createProjectId("mask"),
     startMs: 0,

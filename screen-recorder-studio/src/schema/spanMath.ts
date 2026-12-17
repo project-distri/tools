@@ -246,9 +246,17 @@ export function rippleRegionAnchors<T extends SpanLike>(
   before: ClipSpanLike[],
   after: ClipSpanLike[]
 ): T[] {
-  return regions.map((region) => {
+  const afterEnd = Math.max(0, ...after.map((c) => c.endMs));
+  const hasBeforeClips = before.length > 0;
+  return regions.flatMap((region) => {
     const startMs = mapClipSequenceTime(region.startMs, before, after);
-    return { ...region, startMs, endMs: startMs + (region.endMs - region.startMs) };
+    if (hasBeforeClips && (afterEnd <= 0 || startMs >= afterEnd)) {
+      return [];
+    }
+    const rawEnd = startMs + (region.endMs - region.startMs);
+    const endMs = afterEnd > 0 ? Math.min(afterEnd, rawEnd) : rawEnd;
+    if (endMs <= startMs) return [];
+    return [{ ...region, startMs, endMs }];
   });
 }
 
@@ -470,17 +478,18 @@ export function trimClipEdgeAndPack<T extends ClipSpanLike>(
     const srcStart = getClipSourceStartMs(clip);
     const srcEnd = clip.sourceEndMs ?? Math.round(srcStart + (clip.endMs - clip.startMs) * spd);
     const srcMin = clip.sourceMinMs ?? 0;
-    const srcMax =
-      clip.sourceMaxMs ?? Math.max(srcEnd, srcStart + (clip.endMs - clip.startMs) * spd);
-    const availableSrc = Math.max(50, srcMax - srcMin);
-    const minSrcSpan = Math.min(availableSrc, Math.max(50, Math.round(minClipDurationMs * spd)));
     const safeTarget = Number.isFinite(nextSourceMs) ? nextSourceMs : side === "left" ? srcStart : srcEnd;
+    // Allow unrestricted right extension when `sourceMaxMs` is unset instead of locking at `srcEnd`.
+    const srcMax = clip.sourceMaxMs ?? Math.max(srcEnd, safeTarget);
+    const availableSrc = Math.max(1, srcMax - srcMin);
+    const minSrcSpan = Math.min(availableSrc, Math.max(1, Math.round(minClipDurationMs * spd)));
+    const minTimelineFloor = Math.min(50, Math.max(1, Math.round(availableSrc / spd)));
 
     if (side === "left") {
       const clampedStart = Math.round(
         Math.max(srcMin, Math.min(srcEnd - minSrcSpan, safeTarget))
       );
-      const nextDur = Math.max(50, Math.round((srcEnd - clampedStart) / spd));
+      const nextDur = Math.max(minTimelineFloor, Math.round((srcEnd - clampedStart) / spd));
       return {
         ...clip,
         sourceStartMs: clampedStart,
@@ -492,7 +501,7 @@ export function trimClipEdgeAndPack<T extends ClipSpanLike>(
     const clampedEnd = Math.round(
       Math.min(srcMax, Math.max(srcStart + minSrcSpan, safeTarget))
     );
-    const nextDur = Math.max(50, Math.round((clampedEnd - srcStart) / spd));
+    const nextDur = Math.max(minTimelineFloor, Math.round((clampedEnd - srcStart) / spd));
     return {
       ...clip,
       sourceStartMs: srcStart,

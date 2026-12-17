@@ -33,6 +33,15 @@ function isModelWeightUrl(url) {
   );
 }
 
+function isCacheableResponse(response) {
+  return Boolean(
+    response &&
+      response.ok &&
+      response.type !== "opaque" &&
+      response.type !== "error"
+  );
+}
+
 async function normalizeCacheableResponse(response) {
   if (!response.redirected) return response;
   const buf = await response.clone().arrayBuffer();
@@ -109,7 +118,7 @@ self.addEventListener("fetch", (event) => {
         if (hit) return hit;
         try {
           const response = await fetch(request);
-          if (response && response.ok) {
+          if (isCacheableResponse(response)) {
             event.waitUntil(cache.put(request, response.clone()));
           }
           return response;
@@ -129,7 +138,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then(async (response) => {
-          if (response && response.ok) {
+          if (isCacheableResponse(response)) {
             const clean = await normalizeCacheableResponse(response);
             event.waitUntil(caches.open(SHELL_CACHE).then((c) => c.put("./index.html", clean.clone())));
             return clean;
@@ -154,7 +163,7 @@ self.addEventListener("fetch", (event) => {
       const cached = await cache.match(request);
       const networkPromise = fetch(request)
         .then(async (response) => {
-          if (response && response.ok) {
+          if (isCacheableResponse(response)) {
             const clean = await normalizeCacheableResponse(response);
             event.waitUntil(cache.put(request, clean.clone()));
             return clean;
@@ -168,6 +177,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("message", (event) => {
+  if (event.origin && event.origin !== self.location.origin) return;
   const type = event.data && event.data.type;
   if (type === "SKIP_WAITING") {
     self.skipWaiting();
@@ -187,8 +197,18 @@ self.addEventListener("message", (event) => {
         for (const req of modelKeys) {
           const res = await modelCache.match(req);
           if (res) {
-            const len = res.headers.get("content-length");
-            if (len) modelBytes += Number(len) || 0;
+            const lenHeader = res.headers.get("content-length");
+            const parsedHeader = lenHeader ? Number(lenHeader) : 0;
+            if (parsedHeader > 0) {
+              modelBytes += parsedHeader;
+            } else {
+              try {
+                const blob = await res.clone().blob();
+                modelBytes += blob.size;
+              } catch {
+                // Ignore unreadable opaque entries
+              }
+            }
           }
         }
         event.ports[0].postMessage({

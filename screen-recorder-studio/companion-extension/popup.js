@@ -29,11 +29,13 @@ async function sendToActiveTab(command) {
       command,
     },
     (resp) => {
+      const runtimeErr = chrome.runtime.lastError;
       if (statusEl) {
         // Restricted URLs (e.g. chrome:// or extension stores) reject content script injection.
-        statusEl.textContent = resp?.ok
-          ? "Overlay active on tab — click Send to Studio when done."
-          : resp?.error || "Cannot inject on browser internal pages.";
+        statusEl.textContent =
+          !runtimeErr && resp?.ok === true
+            ? "Overlay active on tab — click Send to Studio when done."
+            : runtimeErr?.message || resp?.error || "Cannot inject on browser internal pages.";
       }
     }
   );

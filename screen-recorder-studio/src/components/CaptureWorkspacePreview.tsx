@@ -134,6 +134,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
     recorder.phase === "acquiring" ||
     recorder.phase === "countdown" ||
     recorder.phase === "finalizing";
+  const isLocked = isLive || isBusy;
 
   const vuThresholds = [0.08, 0.2, 0.34, 0.5, 0.68, 0.85];
 
@@ -406,7 +407,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                 <button
                   type="button"
                   onClick={toggleSystemAudio}
-                  disabled={isLive}
+                  disabled={isLocked}
                   className="rs-icon-btn disabled:opacity-45"
                   aria-pressed={systemAudioEnabled}
                   title={
@@ -420,7 +421,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                 <button
                   type="button"
                   onClick={toggleCamera}
-                  disabled={isLive}
+                  disabled={isLocked}
                   className="rs-icon-btn disabled:opacity-45"
                   aria-pressed={cameraEnabled}
                   title={cameraEnabled ? "Webcam On" : "Webcam Off"}
@@ -431,7 +432,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                 <button
                   type="button"
                   onClick={cycleCountdownDelay}
-                  disabled={isLive}
+                  disabled={isLocked}
                   className="rs-btn-ghost h-7.5 gap-1 px-2.5 text-xs tabular-nums disabled:opacity-45"
                   title="Pre-roll countdown delay"
                 >
@@ -560,7 +561,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                     label: "Screen Only",
                     active: sourceTarget !== "still" && !cameraEnabled,
                     onClick: () => {
-                      if (isLive) return;
+                      if (isLocked) return;
                       if (sourceTarget === "still") setSourceTarget("screen");
                       if (cameraEnabled) toggleCamera();
                     },
@@ -570,7 +571,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                     label: "Screen + Cam",
                     active: sourceTarget !== "still" && cameraEnabled,
                     onClick: () => {
-                      if (isLive) return;
+                      if (isLocked) return;
                       if (sourceTarget === "still") setSourceTarget("screen");
                       if (!cameraEnabled) toggleCamera();
                     },
@@ -580,14 +581,14 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                     label: "Snapshot",
                     active: sourceTarget === "still",
                     onClick: () => {
-                      if (!isLive) setSourceTarget("still");
+                      if (!isLocked) setSourceTarget("still");
                     },
                   },
                 ].map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    disabled={isLive}
+                    disabled={isLocked}
                     onClick={opt.onClick}
                     className="rounded-xl py-1.5 px-1 text-[10.5px] font-semibold transition disabled:opacity-45"
                     style={{
@@ -609,7 +610,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                   subtitle="Bluetooth sinkId:none safe"
                   checked={systemAudioEnabled}
                   onChange={() => {
-                    if (!isLive) toggleSystemAudio();
+                    if (!isLocked) toggleSystemAudio();
                   }}
                 />
                 <TactileSwitch
@@ -627,7 +628,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                     aria-label="Select microphone device"
                     value={recorder.selectedMicId}
                     onChange={(e) => recorder.setSelectedMicId(e.target.value)}
-                    disabled={isLive}
+                    disabled={isLocked}
                     className="rs-select w-full truncate"
                   >
                     <option value="">System Default Microphone</option>
@@ -642,7 +643,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                   label="Webcam Bubble"
                   checked={cameraEnabled}
                   onChange={() => {
-                    if (!isLive) toggleCamera();
+                    if (!isLocked) toggleCamera();
                   }}
                 />
                 {cameraEnabled && recorder.cameraError && (
@@ -657,7 +658,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                         aria-label="Select camera device"
                         value={recorder.selectedCameraId}
                         onChange={(e) => recorder.setSelectedCameraId(e.target.value)}
-                        disabled={isLive}
+                        disabled={isLocked}
                         className="rs-select w-full truncate"
                       >
                         <option value="">Default Camera</option>
@@ -710,7 +711,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                       </span>
                       <button
                         type="button"
-                        disabled={isLive}
+                        disabled={isLocked}
                         onClick={recorder.clearDirectSaveFile}
                         className="rs-rec-toggle h-6.5 px-2 text-[10.5px]"
                       >
@@ -720,7 +721,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                   ) : (
                     <button
                       type="button"
-                      disabled={isLive}
+                      disabled={isLocked}
                       onClick={() => void recorder.chooseDirectSaveFile()}
                       className="rs-btn-ghost h-7 px-2.5 text-[11px]"
                     >

@@ -201,17 +201,26 @@ class SegmentationPipelineState {
     height: number,
     edgeSoftness: number
   ): Uint8Array {
-    if (!this.refiner || this.refiner.width !== width || this.refiner.height !== height) {
-      this.refiner = new MaskRefiner(width, height);
-      this.previousMask = new Float32Array(width * height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
+      return new Uint8Array(0);
+    }
+    const safeW = Math.floor(width);
+    const safeH = Math.floor(height);
+    if (rgba.length < safeW * safeH * 4) {
+      return new Uint8Array(0);
+    }
+    if (!this.refiner || this.refiner.width !== safeW || this.refiner.height !== safeH) {
+      this.refiner = new MaskRefiner(safeW, safeH);
+      this.previousMask = new Float32Array(safeW * safeH);
     }
 
-    const mask = estimatePortraitSilhouetteMask(rgba, width, height);
+    const mask = estimatePortraitSilhouetteMask(rgba, safeW, safeH);
     const initialized = this.previousMask !== null && this.previousMask.some((v) => v > 0);
     this.refiner.refine(mask, this.previousMask!, rgba, initialized, 28);
     this.previousMask!.set(mask);
 
-    const guided = applyColorGuidedFilter(rgba, mask, width, height, 3, 0.0001, edgeSoftness);
+    const safeSoftness = Number.isFinite(edgeSoftness) ? edgeSoftness : 0.5;
+    const guided = applyColorGuidedFilter(rgba, mask, safeW, safeH, 3, 0.0001, safeSoftness);
     const alphaBytes = new Uint8Array(guided.length);
     for (let i = 0; i < guided.length; i++) {
       alphaBytes[i] = Math.round(guided[i]! * 255);
@@ -244,6 +253,10 @@ if (isDedicatedWorker) {
     };
 
     const msg = event.data;
+    if (!msg || typeof msg !== "object") {
+      post({ type: "error" });
+      return;
+    }
     try {
       if (msg.type === "init") {
         // Avoid downloading unexecuted 462 KB ONNX weights unless a runtime loader (`ort`) or preload is active;
@@ -279,7 +292,14 @@ if (isDedicatedWorker) {
         );
       }
     } catch {
-      post({ type: "error", frameId: msg.type === "process" ? msg.frameId : undefined });
+      post({ type: "error", frameId: msg?.type === "process" ? msg.frameId : undefined });
+    }
+  };
+  self.onmessageerror = () => {
+    try {
+      (self as unknown as { postMessage(m: SegWorkerResponse): void }).postMessage({ type: "error" });
+    } catch {
+      // Ignore postMessage failures when worker is closing
     }
   };
 }

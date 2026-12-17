@@ -12,6 +12,7 @@ import type {
   CaptionCue,
   ClipRegion,
   MaskRegion,
+  StudioMediaAsset,
   StudioNote,
   ZoomRegion,
 } from "../schema/project";
@@ -19,6 +20,7 @@ import type {
 export const MAX_EDITOR_HISTORY_ENTRIES = 3000;
 
 export interface EditorHistorySnapshot {
+  assets?: StudioMediaAsset[];
   clipRegions: ClipRegion[];
   zoomRegions: ZoomRegion[];
   maskRegions: MaskRegion[];
@@ -120,6 +122,13 @@ function captureHistorySnapshot(
 ): EditorHistorySnapshot {
   return {
     ...snapshot,
+    ...(snapshot.assets !== undefined
+      ? {
+          assets: previous.assets
+            ? captureHistoryCollection(snapshot.assets, previous.assets)
+            : globalThis.structuredClone(snapshot.assets),
+        }
+      : {}),
     clipRegions: captureHistoryCollection(snapshot.clipRegions, previous.clipRegions),
     zoomRegions: captureHistoryCollection(snapshot.zoomRegions, previous.zoomRegions),
     maskRegions: captureHistoryCollection(snapshot.maskRegions, previous.maskRegions),

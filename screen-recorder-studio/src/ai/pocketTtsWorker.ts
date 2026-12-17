@@ -11,9 +11,10 @@
  *   and a persistent AudioRegion (`kind: "pocket-tts"`) even completely offline.
  */
 import { createProjectId, type AudioRegion, type CaptionCue, type CaptionWord, type StudioMediaAsset } from "../schema/project";
+import { resolveWorkerModelUrl } from "./captionWorker";
 
 export const POCKET_TTS_CACHE_NAME = "distridash-recorder-models-v1";
-export const POCKET_TTS_WASM_URL = "/tools/screen-recorder-studio/models/pocket-tts-100m.wasm";
+export const POCKET_TTS_WASM_URL = "./models/pocket-tts-100m.wasm";
 export const POCKET_TTS_SAMPLE_RATE = 24000;
 
 export type PocketVoicePreset = "founder-neutral" | "warm-baritone" | "crisp-narrator";
@@ -61,7 +62,8 @@ export interface PocketTtsResult {
   pcmMono: Float32Array;
   sampleRate: number;
   durationMs: number;
-  modelSource: "cached-wasm" | "local-formant-synth";
+  modelSource: "local-formant-synth";
+  hasCachedWeights: boolean;
   wordCues: CaptionCue[];
   buildRegionAndAsset: (
     storageKey: string,
@@ -79,7 +81,7 @@ export async function probeCachedPocketTtsModel(): Promise<boolean> {
   try {
     if (typeof caches === "undefined") return false;
     const cache = await caches.open(POCKET_TTS_CACHE_NAME);
-    const match = await cache.match(POCKET_TTS_WASM_URL);
+    const match = await cache.match(resolveWorkerModelUrl(POCKET_TTS_WASM_URL));
     return Boolean(match);
   } catch {
     return false;
@@ -275,7 +277,8 @@ export async function synthesizePocketTtsVoiceover(
     pcmMono,
     sampleRate,
     durationMs,
-    modelSource: hasCachedWasm ? "cached-wasm" : "local-formant-synth",
+    modelSource: "local-formant-synth",
+    hasCachedWeights: hasCachedWasm,
     wordCues,
     buildRegionAndAsset: (storageKey: string, storageBackend = "memory") => {
       const assetId = createProjectId("asset");

@@ -293,6 +293,15 @@ export function getExportBackpressureProfile(
  * Selects the minimum H.264 High Profile level required by frame resolution so mobile
  * hardware decoders (iOS Safari / QuickTime) never reject over-labelled L5.2/L6.2 streams.
  */
+export function pickMobileSafeAvcLevelByte(width?: number, height?: number): number {
+  const w = typeof width === "number" && width > 0 ? width : 0;
+  const h = typeof height === "number" && height > 0 ? height : 0;
+  if (w === 0 || h === 0) return AVC_LEVEL_MOBILE_SAFE_TARGET;
+  if (w <= MAX_LEVEL_4_2_WIDTH && h <= MAX_LEVEL_4_2_HEIGHT) return 0x2a;
+  if (w <= MAX_LEVEL_5_1_WIDTH && h <= MAX_LEVEL_5_1_HEIGHT) return 0x33;
+  return 0x34;
+}
+
 export function pickMobileSafeAvcCodec(width?: number, height?: number): string {
   const w = typeof width === "number" && width > 0 ? width : 0;
   const h = typeof height === "number" && height > 0 ? height : 0;
@@ -361,16 +370,68 @@ export interface PatchMp4AvcLevelResult {
 }
 
 /**
+ * Patches an `AVCDecoderConfigurationRecord` buffer (`0x01, profile, compat, level, ...`) and any
+ * embedded SPS NALU `level_idc` bytes cleanly. Used directly on WebCodecs `decoderConfig.description`
+ * so even `StreamTarget` disk exports get iOS/4K-safe AVC levels before reaching `mp4-muxer`.
+ */
+export function patchAvcDecoderConfigRecord(
+  record: Uint8Array,
+  options?: { maxAllowedLevel?: number; targetLevel?: number; width?: number; height?: number }
+): PatchMp4AvcLevelResult {
+  if (record.length < 7 || record[0] !== 0x01) {
+    return { patched: false, originalLevel: null };
+  }
+  const safeTarget =
+    options?.targetLevel ??
+    pickMobileSafeAvcLevelByte(options?.width, options?.height);
+  const maxAllowed = Math.max(
+    safeTarget,
+    options?.maxAllowedLevel ?? (safeTarget > AVC_LEVEL_MOBILE_SAFE_TARGET ? safeTarget : AVC_LEVEL_IOS_HARDWARE_CEILING)
+  );
+  const observed = record[3] ?? null;
+  if (observed === null) return { patched: false, originalLevel: null };
+  let patched = false;
+  if (observed > maxAllowed) {
+    record[3] = safeTarget;
+    patched = true;
+  }
+
+  const numSps = (record[5] ?? 0) & 0x1f;
+  let cursor = 6;
+  for (let s = 0; s < numSps && cursor + 2 <= record.length; s++) {
+    const spsLen = ((record[cursor] ?? 0) << 8) | (record[cursor + 1] ?? 0);
+    cursor += 2;
+    if (spsLen < 4 || cursor + spsLen > record.length) break;
+    const spsLevel = record[cursor + 3];
+    if (spsLevel !== undefined && spsLevel > maxAllowed) {
+      record[cursor + 3] = safeTarget;
+      patched = true;
+    }
+    cursor += spsLen;
+  }
+  return { patched, originalLevel: observed };
+}
+
+/**
  * Binary patcher rewriting over-labelled MP4 `avcC` `AVCLevelIndication` and embedded
  * SPS NALU `level_idc` bytes (e.g., Chromium/Hardware WebCodecs stamping `0x34` / `0x3e`
- * on 1080p footage -> `0x2a` Level 4.2) so iOS Safari & QuickTime decode immediately.
+ * on 1080p -> `0x2a` Level 4.2, or 4K -> `0x33` Level 5.1) so iOS Safari & QuickTime decode cleanly.
  */
 export function patchMp4AvcLevel(
   bytes: Uint8Array,
-  options?: { maxAllowedLevel?: number; targetLevel?: number }
+  options?: { maxAllowedLevel?: number; targetLevel?: number; width?: number; height?: number }
 ): PatchMp4AvcLevelResult {
-  const maxAllowed = options?.maxAllowedLevel ?? AVC_LEVEL_IOS_HARDWARE_CEILING;
-  const target = options?.targetLevel ?? AVC_LEVEL_MOBILE_SAFE_TARGET;
+  const probed =
+    options?.width === undefined && options?.height === undefined
+      ? readAvcFromMp4Prefix(bytes)
+      : null;
+  const effW = options?.width ?? probed?.width ?? undefined;
+  const effH = options?.height ?? probed?.height ?? undefined;
+  const target = options?.targetLevel ?? pickMobileSafeAvcLevelByte(effW, effH);
+  const maxAllowed = Math.max(
+    target,
+    options?.maxAllowedLevel ?? (target > AVC_LEVEL_MOBILE_SAFE_TARGET ? target : AVC_LEVEL_IOS_HARDWARE_CEILING)
+  );
 
   let patched = false;
   let firstObservedLevel: number | null = null;
@@ -385,39 +446,15 @@ export function patchMp4AvcLevel(
       continue;
     }
 
-    // ISO/IEC 14496-15 AVCDecoderConfigurationRecord layout:
-    // +0 configurationVersion (0x01), +1 profile_idc, +2 compatibility, +3 AVCLevelIndication.
-    const payloadStart = i + 4;
-    if (bytes[payloadStart] !== 0x01) continue; // configurationVersion === 1
-    const levelOffset = payloadStart + 3;
-    const observed = bytes[levelOffset];
-    if (observed === undefined) continue;
-    if (firstObservedLevel === null) firstObservedLevel = observed;
-    if (observed <= maxAllowed) continue;
-
-    bytes[levelOffset] = target;
-    patched = true;
-
-    // Lower 5 bits of byte +5 store numOfSequenceParameterSets; update each SPS NALU's byte +3 (`level_idc`).
-    const numSpsByte = bytes[payloadStart + 5];
-    if (numSpsByte === undefined) continue;
-    const numSps = numSpsByte & 0x1f;
-    let cursor = payloadStart + 6;
-
-    for (let s = 0; s < numSps && cursor + 2 <= bytes.length; s++) {
-      const hi = bytes[cursor];
-      const lo = bytes[cursor + 1];
-      if (hi === undefined || lo === undefined) break;
-      const spsLen = (hi << 8) | lo;
-      cursor += 2;
-      if (spsLen < 4 || cursor + spsLen > bytes.length) break;
-
-      const spsLevelOffset = cursor + 3;
-      const spsLevel = bytes[spsLevelOffset];
-      if (spsLevel !== undefined && spsLevel > maxAllowed) {
-        bytes[spsLevelOffset] = target;
-      }
-      cursor += spsLen;
+    const res = patchAvcDecoderConfigRecord(bytes.subarray(i + 4), {
+      maxAllowedLevel: maxAllowed,
+      targetLevel: target,
+    });
+    if (firstObservedLevel === null && res.originalLevel !== null) {
+      firstObservedLevel = res.originalLevel;
+    }
+    if (res.patched) {
+      patched = true;
     }
   }
 

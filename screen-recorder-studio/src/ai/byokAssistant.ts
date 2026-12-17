@@ -318,15 +318,16 @@ export function parseLocalByokCommand(
   const ops: ByokTimelineOperation[] = [];
   if (!lower) return ops;
 
+  const safeDur = Math.max(500, Math.round(totalDurationMs));
   const zoomMatch = lower.match(/zoom(?:\s+in)?(?:\s+(\d+(?:\.\d+)?)x?)?(?:.*?(?:at|@)\s*(\d+(?:\.\d+)?)s?)?/);
   if (zoomMatch && lower.includes("zoom")) {
     const depth = zoomMatch[1] ? Math.max(1.2, Math.min(4.5, Number(zoomMatch[1]))) : 2.0;
     const atMs = zoomMatch[2] ? Math.round(Number(zoomMatch[2]) * 1000) : Math.round(playheadMs);
-    const startMs = Math.max(0, atMs);
+    const startMs = Math.max(0, Math.min(Math.max(0, safeDur - 300), atMs));
     ops.push({
       type: "add_zoom",
       startMs,
-      endMs: Math.min(Math.max(startMs + 2400, totalDurationMs), startMs + 2400),
+      endMs: Math.min(safeDur, startMs + 2400),
       depth,
       cx: 0.5,
       cy: 0.5,
@@ -399,6 +400,7 @@ export interface RunByokPromptOptions {
   playheadMs: number;
   totalDurationMs: number;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 }
 
 function buildSystemInstruction(project: StudioProject, totalDurationMs: number): string {
@@ -472,6 +474,7 @@ export async function runByokPrompt(
     const endpoint = options.customEndpointUrl?.trim() || "https://api.anthropic.com/v1/messages";
     const resp = await fetchFn(endpoint, {
       method: "POST",
+      signal: options.signal,
       headers: {
         "Content-Type": "application/json",
         "x-api-key": key,
@@ -498,6 +501,7 @@ export async function runByokPrompt(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const resp = await fetchFn(endpoint, {
       method: "POST",
+      signal: options.signal,
       headers: {
         "Content-Type": "application/json",
         ...(key ? { "x-goog-api-key": key } : {}),
@@ -521,6 +525,7 @@ export async function runByokPrompt(
     options.customEndpointUrl?.trim() || "https://api.openai.com/v1/chat/completions";
   const resp = await fetchFn(endpoint, {
     method: "POST",
+    signal: options.signal,
     headers: {
       "Content-Type": "application/json",
       ...(key ? { Authorization: `Bearer ${key}` } : {}),

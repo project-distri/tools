@@ -62,7 +62,8 @@ export function classifyCacheAsset(
   if (
     MODEL_ASSET_RE.test(url.pathname) ||
     url.pathname.includes("/models/") ||
-    url.hostname.endsWith("huggingface.co")
+    url.hostname === "huggingface.co" ||
+    url.hostname.endsWith(".huggingface.co")
   ) {
     return "model-cache-first";
   }
@@ -176,25 +177,49 @@ export async function requestPersistentStorage(): Promise<boolean> {
   }
 }
 
-/** Registers `./sw.js` in production builds and keeps Vite HMR clean in dev mode. */
+/** Resolves the PWA Service Worker URL & scope accurately even when loaded without a trailing slash. */
+export function resolveStudioSwScriptAndScope(
+  baseHref: string = typeof document !== "undefined" ? document.baseURI : typeof window !== "undefined" ? window.location.href : "https://distridash.com/tools/screen-recorder-studio/"
+): { scriptUrl: string; scopeUrl: string } {
+  try {
+    const parsed = new URL(baseHref);
+    if (!parsed.pathname.endsWith("/") && !/\.[a-z0-9]+$/i.test(parsed.pathname)) {
+      parsed.pathname = `${parsed.pathname}/`;
+    }
+    const baseDir = new URL("./", parsed);
+    return {
+      scriptUrl: new URL("sw.js", baseDir).toString(),
+      scopeUrl: baseDir.toString(),
+    };
+  } catch {
+    return { scriptUrl: "./sw.js", scopeUrl: "./" };
+  }
+}
+
+/** Registers `./sw.js` in production builds and cleans only this tool's scope in dev mode. */
 export async function registerStudioServiceWorker(isDev: boolean): Promise<ServiceWorkerRegistration | null> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     return null;
   }
 
   try {
+    const { scriptUrl, scopeUrl } = resolveStudioSwScriptAndScope();
     if (isDev) {
       const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((r) => r.unregister()));
+      await Promise.all(
+        regs
+          .filter((r) => r.scope === scopeUrl || r.scope.startsWith(scopeUrl))
+          .map((r) => r.unregister())
+      );
       return null;
     }
-    return await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+    return await navigator.serviceWorker.register(scriptUrl, { scope: scopeUrl });
   } catch {
     return null;
   }
 }
 
-/** Sends a typed message to the active Service Worker with timeout safety. */
+/** Sends a typed message to the active Service Worker with timeout safety and port cleanup. */
 async function sendSwRpc<T>(payload: { type: string }, timeoutMs = 1500): Promise<T | null> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
   const controller = navigator.serviceWorker.controller;
@@ -202,10 +227,22 @@ async function sendSwRpc<T>(payload: { type: string }, timeoutMs = 1500): Promis
 
   return new Promise<T | null>((resolve) => {
     const channel = new MessageChannel();
-    const timer = window.setTimeout(() => resolve(null), timeoutMs);
-    channel.port1.onmessage = (event) => {
+    let settled = false;
+    const finish = (value: T | null) => {
+      if (settled) return;
+      settled = true;
       window.clearTimeout(timer);
-      resolve((event.data as T) ?? null);
+      channel.port1.onmessage = null;
+      try {
+        channel.port1.close();
+      } catch {
+        // Ignore already closed port
+      }
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    channel.port1.onmessage = (event) => {
+      finish((event.data as T) ?? null);
     };
     controller.postMessage(payload, [channel.port2]);
   });

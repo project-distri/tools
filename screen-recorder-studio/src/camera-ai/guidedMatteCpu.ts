@@ -49,10 +49,22 @@ export function applyColorGuidedFilter(
   epsilon = GUIDED_EPSILON,
   edgeSoftness = 0.5
 ): Float32Array {
-  const total = width * height;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
+    return new Float32Array(0);
+  }
+  const safeW = Math.floor(width);
+  const safeH = Math.floor(height);
+  const total = safeW * safeH;
+  if (rgba.length < total * 4 || coarseMask.length < total) {
+    return new Float32Array(total);
+  }
+  width = safeW;
+  height = safeH;
   const out = new Float32Array(total);
-  const r = Math.max(1, Math.floor(radius));
-  const softSpan = Math.max(0.15, (MATTE_HIGH - MATTE_LOW) * (0.5 + edgeSoftness));
+  const r = Number.isFinite(radius) ? Math.max(1, Math.floor(radius)) : GUIDED_RADIUS;
+  epsilon = Number.isFinite(epsilon) && epsilon > 0 ? epsilon : GUIDED_EPSILON;
+  const safeSoft = Number.isFinite(edgeSoftness) ? clamp01(edgeSoftness) : 0.5;
+  const softSpan = Math.max(0.15, (MATTE_HIGH - MATTE_LOW) * (0.5 + safeSoft));
   const low = Math.max(0.05, 0.55 - softSpan * 0.5);
   const high = Math.min(0.98, low + softSpan);
 

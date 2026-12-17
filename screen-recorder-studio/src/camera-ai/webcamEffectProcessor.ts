@@ -78,6 +78,9 @@ export class WebcamCutoutProcessor {
       w.onerror = () => {
         this.busy = false;
       };
+      w.onmessageerror = () => {
+        this.busy = false;
+      };
       const modelUrl =
         typeof document !== "undefined" && document.baseURI
           ? new URL("models/selfie_segmentation.onnx", document.baseURI).toString()

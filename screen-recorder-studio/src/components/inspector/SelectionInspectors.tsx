@@ -6,7 +6,7 @@
  * so jump/delete/dismiss actions remain consistent across every region type.
  */
 import { Play, Scissors, Trash2, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { AudioRegion, ClipRegion, MaskRegion } from "../../schema/project";
 import {
   InspectorCard,
@@ -130,18 +130,7 @@ export function ClipSelectionInspector({
         })}
       </div>
 
-      <TactileSlider
-        label="Playback Speed"
-        min={0.25}
-        max={4.0}
-        step={0.05}
-        defaultValue={1}
-        value={clip.speed}
-        formatValue={(v) => `${v.toFixed(2)}x`}
-        onChange={(speed, dragging) => {
-          if (!dragging) onSetSpeed(speed);
-        }}
-      />
+      <PlaybackSpeedSlider speed={clip.speed} onCommitSpeed={onSetSpeed} />
 
       <TactileSwitch
         label="Mute Clip Audio"
@@ -178,6 +167,41 @@ export function ClipSelectionInspector({
         </button>
       </div>
     </InspectorCard>
+  );
+}
+
+/** Live-preview slider preserving responsive thumb travel while deferring heavy clip-ripple commits until pointer release. */
+function PlaybackSpeedSlider({
+  speed,
+  onCommitSpeed,
+}: {
+  speed: number;
+  onCommitSpeed: (speed: number) => void;
+}) {
+  const [draftSpeed, setDraftSpeed] = useState<number | null>(null);
+  useEffect(() => {
+    setDraftSpeed(null);
+  }, [speed]);
+
+  const activeValue = draftSpeed ?? speed;
+  return (
+    <TactileSlider
+      label="Playback Speed"
+      min={0.25}
+      max={4.0}
+      step={0.05}
+      defaultValue={1}
+      value={activeValue}
+      formatValue={(v) => `${v.toFixed(2)}x`}
+      onChange={(next, dragging) => {
+        if (dragging) {
+          setDraftSpeed(next);
+        } else {
+          setDraftSpeed(null);
+          onCommitSpeed(next);
+        }
+      }}
+    />
   );
 }
 

@@ -36,7 +36,13 @@
   const ensureOverlayLoaded = () => {
     if (overlayModule) return Promise.resolve(overlayModule);
     if (!overlayModulePromise) {
-      const overlayUrl = chrome.runtime.getURL("content/overlay.js");
+      let overlayUrl;
+      try {
+        overlayUrl = chrome.runtime.getURL("content/overlay.js");
+      } catch (err) {
+        // Extension context invalidated after reload/update; reject cleanly without hanging.
+        return Promise.reject(err);
+      }
       overlayModulePromise = import(overlayUrl)
         .then(async (mod) => {
           overlayModule = mod;
@@ -53,8 +59,9 @@
     return overlayModulePromise;
   };
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (!message) return false;
+  try {
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if (!message || sender?.id !== chrome.runtime.id) return false;
 
     if (message.target === "companion-overlay") {
       sendResponse({ ok: true });
@@ -94,6 +101,9 @@
 
     return false;
   });
+  } catch {
+    // Extension context invalidated after reload/update
+  }
 
   if (isTrustedStudioOrigin()) {
     document.documentElement.setAttribute(INSTALLED_ATTR, "true");

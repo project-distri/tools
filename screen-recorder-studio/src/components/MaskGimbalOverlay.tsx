@@ -5,7 +5,7 @@
  * footage space using `footagePoint` and `footageAt` (`maskHomography.ts`). Supports moving
  * and dragging individual corner handles cleanly even when the footage is zoomed and 3D-tilted.
  */
-import { useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import {
   footageAt,
   footagePoint,
@@ -34,11 +34,13 @@ type DragState =
       kind: "move";
       startUv: [number, number];
       originQuad: readonly [Point2D, Point2D, Point2D, Point2D];
+      latestQuad: readonly [Point2D, Point2D, Point2D, Point2D];
     }
   | {
       maskId: string;
       kind: "corner";
       cornerIndex: 0 | 1 | 2 | 3;
+      latestQuad: readonly [Point2D, Point2D, Point2D, Point2D];
     };
 
 function isConvexClockwiseQuad(pts: readonly [Point2D, Point2D, Point2D, Point2D]): boolean {
@@ -70,8 +72,33 @@ export function MaskGimbalOverlay({
 }: MaskGimbalOverlayProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const latestUpdateRef = useRef(onUpdateMaskQuad);
+  latestUpdateRef.current = onUpdateMaskQuad;
 
   const visibleMasks = masks.filter((m) => timeMs >= m.startMs && timeMs <= m.endMs);
+
+  // Flush final non-coalesced snapshot if component unmounts or mask leaves playhead range mid-drag.
+  useEffect(() => {
+    const active = dragRef.current;
+    if (!active) return;
+    const stillVisible = visibleMasks.some((m) => m.id === active.maskId);
+    if (!stillVisible) {
+      latestUpdateRef.current(active.maskId, active.latestQuad, false);
+      dragRef.current = null;
+    }
+  }, [visibleMasks]);
+
+  useEffect(
+    () => () => {
+      const active = dragRef.current;
+      if (active) {
+        latestUpdateRef.current(active.maskId, active.latestQuad, false);
+        dragRef.current = null;
+      }
+    },
+    []
+  );
+
   if (visibleMasks.length === 0) return null;
 
   const spanX = Math.max(1e-4, zoomBounds.bottomRight.x - zoomBounds.topLeft.x);
@@ -124,6 +151,7 @@ export function MaskGimbalOverlay({
         x: p.x + dx,
         y: p.y + dy,
       })) as unknown as [Point2D, Point2D, Point2D, Point2D];
+      drag.latestQuad = next;
       onUpdateMaskQuad(mask.id, next, true);
     } else {
       const next = mask.quad.map((p) => ({ ...p })) as [Point2D, Point2D, Point2D, Point2D];
@@ -132,6 +160,7 @@ export function MaskGimbalOverlay({
         y: Math.max(0, Math.min(1, sy)),
       };
       if (isConvexClockwiseQuad(next)) {
+        drag.latestQuad = next;
         onUpdateMaskQuad(mask.id, next, true);
       }
     }
@@ -139,11 +168,10 @@ export function MaskGimbalOverlay({
 
   const handlePointerUp = () => {
     if (!dragRef.current) return;
-    const mask = masks.find((m) => m.id === dragRef.current!.maskId);
-    if (mask) {
-      onUpdateMaskQuad(mask.id, mask.quad, false);
-    }
+    const active = dragRef.current;
     dragRef.current = null;
+    const mask = masks.find((m) => m.id === active.maskId);
+    onUpdateMaskQuad(active.maskId, active.latestQuad ?? mask?.quad ?? [], false);
   };
 
   return (
@@ -182,6 +210,7 @@ export function MaskGimbalOverlay({
                   kind: "move",
                   startUv: clientToSourceUv(e),
                   originQuad: mask.quad,
+                  latestQuad: mask.quad,
                 };
               }}
             />
@@ -203,6 +232,7 @@ export function MaskGimbalOverlay({
                       maskId: mask.id,
                       kind: "corner",
                       cornerIndex: idx as 0 | 1 | 2 | 3,
+                      latestQuad: mask.quad,
                     };
                   }}
                 />

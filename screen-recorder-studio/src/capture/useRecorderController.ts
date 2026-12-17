@@ -33,9 +33,9 @@ import {
   acquireCameraStream,
   acquireDisplayStream,
   acquireMicrophoneStream,
+  createMediaRecorderWithFallback,
   enumerateCaptureDevices,
   getCaptureErrorMessage,
-  getMediaRecorderOptions,
   selectRecordingPipeline,
   type EnumeratedDeviceOption,
 } from "./displayCapture";
@@ -828,9 +828,9 @@ export function useRecorderController() {
         directWritable,
       });
 
-      const primaryRecorder = new MediaRecorder(
+      const primaryRecorder = createMediaRecorderWithFallback(
         primaryStream,
-        getMediaRecorderOptions(pipelineChoice.mimeType, primaryStream)
+        pipelineChoice.mimeType
       );
 
       const primaryPipeline = attachRecorderChunkPipeline({
@@ -852,10 +852,7 @@ export function useRecorderController() {
             entryKey: `${createProjectId("cam")}.${camChoice.fileExtension}`,
             mimeType: camChoice.mimeType,
           });
-          cameraRecorder = new MediaRecorder(
-            camStream,
-            getMediaRecorderOptions(camChoice.mimeType, camStream)
-          );
+          cameraRecorder = createMediaRecorderWithFallback(camStream, camChoice.mimeType);
           cameraPipeline = attachRecorderChunkPipeline({
             recorder: cameraRecorder,
             sink: cameraSink,

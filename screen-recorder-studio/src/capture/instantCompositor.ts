@@ -208,7 +208,7 @@ export function drawCompositedFrame(
     config
   );
 
-  if (cachedBg) {
+  if (cachedBg && (padX > 0 || padY > 0)) {
     ctx.drawImage(cachedBg, 0, 0);
   } else if (padX > 0 || padY > 0) {
     const grad = ctx.createLinearGradient(0, 0, width, height);
@@ -228,6 +228,8 @@ export function drawCompositedFrame(
       ctx.restore();
     }
   } else {
+    // Clear opaque `{ alpha: false }` surface to solid black when padding is zero so shrunk
+    // or aspect-mismatched frames never leave ghost trails from prior frames.
     ctx.clearRect(0, 0, width, height);
   }
 
@@ -347,7 +349,14 @@ export function createInstantCompositor(options: {
 
     const canvas = new OffscreenCanvas(initialW, initialH);
     const ctx = canvas.getContext("2d", { alpha: false });
-    if (ctx) {
+    if (!ctx) {
+      try {
+        generator.stop();
+      } catch {
+        // Ignore already ended generator
+      }
+      void screenProcessor.readable.cancel().catch(() => undefined);
+    } else {
       let latestCameraFrame: VideoFrame | null = null;
       let camReader: ReadableStreamDefaultReader<VideoFrame> | null = null;
       let camPumpToken = 0;
@@ -423,14 +432,24 @@ export function createInstantCompositor(options: {
             backdropCache
           );
 
-          const outFrame = new VideoFrame(canvas, {
-            timestamp: screenFrame.timestamp,
-            ...(screenFrame.duration !== null && screenFrame.duration !== undefined
-              ? { duration: screenFrame.duration }
-              : {}),
-          });
-          screenFrame.close();
-          controller.enqueue(outFrame);
+          let outFrame: VideoFrame | null = null;
+          try {
+            outFrame = new VideoFrame(canvas, {
+              timestamp: screenFrame.timestamp,
+              ...(screenFrame.duration !== null && screenFrame.duration !== undefined
+                ? { duration: screenFrame.duration }
+                : {}),
+            });
+            controller.enqueue(outFrame);
+            outFrame = null;
+          } finally {
+            outFrame?.close();
+            screenFrame.close();
+          }
+        },
+        flush() {
+          latestCameraFrame?.close();
+          latestCameraFrame = null;
         },
       });
 
@@ -554,8 +573,15 @@ export function createInstantCompositor(options: {
     dispose() {
       disposed = true;
       stopTicker();
+      screenVideo.pause();
+      cameraVideo.pause();
       screenVideo.srcObject = null;
       cameraVideo.srcObject = null;
+      try {
+        capturedTrack?.stop();
+      } catch {
+        // Ignore already stopped track
+      }
     },
   };
 }

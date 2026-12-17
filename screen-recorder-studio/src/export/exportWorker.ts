@@ -60,6 +60,7 @@ import {
   getExportBackpressureProfile,
   getWebCodecsKeyFrameInterval,
   installAvcLevelClamp,
+  patchAvcDecoderConfigRecord,
   patchMp4AvcLevel,
   pickMobileSafeAvcCodec,
   probeExportCodecCapabilities,
@@ -689,6 +690,7 @@ export async function exportProjectMedia(
         height: dims.height,
         fps,
         durationMs: totalDurationMs,
+        transparent: project.timeline.appearance.backgroundType === "transparent",
         renderRgbaFrame: async (timeMs) => {
           await renderer.drawAtMs(timeMs);
           return renderer.ctx.getImageData(0, 0, dims.width, dims.height).data;
@@ -811,6 +813,7 @@ export async function exportProjectMedia(
     let encoderError: Error | null = null;
     let packetAddChain: Promise<void> = Promise.resolve();
     let firstChunkMeta: EncodedVideoChunkMetadata | undefined;
+    let avcPatched = false;
 
     const codecString =
       containerFormat === "mp4"
@@ -819,10 +822,36 @@ export async function exportProjectMedia(
 
     const videoEncoder = new VideoEncoder({
       output: (chunk, meta) => {
-        if (!firstChunkMeta && meta) firstChunkMeta = meta;
+        let effectiveMeta = meta;
+        if (containerFormat === "mp4" && meta?.decoderConfig?.description) {
+          const rawDesc = meta.decoderConfig.description;
+          const descBytes =
+            rawDesc instanceof ArrayBuffer
+              ? new Uint8Array(rawDesc.slice(0))
+              : ArrayBuffer.isView(rawDesc)
+                ? new Uint8Array(rawDesc.buffer.slice(rawDesc.byteOffset, rawDesc.byteOffset + rawDesc.byteLength))
+                : null;
+          if (descBytes) {
+            const descPatch = patchAvcDecoderConfigRecord(descBytes, {
+              width: dims.width,
+              height: dims.height,
+            });
+            if (descPatch.patched) {
+              avcPatched = true;
+              effectiveMeta = {
+                ...meta,
+                decoderConfig: {
+                  ...meta.decoderConfig,
+                  description: descBytes,
+                },
+              };
+            }
+          }
+        }
+        if (!firstChunkMeta && effectiveMeta) firstChunkMeta = effectiveMeta;
         const packet = EncodedPacket.fromEncodedChunk(chunk);
         packetAddChain = packetAddChain
-          .then(() => videoSource.add(packet, meta ?? firstChunkMeta))
+          .then(() => videoSource.add(packet, effectiveMeta ?? firstChunkMeta))
           .catch((err) => {
             if (!encoderError) {
               encoderError = err instanceof Error ? err : new Error(String(err));
@@ -971,7 +1000,6 @@ export async function exportProjectMedia(
       }
     }
 
-    let avcPatched = false;
     let blob: Blob | null = null;
     let bytesWritten = totalBytesStreamed;
     const mimeType = containerFormat === "mp4" ? "video/mp4" : "video/webm";
@@ -979,8 +1007,8 @@ export async function exportProjectMedia(
     if (target instanceof BufferTarget && target.buffer) {
       const u8 = new Uint8Array(target.buffer);
       if (containerFormat === "mp4") {
-        const patchRes = patchMp4AvcLevel(u8);
-        avcPatched = patchRes.patched;
+        const patchRes = patchMp4AvcLevel(u8, { width: dims.width, height: dims.height });
+        avcPatched = avcPatched || patchRes.patched;
       }
       bytesWritten = u8.byteLength;
       blob = new Blob([u8], { type: mimeType });

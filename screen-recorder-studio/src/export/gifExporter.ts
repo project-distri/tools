@@ -15,6 +15,8 @@ export interface GifExportOptions {
   fps?: number;
   durationMs: number;
   maxColors?: number;
+  /** Enables 1-bit transparency via `rgba4444` quantization when background is `"transparent"`. */
+  transparent?: boolean;
   /** Async or sync frame callback drawing frame time `timeMs` onto an RGBA pixel array. */
   renderRgbaFrame: (timeMs: number, frameIndex: number) => Promise<Uint8Array | Uint8ClampedArray> | Uint8Array | Uint8ClampedArray;
   onProgress?: (fraction: number, status: string) => void;
@@ -46,11 +48,17 @@ export async function exportAnimatedGif(options: GifExportOptions): Promise<GifE
 
   const encoder = GIFEncoder();
 
-  // Sample up to 6 spread frames first to compute an optimal global color palette
+  // Sample up to 6 spread frames into a tightly bounded reservoir (<= 450k pixels) so 4K/long
+  // exports never spike RAM AND quantize() receives an exact aligned Uint8Array with valid alpha.
   options.onProgress?.(0.05, "Sampling palette colors for GIF...");
   const sampleCount = Math.min(frameCount, 6);
-  const sampleRgba = new Uint8Array(width * height * 4 * sampleCount);
-  let sampleOffset = 0;
+  const maxSamplePixels = 450_000;
+  const pixelsPerFrame = width * height;
+  const totalPixelsAcrossSamples = pixelsPerFrame * sampleCount;
+  const stride = Math.max(1, Math.ceil(totalPixelsAcrossSamples / maxSamplePixels));
+  const collected = new Uint8Array(Math.ceil(totalPixelsAcrossSamples / stride) * 4);
+  let outIdx = 0;
+  let hasAlphaPixels = Boolean(options.transparent);
 
   for (let s = 0; s < sampleCount; s++) {
     if (options.isCancelled?.()) throw new Error("Export cancelled");
@@ -58,42 +66,38 @@ export async function exportAnimatedGif(options: GifExportOptions): Promise<GifE
       sampleCount === 1 ? 0 : Math.round((s / (sampleCount - 1)) * (frameCount - 1));
     const timeMs = (sampleIdx / fps) * 1000;
     const pixels = await options.renderRgbaFrame(timeMs, sampleIdx);
-    const frameBytes = width * height * 4;
-    sampleRgba.set(
-      pixels.length >= frameBytes ? pixels.subarray(0, frameBytes) : pixels,
-      sampleOffset
-    );
-    sampleOffset += frameBytes;
-  }
-
-  // Down-stride large sample buffers slightly when >= 2M pixels so quantize completes in < 100 ms
-  let quantizeInput: Uint8Array = sampleRgba;
-  const maxSamplePixels = 450_000;
-  const totalSamplePixels = sampleRgba.length / 4;
-  if (totalSamplePixels > maxSamplePixels) {
-    const stride = Math.ceil(totalSamplePixels / maxSamplePixels);
-    const reduced = new Uint8Array(Math.floor(totalSamplePixels / stride) * 4);
-    let outIdx = 0;
-    for (let p = 0; p + 3 < sampleRgba.length && outIdx + 3 < reduced.length; p += stride * 4) {
-      reduced[outIdx] = sampleRgba[p] ?? 0;
-      reduced[outIdx + 1] = sampleRgba[p + 1] ?? 0;
-      reduced[outIdx + 2] = sampleRgba[p + 2] ?? 0;
-      reduced[outIdx + 3] = 255;
+    const framePx = Math.min(pixelsPerFrame, Math.floor(pixels.length / 4));
+    for (let p = 0; p < framePx && outIdx + 3 < collected.length; p += stride) {
+      const srcOff = p * 4;
+      const a = pixels[srcOff + 3] ?? 255;
+      if (a < 128) hasAlphaPixels = true;
+      collected[outIdx] = pixels[srcOff] ?? 0;
+      collected[outIdx + 1] = pixels[srcOff + 1] ?? 0;
+      collected[outIdx + 2] = pixels[srcOff + 2] ?? 0;
+      collected[outIdx + 3] = a;
       outIdx += 4;
     }
-    quantizeInput = reduced.subarray(0, outIdx);
   }
 
-  const globalPalette = quantize(quantizeInput, maxColors);
+  // Copy exact active slice so gifenc's internal `new Uint32Array(rgba.buffer)` sees zero trailing garbage.
+  const quantizeInput = outIdx === collected.length ? collected : collected.slice(0, outIdx);
+  const paletteFormat: "rgb565" | "rgba4444" = hasAlphaPixels ? "rgba4444" : "rgb565";
+  const globalPalette = hasAlphaPixels
+    ? quantize(quantizeInput, maxColors, { format: "rgba4444", oneBitAlpha: true })
+    : quantize(quantizeInput, maxColors);
+  const transparentIndex = hasAlphaPixels
+    ? globalPalette.findIndex((c) => (c[3] ?? 255) < 128)
+    : -1;
 
   for (let f = 0; f < frameCount; f++) {
     if (options.isCancelled?.()) throw new Error("Export cancelled");
     const timeMs = Math.min(durationMs - 1, Math.round((f / fps) * 1000));
     const rgba = await options.renderRgbaFrame(timeMs, f);
-    const indexed = applyPalette(rgba, globalPalette);
+    const indexed = applyPalette(rgba, globalPalette, paletteFormat);
     encoder.writeFrame(indexed, width, height, {
       palette: f === 0 ? globalPalette : undefined,
       delay: delayMs,
+      ...(transparentIndex >= 0 ? { transparent: true, transparentIndex } : {}),
       ...(f === 0 ? { repeat: 0 } : {}),
     });
 

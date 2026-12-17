@@ -367,7 +367,7 @@ export function getMediaRecorderOptions(
   mimeType: string,
   stream?: MediaStream
 ): ExtendedMediaRecorderOptions {
-  const track = stream?.getVideoTracks()[0];
+  const track = stream?.getVideoTracks?.()[0];
   const settings = track?.getSettings?.();
   const pixels = (settings?.width ?? 1920) * (settings?.height ?? 1080);
   const fps = settings?.frameRate ?? 30;
@@ -380,6 +380,45 @@ export function getMediaRecorderOptions(
     audioBitsPerSecond: 192_000,
     videoKeyFrameIntervalDuration: KEYFRAME_INTERVAL_MS,
   };
+}
+
+/**
+ * Instantiates `MediaRecorder` with automatic option degradation when the runtime throws
+ * `NotSupportedError` (or any constructor rejection) for experimental fields like
+ * `videoKeyFrameIntervalDuration` or explicit `audioBitsPerSecond`.
+ */
+export function createMediaRecorderWithFallback(
+  stream: MediaStream,
+  mimeType: string,
+  RecorderCtor: new (stream: MediaStream, options?: ExtendedMediaRecorderOptions) => MediaRecorder = MediaRecorder
+): MediaRecorder {
+  const full = getMediaRecorderOptions(mimeType, stream);
+  const candidates: Array<ExtendedMediaRecorderOptions | undefined> = [
+    full,
+    {
+      mimeType: full.mimeType,
+      videoBitsPerSecond: full.videoBitsPerSecond,
+      audioBitsPerSecond: full.audioBitsPerSecond,
+    },
+    {
+      mimeType: full.mimeType,
+      videoBitsPerSecond: full.videoBitsPerSecond,
+    },
+    mimeType ? { mimeType } : undefined,
+    undefined,
+  ];
+
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      return candidate ? new RecorderCtor(stream, candidate) : new RecorderCtor(stream);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Failed to construct MediaRecorder with supported options.");
 }
 
 /** Produces a concise user-facing error message for capture failures. */

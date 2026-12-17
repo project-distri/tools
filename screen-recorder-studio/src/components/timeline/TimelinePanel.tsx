@@ -12,7 +12,6 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from "react";
 import { AudioLines, Captions, ChevronDown, ChevronUp, FileText, ZoomIn, ZoomOut } from "lucide-react";
 import {
@@ -278,6 +277,7 @@ export function TimelinePanel({
   onCycleClipSpeed,
 }: TimelinePanelProps) {
   const tracksContainerRef = useRef<HTMLDivElement>(null);
+  const timelineSurfaceRef = useRef<HTMLDivElement>(null);
   const scrubbingRef = useRef(false);
   const [laneWidthPx, setLaneWidthPx] = useState(800);
   const [peaksByAsset, setPeaksByAsset] = useState<Record<string, AudioPeaksData | null>>({});
@@ -296,22 +296,38 @@ export function TimelinePanel({
     return () => ro.disconnect();
   }, []);
 
-  // Lazily extract 99.5th-percentile waveform peaks off-thread per screen/mixed asset
+  // Lazily extract 99.5th-percentile waveform peaks off-thread and prune deleted/switched assets.
   useEffect(() => {
     let cancelled = false;
+    const validIds = new Set(assets.map((a) => a.id));
+    for (const id of [...requestedPeaksRef.current]) {
+      if (!validIds.has(id)) requestedPeaksRef.current.delete(id);
+    }
+    setPeaksByAsset((prev) => {
+      const staleKeys = Object.keys(prev).filter((id) => !validIds.has(id));
+      if (staleKeys.length === 0) return prev;
+      const next = { ...prev };
+      for (const id of staleKeys) delete next[id];
+      return next;
+    });
+
     for (const asset of assets) {
       if (asset.kind !== "screen" && asset.kind !== "mixed" && asset.kind !== "audio") {
         continue;
       }
       if (requestedPeaksRef.current.has(asset.id)) continue;
       requestedPeaksRef.current.add(asset.id);
-      void resolveProjectMediaBlob(asset).then(async (blob) => {
-        if (cancelled || !blob) return;
-        const peaks = await waveformExtractor.extractFromBlob(asset.id, blob);
-        if (!cancelled) {
-          setPeaksByAsset((prev) => ({ ...prev, [asset.id]: peaks }));
-        }
-      });
+      void resolveProjectMediaBlob(asset)
+        .then(async (blob) => {
+          if (cancelled || !blob) return;
+          const peaks = await waveformExtractor.extractFromBlob(asset.id, blob);
+          if (!cancelled) {
+            setPeaksByAsset((prev) => ({ ...prev, [asset.id]: peaks }));
+          }
+        })
+        .catch(() => {
+          requestedPeaksRef.current.delete(asset.id);
+        });
     }
     return () => {
       cancelled = true;
@@ -394,7 +410,8 @@ export function TimelinePanel({
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
 
-  const handleTimelineWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
+  const wheelHandlerRef = useRef<(e: WheelEvent) => void>(() => {});
+  wheelHandlerRef.current = (e: WheelEvent) => {
     if (e.ctrlKey || e.metaKey) {
       if (!onChangeTimelineZoom) return;
       e.preventDefault();
@@ -418,6 +435,14 @@ export function TimelinePanel({
     }
   };
 
+  useEffect(() => {
+    const el = timelineSurfaceRef.current;
+    if (!el) return undefined;
+    const onWheel = (e: WheelEvent) => wheelHandlerRef.current(e);
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
   const webcamAsset = assets.find((a) => a.kind === "webcam");
 
   return (
@@ -436,7 +461,7 @@ export function TimelinePanel({
       </button>
 
       <div
-        onWheel={handleTimelineWheel}
+        ref={timelineSurfaceRef}
         onPointerMove={handleScrubMove}
         onPointerUp={handleScrubEnd}
         onPointerCancel={handleScrubEnd}
@@ -448,7 +473,6 @@ export function TimelinePanel({
             <div className="w-16 shrink-0" />
             <div
               ref={tracksContainerRef}
-              onPointerMove={handleScrubMove}
               className="relative flex-1"
             >
               {/* Magnetic Snap Vertical Alignment Guide across Tracks */}
@@ -456,7 +480,7 @@ export function TimelinePanel({
                 <div
                   aria-hidden="true"
                   className="pointer-events-none fixed-snap-guide absolute top-0 bottom-0 z-30 border-l border-dashed border-amber-400"
-                  style={{ left: `${snapGuidePct}%`, height: "260px" }}
+                  style={{ left: `${snapGuidePct}%` }}
                 />
               )}
 

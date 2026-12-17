@@ -98,6 +98,11 @@ function toggleDomElementBlur(target) {
     delete target.dataset.distriOrigFilterPriority;
     delete target.dataset.distriOrigUserSelect;
     delete target.dataset.distriOrigUserSelectPriority;
+    const removedMaskId = target.dataset.distriMaskId;
+    if (removedMaskId) {
+      telemetrySession.maskRects = telemetrySession.maskRects.filter((m) => m._maskId !== removedMaskId);
+      delete target.dataset.distriMaskId;
+    }
     setToolbarStatus("Removed DOM blur");
   } else {
     target.dataset.distriOrigFilter = target.style.filter || "";
@@ -111,7 +116,10 @@ function toggleDomElementBlur(target) {
     if (telemetrySession.maskRects.length >= MAX_MASK_RECTS) {
       setToolbarStatus(`Max ${MAX_MASK_RECTS} blur masks reached for this bundle`);
     } else {
+      const maskId = `mask_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      target.dataset.distriMaskId = maskId;
       telemetrySession.maskRects.push({
+        _maskId: maskId,
         x: Math.max(0, Math.min(1, rect.left / vw)),
         y: Math.max(0, Math.min(1, rect.top / vh)),
         w: Math.max(0.02, Math.min(1, rect.width / vw)),
@@ -174,7 +182,7 @@ function renderStrokes() {
     paintStroke(drawCtx, s, opacity);
   }
 
-  if (strokes.length > 0 && currentMode === "draw") {
+  if (strokes.length > 0 && (currentMode === "draw" || autoFade)) {
     drawRaf = requestAnimationFrame(renderStrokes);
   } else {
     drawRaf = null;
@@ -182,10 +190,17 @@ function renderStrokes() {
 }
 
 function syncMode(nextMode) {
+  if (currentMode === "draw" && nextMode !== "draw" && activeStroke) {
+    activeStroke.completedAt = performance.now();
+    activeStroke = null;
+  }
   currentMode = nextMode;
   if (blurHighlightEl) blurHighlightEl.style.display = "none";
   if (drawCanvas) {
     drawCanvas.style.pointerEvents = nextMode === "draw" ? "auto" : "none";
+  }
+  if (!drawRaf && strokes.length > 0) {
+    drawRaf = requestAnimationFrame(renderStrokes);
   }
   shadowRoot?.querySelectorAll("[data-mode-btn]").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-mode-btn") === nextMode);
@@ -294,7 +309,9 @@ function buildOverlayDom() {
     const payload = {
       bundleId,
       cursorSamples: telemetrySession.cursorSamples.slice(-MAX_CURSOR_SAMPLES),
-      maskRects: telemetrySession.maskRects.slice(0, MAX_MASK_RECTS),
+      maskRects: telemetrySession.maskRects
+        .slice(0, MAX_MASK_RECTS)
+        .map(({ x, y, w, h }) => ({ x, y, w, h })),
       sentAt: Date.now(),
     };
     try {

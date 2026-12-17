@@ -109,6 +109,7 @@ export function StudioWorkspacePreview() {
   const selectRegion = useProjectStore((s) => s.selectRegion);
   const setProjectAspectRatio = useProjectStore((s) => s.setAspectRatio);
   const addMediaAsset = useProjectStore((s) => s.addMediaAsset);
+  const addAudioAssetAndRegion = useProjectStore((s) => s.addAudioAssetAndRegion);
   const addZoomRegion = useProjectStore((s) => s.addZoomRegion);
   const updateZoomRegion = useProjectStore((s) => s.updateZoomRegion);
   const deleteZoomRegion = useProjectStore((s) => s.deleteZoomRegion);
@@ -157,6 +158,7 @@ export function StudioWorkspacePreview() {
   const [byokOpen, setByokOpen] = useState(false);
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
   const hoverAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => hoverAbortRef.current?.abort(), []);
   const [backendKind, setBackendKind] = useState<CompositorBackendKind>("webgl2");
   const [webcamEffectStatus, setWebcamEffectStatus] = useState<WebcamEffectStatus>({
     modelCachedOffline: false,
@@ -414,6 +416,7 @@ export function StudioWorkspacePreview() {
       return;
     }
 
+    const expectedProjectId = project.id;
     const abortController = new AbortController();
     hoverAbortRef.current = abortController;
     let hoverHits: number[] = [];
@@ -423,7 +426,7 @@ export function StudioWorkspacePreview() {
       try {
         setHoverProgress(0.02);
         const blob = await resolveProjectMediaBlob(primaryAsset);
-        if (blob && !abortController.signal.aborted) {
+        if (blob && !abortController.signal.aborted && useProjectStore.getState().project.id === expectedProjectId) {
           const durationHintMs = Math.max(primaryAsset.durationMs || 0, totalDurationMs);
           const res = await analyzeMediaBlobHoversWithTargets(
             blob,
@@ -447,7 +450,12 @@ export function StudioWorkspacePreview() {
       }
     }
 
-    if (abortController.signal.aborted) return;
+    if (
+      abortController.signal.aborted ||
+      useProjectStore.getState().project.id !== expectedProjectId
+    ) {
+      return;
+    }
 
     const generated = generateAutoZoomRegions({
       cursorSamples: project.cursorSamples,
@@ -503,11 +511,16 @@ export function StudioWorkspacePreview() {
 
   const handleImportFile = async (file: File | undefined) => {
     if (!file) return;
+    const expectedProjectId = project.id;
     try {
       const { asset } = await importExternalVideoFileToOpfsAsset(file);
+      if (useProjectStore.getState().project.id !== expectedProjectId) return;
       addMediaAsset(asset, { appendClip: true });
-      const saved = await saveProjectToStorage(useProjectStore.getState().project);
-      markSaved(saved.updatedAt);
+      const activeSnapshot = useProjectStore.getState().project;
+      const saved = await saveProjectToStorage(activeSnapshot);
+      if (useProjectStore.getState().project === activeSnapshot) {
+        markSaved(saved.updatedAt);
+      }
       pushToast(`Imported "${file.name}" via OPFS chunk stream.`, "success");
     } catch (err) {
       pushToast(
@@ -518,11 +531,16 @@ export function StudioWorkspacePreview() {
   };
 
   const handleImportWebcamFile = async (file: File) => {
+    const expectedProjectId = project.id;
     try {
       const { asset } = await importExternalVideoFileToOpfsAsset(file);
+      if (useProjectStore.getState().project.id !== expectedProjectId) return;
       addMediaAsset({ ...asset, kind: "webcam" }, { appendClip: false });
-      const saved = await saveProjectToStorage(useProjectStore.getState().project);
-      markSaved(saved.updatedAt);
+      const activeSnapshot = useProjectStore.getState().project;
+      const saved = await saveProjectToStorage(activeSnapshot);
+      if (useProjectStore.getState().project === activeSnapshot) {
+        markSaved(saved.updatedAt);
+      }
       pushToast(`Attached facecam clip "${file.name}".`, "success");
     } catch (err) {
       pushToast(
@@ -725,15 +743,7 @@ export function StudioWorkspacePreview() {
           onSeekPlayhead={(ms) => setPlayheadMs(ms)}
           onPatchAppearance={(patch, coalesce) => patchAppearance(patch, { coalesce })}
           onAddAudioAssetAndRegion={(asset, region, extraCues) => {
-            commitTimelineEdit((draft) => {
-              draft.audioRegions.push(region);
-              if (extraCues && extraCues.length > 0) {
-                draft.captionCues = [...draft.captionCues, ...extraCues].sort(
-                  (a, b) => a.startMs - b.startMs
-                );
-              }
-            });
-            addMediaAsset(asset, { appendClip: false });
+            addAudioAssetAndRegion(asset, region, extraCues);
           }}
           onUpdateAudioRegion={(id, patch, coalesce) =>
             commitTimelineEdit(
@@ -977,10 +987,11 @@ export function StudioWorkspacePreview() {
                 { tMs: t, x: cx, y: cy, type: "down", button: "left", shape: "pointer" },
                 { tMs: t + 110, x: cx, y: cy, type: "up", button: "left", shape: "pointer" },
               ]);
+              if (project.timeline.appearance.cursorMode === "hidden") {
+                patchAppearance({ cursorMode: "on-pointer" });
+              }
               if (cursorSoundPack !== "off") {
                 playInputSoundTrigger(cursorSoundPack, 0.72 * masterVolume, (cx - 0.5) * 1.4, t);
-              } else {
-                patchAppearance({ cursorMode: project.timeline.appearance.cursorMode === "hidden" ? "on-pointer" : project.timeline.appearance.cursorMode });
               }
               setCursorPlacementActive(false);
               pushToast(`Added cursor click waypoint at ${formatMmSs(t)}.`, "success");
