@@ -141,8 +141,25 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
   };
 
   const handleDeleteProject = async (id: string) => {
+    const deletingActive = useProjectStore.getState().project.id === id;
+    if (deletingActive) {
+      // Detach active store synchronously so previews release deleted OPFS handles and autosave won't resurrect.
+      newEmptyProject("Product Launch Demo");
+    }
     await deleteSavedProjectAndCleanup(id);
-    await Promise.all([refreshLibrary(), pwa.refreshStats()]);
+    const [remaining, orphanList] = await Promise.all([
+      listSavedProjectSummaries().catch(() => []),
+      scanOrphanedCrashSpools(),
+    ]);
+    if (deletingActive && remaining.length > 0) {
+      const nextProj = await loadSavedProject(remaining[0]!.id).catch(() => null);
+      if (nextProj) {
+        loadProject(nextProj, { markSaved: true });
+      }
+    }
+    setProjects(remaining);
+    setOrphans(orphanList);
+    await pwa.refreshStats();
     pushToast("Deleted local project and freed media chunks.", "info");
   };
 

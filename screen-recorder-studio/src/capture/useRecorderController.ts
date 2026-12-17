@@ -158,6 +158,14 @@ export function useRecorderController() {
   const previewCamStreamRef = useRef<MediaStream | null>(null);
   const previewMixerRef = useRef<StudioAudioMixer | null>(null);
   const countdownCancelRef = useRef<(() => void) | null>(null);
+  const pipWindowRef = useRef<Window | null>(null);
+  const capturedStillUrlRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+
+  const assignPipWindow = useCallback((win: Window | null) => {
+    pipWindowRef.current = win;
+    setPipWindow(win);
+  }, []);
 
   const refreshDevices = useCallback(async () => {
     const { microphones: mics, cameras: cams } = await enumerateCaptureDevices();
@@ -288,15 +296,59 @@ export function useRecorderController() {
     return () => window.clearInterval(timer);
   }, [phase]);
 
-  // Cleanup everything on unmount
+  // Cleanup everything on unmount (active capture, sinks, countdown, PiP window, ObjectURLs)
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      countdownCancelRef.current?.();
+      const active = sessionRef.current;
+      if (active && !active.finalizing) {
+        active.finalizing = true;
+        try {
+          if (active.primaryRecorder.state !== "inactive") active.primaryRecorder.stop();
+        } catch {
+          // Ignore recorder teardown errors on unmount
+        }
+        try {
+          if (active.cameraRecorder && active.cameraRecorder.state !== "inactive") {
+            active.cameraRecorder.stop();
+          }
+        } catch {
+          // Ignore camera recorder teardown errors on unmount
+        }
+        active.compositor?.dispose();
+        void active.mixer?.dispose().catch(() => undefined);
+        void active.primarySink.abortCleanup().catch(() => undefined);
+        void active.cameraSink?.abortCleanup().catch(() => undefined);
+        stopMediaStreamTracks(active.displayStream);
+        stopMediaStreamTracks(active.micStream);
+        stopMediaStreamTracks(active.cameraStream);
+        sessionRef.current = null;
+      }
+      if (directWritableRef.current) {
+        void directWritableRef.current.writable.abort?.().catch(() => undefined);
+        directWritableRef.current = null;
+      }
+      if (pipWindowRef.current && !pipWindowRef.current.closed) {
+        try {
+          pipWindowRef.current.close();
+        } catch {
+          // Ignore close errors
+        }
+        pipWindowRef.current = null;
+      }
       stopMediaStreamTracks(previewMicStreamRef.current);
+      previewMicStreamRef.current = null;
       stopMediaStreamTracks(previewCamStreamRef.current);
+      previewCamStreamRef.current = null;
       void previewMixerRef.current?.dispose();
-      if (capturedStill?.previewUrl) URL.revokeObjectURL(capturedStill.previewUrl);
+      previewMixerRef.current = null;
+      if (capturedStillUrlRef.current) {
+        URL.revokeObjectURL(capturedStillUrlRef.current);
+        capturedStillUrlRef.current = null;
+      }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const chooseDirectSaveFile = useCallback(async () => {
@@ -358,18 +410,21 @@ export function useRecorderController() {
       setDirectSaveName(null);
 
       // Tear down floating Document PiP HUD automatically once the recording concludes.
-      if (pipWindow && !pipWindow.closed) {
+      const currentPip = pipWindowRef.current ?? pipWindow;
+      if (currentPip && !currentPip.closed) {
         try {
-          pipWindow.close();
+          currentPip.close();
         } catch {
           // Ignore close errors
         }
       }
-      setPipWindow(null);
+      assignPipWindow(null);
       sessionRef.current = null;
 
-      const meta = await probeVideoFileMetadata(primaryOut.blob);
-      const durationMs = Math.max(finalDurationMs, meta.durationMs, 500);
+      const meta = await probeVideoFileMetadata(primaryOut.blob, {
+        fallbackDurationMs: Math.max(500, finalDurationMs),
+      });
+      const durationMs = Math.max(finalDurationMs > 0 ? finalDurationMs : 0, meta.durationMs, 500);
 
       const store = useProjectStore.getState();
       const shellTitle = useShellStore.getState().projectTitle || "Recorded Demo";
@@ -392,7 +447,9 @@ export function useRecorderController() {
       store.addMediaAsset(screenAsset, { appendClip: true });
 
       if (cameraOut) {
-        const camMeta = await probeVideoFileMetadata(cameraOut.blob);
+        const camMeta = await probeVideoFileMetadata(cameraOut.blob, {
+          fallbackDurationMs: Math.max(500, finalDurationMs),
+        });
         const camAsset: StudioMediaAsset = {
           id: createProjectId("asset"),
           name: `webcam-track.${session.primaryExt}`,
@@ -467,14 +524,15 @@ export function useRecorderController() {
     stopMediaStreamTracks(session.cameraStream);
     directWritableRef.current = null;
     setDirectSaveName(null);
-    if (pipWindow && !pipWindow.closed) {
+    const currentPip = pipWindowRef.current ?? pipWindow;
+    if (currentPip && !currentPip.closed) {
       try {
-        pipWindow.close();
+        currentPip.close();
       } catch {
         // Ignore PiP close errors
       }
     }
-    setPipWindow(null);
+    assignPipWindow(null);
     sessionRef.current = null;
     setElapsedMs(0);
     setRecordedBytes(0);
@@ -522,17 +580,18 @@ export function useRecorderController() {
     }
     try {
       const win = await openDocumentPipWindow({
-        onClose: () => setPipWindow(null),
+        onClose: () => assignPipWindow(null),
       });
-      setPipWindow(win);
+      assignPipWindow(win);
     } catch {
       pushToast("Could not open floating PiP window (blocked by popup policy).", "warning");
     }
-  }, [pipWindow, pushToast]);
+  }, [assignPipWindow, pipWindow, pushToast]);
 
   const dismissCapturedStill = useCallback(() => {
     setCapturedStill((prev) => {
       if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      capturedStillUrlRef.current = null;
       return null;
     });
   }, []);
@@ -577,6 +636,8 @@ export function useRecorderController() {
         stopMediaStreamTracks(displayStream);
         const copied = await copyPngBlobToClipboard(still.blob);
         const previewUrl = URL.createObjectURL(still.blob);
+        if (capturedStillUrlRef.current) URL.revokeObjectURL(capturedStillUrlRef.current);
+        capturedStillUrlRef.current = previewUrl;
         setCapturedStill({
           ...still,
           previewUrl,
@@ -605,11 +666,21 @@ export function useRecorderController() {
       });
 
       // 3. Open PiP window while user activation token is still warm if recording & supported
-      if (supportsDocumentPip() && !pipWindow) {
+      if (supportsDocumentPip() && !(pipWindowRef.current ?? pipWindow)) {
         const win = await openDocumentPipWindow({
-          onClose: () => setPipWindow(null),
+          onClose: () => assignPipWindow(null),
         }).catch(() => null);
-        if (win) setPipWindow(win);
+        if (win) {
+          if (!mountedRef.current) {
+            try {
+              win.close();
+            } catch {
+              // Ignore
+            }
+          } else {
+            assignPipWindow(win);
+          }
+        }
       }
 
       // 4. Optional Microphone + Camera acquisition in parallel
@@ -673,6 +744,10 @@ export function useRecorderController() {
           pushToast("Countdown cancelled before recording started.", "info");
           return;
         }
+      }
+
+      if (!mountedRef.current) {
+        throw new Error("Capture aborted because component unmounted.");
       }
 
       // 7. Build Primary Stream (Studio Multi-Track raw screen+audio OR Instant Compositor stream)
@@ -803,8 +878,10 @@ export function useRecorderController() {
       stopMediaStreamTracks(displayStream);
       stopMediaStreamTracks(micStream);
       stopMediaStreamTracks(camStream);
-      setPhase("idle");
-      pushToast(getCaptureErrorMessage(err, sourceTarget), "warning");
+      if (mountedRef.current) {
+        setPhase("idle");
+        pushToast(getCaptureErrorMessage(err, sourceTarget), "warning");
+      }
     }
   }, [
     phase,

@@ -13,6 +13,7 @@ import {
   SEG_MAX_CADENCE_MS,
   SEG_WORKING_HEIGHT,
   SEG_WORKING_WIDTH,
+  SEGMENTATION_MODEL_URL,
   type SegWorkerResponse,
 } from "./segmentationWorker";
 
@@ -53,30 +54,40 @@ export class WebcamCutoutProcessor {
 
   private ensureWorker(): void {
     if (this.worker || typeof Worker === "undefined") return;
-    const w = new Worker(new URL("./segmentationWorker.ts", import.meta.url), {
-      type: "module",
-    });
-    w.onmessage = (event: MessageEvent<SegWorkerResponse>) => {
-      const msg = event.data;
-      if (msg.type === "ready") {
-        this.status = {
-          modelCachedOffline: msg.cachedOffline,
-          cachedBytes: msg.cachedBytes,
-          active: true,
-        };
-        this.onStatusChange?.(this.status);
-      } else if (msg.type === "matte") {
+    try {
+      const w = new Worker(new URL("./segmentationWorker.ts", import.meta.url), {
+        type: "module",
+      });
+      w.onmessage = (event: MessageEvent<SegWorkerResponse>) => {
+        const msg = event.data;
+        if (msg.type === "ready") {
+          this.status = {
+            modelCachedOffline: msg.cachedOffline,
+            cachedBytes: msg.cachedBytes,
+            active: true,
+          };
+          this.onStatusChange?.(this.status);
+        } else if (msg.type === "matte") {
+          this.busy = false;
+          this.latestAlpha = msg.alphaBytes;
+          this.alphaWidth = msg.width;
+          this.alphaHeight = msg.height;
+        } else if (msg.type === "error") {
+          this.busy = false;
+        }
+      };
+      w.onerror = () => {
         this.busy = false;
-        this.latestAlpha = msg.alphaBytes;
-        this.alphaWidth = msg.width;
-        this.alphaHeight = msg.height;
-      }
-    };
-    w.onerror = () => {
+      };
+      const modelUrl =
+        typeof document !== "undefined" && document.baseURI
+          ? new URL("models/selfie_segmentation.onnx", document.baseURI).toString()
+          : SEGMENTATION_MODEL_URL;
+      w.postMessage({ type: "init", modelUrl });
+      this.worker = w;
+    } catch {
       this.busy = false;
-    };
-    w.postMessage({ type: "init" });
-    this.worker = w;
+    }
   }
 
   private teardownWorker(): void {

@@ -66,14 +66,17 @@ export function App() {
   // Restore last active local project & scan for crash recovery spools on mount
   useEffect(() => {
     let cancelled = false;
+    const bootProjectId = useProjectStore.getState().project.id;
     void (async () => {
       const activeId = getActiveProjectIdCookie();
       if (activeId) {
         const saved = await loadSavedProject(activeId).catch(() => null);
-        if (!cancelled && saved) {
+        const latest = useProjectStore.getState();
+        if (!cancelled && saved && !latest.dirty && latest.project.id === bootProjectId) {
           loadProject(saved, { markSaved: true });
         }
       }
+      if (cancelled) return;
       const orphans = await scanOrphanedCrashSpools();
       if (!cancelled && orphans.length > 0) {
         pushToast(
@@ -90,17 +93,36 @@ export function App() {
   // Auto-persist active StudioProject to IndexedDB cleanly on edits
   useEffect(() => {
     if (!dirty) return undefined;
+    const targetSnapshot = project;
     const timer = window.setTimeout(() => {
-      void saveProjectToStorage(project)
+      void saveProjectToStorage(targetSnapshot)
         .then((saved) => {
-          if (useProjectStore.getState().project.id === saved.id) {
+          // Only mark saved if no newer project mutation or switch happened while awaiting IDB.
+          if (useProjectStore.getState().project === targetSnapshot) {
             markSaved(saved.updatedAt);
           }
         })
-        .catch(() => undefined);
+        .catch((err) => {
+          const msg =
+            err instanceof DOMException && err.name === "QuotaExceededError"
+              ? "Auto-save failed: browser storage quota exceeded."
+              : "Auto-save failed — export or free local project storage.";
+          pushToast(msg, "warning");
+        });
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [project, dirty, markSaved]);
+  }, [project, dirty, markSaved, pushToast]);
+
+  // Warn before closing tab with unsaved edits pending debounce flush
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
 
   // Global Undo / Redo shortcuts (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, `Ctrl+Y`)
   useEffect(() => {

@@ -330,14 +330,16 @@ export interface RnnoiseModelHandle {
   processFrame(frame: Float32Array): { denoised: Float32Array; vadProbability: number };
 }
 
-let cachedRnnoiseHandle: RnnoiseModelHandle | null = null;
+let cachedDenoiserSource: "wasm-cached" | "cpu-spectral-fallback" | null = null;
 
 /**
  * Resolves the RNNoise frame denoiser on demand, checking Cache API (`distridash-recorder-models-v1`)
- * before falling back cleanly to a deterministic 480-sample spectral VAD attenuator.
+ * before returning an isolated per-session frame denoiser instance.
  */
 export async function loadRnnoiseDenoiserOnDemand(): Promise<RnnoiseModelHandle> {
-  if (cachedRnnoiseHandle) return cachedRnnoiseHandle;
+  if (cachedDenoiserSource) {
+    return createCpuFrameDenoiser(cachedDenoiserSource);
+  }
 
   // Probe local Cache API first so installed PWAs never hit network if pre-cached.
   try {
@@ -345,17 +347,16 @@ export async function loadRnnoiseDenoiserOnDemand(): Promise<RnnoiseModelHandle>
       const cache = await caches.open(RNNOISE_CACHE_NAME);
       const cachedResp = await cache.match(RNNOISE_WASM_URL);
       if (cachedResp) {
-        // Hook exists for custom compiled rnnoise.wasm when bundled alongside models.
-        cachedRnnoiseHandle = createCpuFrameDenoiser("wasm-cached");
-        return cachedRnnoiseHandle;
+        cachedDenoiserSource = "wasm-cached";
+        return createCpuFrameDenoiser("wasm-cached");
       }
     }
   } catch {
     // Non-browser test environments skip Cache API silently.
   }
 
-  cachedRnnoiseHandle = createCpuFrameDenoiser("cpu-spectral-fallback");
-  return cachedRnnoiseHandle;
+  cachedDenoiserSource = "cpu-spectral-fallback";
+  return createCpuFrameDenoiser("cpu-spectral-fallback");
 }
 
 export function createCpuFrameDenoiser(
@@ -415,12 +416,13 @@ export interface DenoiseResult {
 }
 
 /**
- * Runs 480-sample frame-by-frame noise reduction with `960`-sample lookahead alignment
- * and `0.9` wet mix when `VAD > 0.6`, matching broadcast studio voice isolation behavior.
+ * Runs 480-sample zero-latency frame-by-frame noise reduction with per-channel adaptive
+ * noise floors and synchronized `wetMix` blending (`VAD > 0.6`) so multi-channel audio
+ * stays strictly phase-aligned with video and captions.
  */
 export function denoisePlanarAudioWithFrames(
   channels: Float32Array[],
-  denoiser: RnnoiseModelHandle = createCpuFrameDenoiser(),
+  denoiser?: RnnoiseModelHandle,
   wetMix = RNNOISE_WET_MIX
 ): DenoiseResult {
   const length = channels[0]?.length ?? 0;
@@ -434,57 +436,61 @@ export function denoisePlanarAudioWithFrames(
   }
 
   const safeWet = Math.max(0, Math.min(1, wetMix));
-  const paddedFrames = Math.ceil((length + RNNOISE_DELAY_SAMPLES) / RNNOISE_FRAME_SIZE);
+  const totalFrames = Math.ceil(length / RNNOISE_FRAME_SIZE);
   const out = channels.map(() => new Float32Array(length));
-  const delayRing = channels.map(() => new Float32Array(RNNOISE_DELAY_SAMPLES));
+  const sourceKind = denoiser?.source ?? "cpu-spectral-fallback";
+  // Give each channel an independent noise-floor tracker when no explicit mock denoiser is injected.
+  const perChannelDenoisers = denoiser
+    ? channels.map((_, idx) => (idx === 0 ? denoiser : createCpuFrameDenoiser(sourceKind)))
+    : channels.map(() => createCpuFrameDenoiser(sourceKind));
 
   let speechFrames = 0;
   const vadTimeline: number[] = [];
 
-  for (let frameIdx = 0; frameIdx < paddedFrames; frameIdx++) {
+  for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
     const inStart = frameIdx * RNNOISE_FRAME_SIZE;
-    const outStart = inStart - RNNOISE_DELAY_SAMPLES;
     let anySpeechInFrame = false;
     let maxVad = 0;
 
+    const frameResults: Array<{
+      frameIn: Float32Array;
+      denoised: Float32Array;
+    }> = [];
+
+    // Pass 1: evaluate VAD & denoised buffers across all channels symmetrically
     for (let c = 0; c < channels.length; c++) {
       const src = channels[c]!;
-      const dst = out[c]!;
-      const ring = delayRing[c]!;
-
       const frameIn = new Float32Array(RNNOISE_FRAME_SIZE);
       for (let k = 0; k < RNNOISE_FRAME_SIZE; k++) {
         const sIdx = inStart + k;
         frameIn[k] = sIdx < src.length ? (src[sIdx] ?? 0) : 0;
       }
 
-      const { denoised, vadProbability } = denoiser.processFrame(frameIn);
+      const { denoised, vadProbability } = perChannelDenoisers[c]!.processFrame(frameIn);
       if (vadProbability > maxVad) maxVad = vadProbability;
       if (vadProbability > RNNOISE_VAD_SPEECH_THRESHOLD) {
         anySpeechInFrame = true;
       }
+      frameResults.push({ frameIn, denoised });
+    }
 
-      const ringSlotOffset = (frameIdx % 2) * RNNOISE_FRAME_SIZE;
+    // Pass 2: phase-aligned wet/dry blend (identical frame index avoids comb-filter echo & 20ms drift)
+    for (let c = 0; c < channels.length; c++) {
+      const dst = out[c]!;
+      const { frameIn, denoised } = frameResults[c]!;
       for (let k = 0; k < RNNOISE_FRAME_SIZE; k++) {
-        const dryDelayed = ring[ringSlotOffset + k] ?? 0;
+        const outIdx = inStart + k;
+        if (outIdx >= length) break;
         const wetSample = denoised[k] ?? 0;
-        const blended =
-          anySpeechInFrame || vadProbability > RNNOISE_VAD_SPEECH_THRESHOLD
-            ? wetSample * safeWet + dryDelayed * (1 - safeWet)
-            : wetSample;
-
-        const outIdx = outStart + k;
-        if (outIdx >= 0 && outIdx < length) {
-          dst[outIdx] = blended;
-        }
-        ring[ringSlotOffset + k] = frameIn[k] ?? 0;
+        const drySample = frameIn[k] ?? 0;
+        dst[outIdx] = anySpeechInFrame
+          ? wetSample * safeWet + drySample * (1 - safeWet)
+          : wetSample;
       }
     }
 
-    if (outStart >= -RNNOISE_FRAME_SIZE && outStart < length) {
-      vadTimeline.push(maxVad);
-      if (anySpeechInFrame) speechFrames++;
-    }
+    vadTimeline.push(maxVad);
+    if (anySpeechInFrame) speechFrames++;
   }
 
   return {

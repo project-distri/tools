@@ -486,7 +486,7 @@ export function StageCompositorView({
     });
 
     const onVisibility = () => {
-      loop.setState(playing, document.hidden);
+      loop.setState(latestPropsRef.current.playing, document.hidden);
     };
     document.addEventListener("visibilitychange", onVisibility);
 

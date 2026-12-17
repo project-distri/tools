@@ -31,12 +31,16 @@ export class WsolaTimeStretcher {
 
   private buf: Float32Array[];
   private mono: Float32Array;
+  private bufLen = 0;
+  private bufReadOffset = 0;
   private bufStart = 0;
   private nextAnalysis = 0;
   private frame = 0;
 
   private out: Float32Array[];
   private winSum: Float32Array;
+  private outReadOffset = 0;
+  private outWrittenEnd = 0;
   private outStart = 0;
   private placedAny = false;
   private flushed = false;
@@ -106,26 +110,41 @@ export class WsolaTimeStretcher {
       return planarInput.map((ch) => new Float32Array(ch));
     }
 
+    this.ensureInputCapacity(len);
     for (let c = 0; c < this.channels; c++) {
       const ch = planarInput[c];
       if (!ch || ch.length !== len) {
         throw new Error("All planar channels in a block must share identical sample counts");
       }
-      this.buf[c] = concatFloat32(this.buf[c]!, ch);
+      this.buf[c]!.set(ch, this.bufLen);
     }
 
-    const monoChunk = new Float32Array(len);
     const invCh = 1 / this.channels;
     for (let i = 0; i < len; i++) {
       let sum = 0;
       for (let c = 0; c < this.channels; c++) {
         sum += planarInput[c]![i] ?? 0;
       }
-      monoChunk[i] = sum * invCh;
+      this.mono[this.bufLen + i] = sum * invCh;
     }
-    this.mono = concatFloat32(this.mono, monoChunk);
+    this.bufLen += len;
 
     return this.drain(false);
+  }
+
+  private ensureInputCapacity(extra: number): void {
+    const needed = this.bufLen + extra;
+    const cap = this.mono.length;
+    if (needed <= cap) return;
+    const nextCap = Math.max(needed, cap * 2, this.N * 8, 8192);
+    for (let c = 0; c < this.channels; c++) {
+      const next = new Float32Array(nextCap);
+      if (this.bufLen > 0) next.set(this.buf[c]!.subarray(0, this.bufLen), 0);
+      this.buf[c] = next;
+    }
+    const nextMono = new Float32Array(nextCap);
+    if (this.bufLen > 0) nextMono.set(this.mono.subarray(0, this.bufLen), 0);
+    this.mono = nextMono;
   }
 
   /**
@@ -142,14 +161,15 @@ export class WsolaTimeStretcher {
     return this.drain(true);
   }
 
+  private get bufAvail(): number {
+    return this.bufLen - this.bufReadOffset;
+  }
+
   private drain(final: boolean): Float32Array[] {
-    const emitted: Float32Array[] = Array.from(
-      { length: this.channels },
-      () => new Float32Array(0)
-    );
-    const bufEnd = this.bufStart + this.mono.length;
+    const chunkLists: Float32Array[][] = Array.from({ length: this.channels }, () => []);
 
     while (true) {
+      const bufEnd = this.bufStart + this.bufAvail;
       const pos = this.nextAnalysis;
       if (!final) {
         if (pos + this.W + this.N + this.Hs * this.tempo > bufEnd) break;
@@ -168,7 +188,7 @@ export class WsolaTimeStretcher {
 
       const readyEnd = this.frame * this.Hs - (this.N - this.Hs);
       if (readyEnd > this.outStart) {
-        this.collect(readyEnd, emitted);
+        this.collect(readyEnd, chunkLists);
       }
 
       const safeKeep = Math.min(refStart, nominalNext - this.W) - 1;
@@ -178,29 +198,29 @@ export class WsolaTimeStretcher {
     }
 
     if (final) {
-      this.collectAll(emitted);
+      this.collectAll(chunkLists);
     }
 
-    return emitted;
+    return chunkLists.map(joinFloat32Chunks);
   }
 
   private sampleAt(channel: number, absIndex: number): number {
-    const idx = absIndex - this.bufStart;
-    const ch = this.buf[channel]!;
-    if (idx < 0 || idx >= ch.length) return 0;
-    return ch[idx] ?? 0;
+    const rel = absIndex - this.bufStart;
+    if (rel < 0 || rel >= this.bufAvail) return 0;
+    return this.buf[channel]![this.bufReadOffset + rel] ?? 0;
   }
 
   private monoAt(absIndex: number): number {
-    const idx = absIndex - this.bufStart;
-    if (idx < 0 || idx >= this.mono.length) return 0;
-    return this.mono[idx] ?? 0;
+    const rel = absIndex - this.bufStart;
+    if (rel < 0 || rel >= this.bufAvail) return 0;
+    return this.mono[this.bufReadOffset + rel] ?? 0;
   }
 
   private placeGrain(pos: number): void {
     const outAbs = this.frame * this.Hs;
     this.ensureOut(outAbs + this.N);
-    const base = outAbs - this.outStart;
+    const base = this.outReadOffset + (outAbs - this.outStart);
+    this.outWrittenEnd = Math.max(this.outWrittenEnd, base + this.N);
 
     for (let c = 0; c < this.channels; c++) {
       const dst = this.out[c]!;
@@ -215,7 +235,7 @@ export class WsolaTimeStretcher {
   }
 
   private findBestDelta(refStart: number, target: number): number {
-    const bufEnd = this.bufStart + this.mono.length;
+    const bufEnd = this.bufStart + this.bufAvail;
     if (refStart + this.N > bufEnd) return 0;
 
     let refEnergy = 0;
@@ -249,61 +269,90 @@ export class WsolaTimeStretcher {
   }
 
   private ensureOut(absEnd: number): void {
-    const needed = absEnd - this.outStart;
+    const needed = this.outReadOffset + (absEnd - this.outStart);
     const firstLen = this.out[0]?.length ?? 0;
     if (needed <= firstLen) return;
 
     const nextLen = Math.max(needed, firstLen * 2, this.N * 4);
     for (let c = 0; c < this.channels; c++) {
       const grown = new Float32Array(nextLen);
-      grown.set(this.out[c]!, 0);
+      if (this.outWrittenEnd > 0) grown.set(this.out[c]!.subarray(0, this.outWrittenEnd), 0);
       this.out[c] = grown;
     }
     const grownWin = new Float32Array(nextLen);
-    grownWin.set(this.winSum, 0);
+    if (this.outWrittenEnd > 0) grownWin.set(this.winSum.subarray(0, this.outWrittenEnd), 0);
     this.winSum = grownWin;
   }
 
-  private collect(absEnd: number, emitted: Float32Array[]): void {
+  private collect(absEnd: number, emitted: Float32Array[][]): void {
     const count = absEnd - this.outStart;
     if (count <= 0) return;
 
+    const r0 = this.outReadOffset;
     for (let c = 0; c < this.channels; c++) {
-      const chunk = this.out[c]!.slice(0, count);
+      const src = this.out[c]!;
+      const chunk = new Float32Array(count);
       for (let i = 0; i < count; i++) {
-        const w = this.winSum[i] ?? 0;
-        if (w > 1e-6) chunk[i] = (chunk[i] ?? 0) / w;
+        const w = this.winSum[r0 + i] ?? 0;
+        const val = src[r0 + i] ?? 0;
+        chunk[i] = w > 1e-6 ? val / w : val;
       }
-      emitted[c] = concatFloat32(emitted[c]!, chunk);
-      this.out[c] = this.out[c]!.slice(count);
+      emitted[c]!.push(chunk);
     }
-    this.winSum = this.winSum.slice(count);
+    this.outReadOffset += count;
     this.outStart = absEnd;
+
+    // Compact consumed prefix only once >= 65536 samples accumulate so collection stays amortized O(N).
+    if (this.outReadOffset >= 65536) {
+      const activeEnd = Math.max(this.outReadOffset, this.outWrittenEnd);
+      const rem = activeEnd - this.outReadOffset;
+      for (let c = 0; c < this.channels; c++) {
+        const arr = this.out[c]!;
+        if (rem > 0) arr.copyWithin(0, this.outReadOffset, activeEnd);
+        arr.fill(0, rem, activeEnd);
+      }
+      if (rem > 0) this.winSum.copyWithin(0, this.outReadOffset, activeEnd);
+      this.winSum.fill(0, rem, activeEnd);
+      this.outReadOffset = 0;
+      this.outWrittenEnd = rem;
+    }
   }
 
-  private collectAll(emitted: Float32Array[]): void {
+  private collectAll(emitted: Float32Array[][]): void {
     if (!this.placedAny) return;
     const end = (this.frame - 1) * this.Hs + this.N;
     this.collect(end, emitted);
   }
 
   private discardBelow(absIndex: number): void {
-    const drop = absIndex - this.bufStart;
+    const drop = Math.min(absIndex - this.bufStart, this.bufAvail);
     if (drop <= 0) return;
-    for (let c = 0; c < this.channels; c++) {
-      this.buf[c] = this.buf[c]!.slice(drop);
+    this.bufReadOffset += drop;
+    this.bufStart += drop;
+
+    if (this.bufReadOffset >= 65536) {
+      const rem = this.bufAvail;
+      for (let c = 0; c < this.channels; c++) {
+        if (rem > 0) this.buf[c]!.copyWithin(0, this.bufReadOffset, this.bufLen);
+      }
+      if (rem > 0) this.mono.copyWithin(0, this.bufReadOffset, this.bufLen);
+      this.bufLen = rem;
+      this.bufReadOffset = 0;
     }
-    this.mono = this.mono.slice(drop);
-    this.bufStart = absIndex;
   }
 }
 
-function concatFloat32(a: Float32Array, b: Float32Array): Float32Array {
-  if (a.length === 0) return b;
-  if (b.length === 0) return a;
-  const out = new Float32Array(a.length + b.length);
-  out.set(a, 0);
-  out.set(b, a.length);
+function joinFloat32Chunks(chunks: Float32Array[]): Float32Array {
+  if (chunks.length === 0) return new Float32Array(0);
+  if (chunks.length === 1) return chunks[0]!;
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Float32Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
   return out;
 }
 
@@ -331,5 +380,5 @@ export function stretchPlanarAudio(
   );
   const head = stretcher.process(channels);
   const tail = stretcher.flush();
-  return head.map((h, idx) => concatFloat32(h, tail[idx] ?? new Float32Array(0)));
+  return head.map((h, idx) => joinFloat32Chunks([h, tail[idx] ?? new Float32Array(0)]));
 }

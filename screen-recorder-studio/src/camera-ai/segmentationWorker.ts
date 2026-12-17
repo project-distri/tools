@@ -18,7 +18,7 @@ export const MODEL_CACHE_NAME = "distridash-recorder-models-v1";
 export const SEGMENTATION_MODEL_URL = "./models/selfie_segmentation.onnx";
 
 export type SegWorkerRequest =
-  | { type: "init"; modelUrl?: string }
+  | { type: "init"; modelUrl?: string; preloadModel?: boolean }
   | {
       type: "process";
       frameId: number;
@@ -37,7 +37,8 @@ export type SegWorkerResponse =
       width: number;
       height: number;
       alphaBytes: Uint8Array;
-    };
+    }
+  | { type: "error"; frameId?: number };
 
 /**
  * Estimates a coarse normalized foreground portrait mask `[0..1]` using spatial head/shoulders
@@ -110,30 +111,73 @@ export function estimatePortraitSilhouetteMask(
   return out;
 }
 
-/** Ensures `./models/selfie_segmentation.onnx` is stored in the dedicated PWA model Cache API. */
+/** Resolves `./models/selfie_segmentation.onnx` accurately even inside bundled `assets/` workers. */
+export function resolveSegmentationModelUrl(modelUrl = SEGMENTATION_MODEL_URL): string {
+  if (/^https?:\/\//i.test(modelUrl)) return modelUrl;
+  if (typeof self !== "undefined" && typeof self.location?.href === "string") {
+    const cleanRel = modelUrl.replace(/^\.\//, "");
+    try {
+      const base = self.location.href;
+      // Bundled module workers execute under `<root>/assets/segmentationWorker-*.js`.
+      const adjustedRel = /\/assets\/[^/]*$/i.test(base) ? `../${cleanRel}` : cleanRel;
+      return new URL(adjustedRel, base).toString();
+    } catch {
+      return modelUrl;
+    }
+  }
+  return modelUrl;
+}
+
+function isBinaryOnnxPayload(res: Response, bytes: ArrayBuffer): boolean {
+  const ct = res.headers?.get?.("content-type")?.toLowerCase() ?? "";
+  if (ct.includes("text/html") || ct.includes("application/xhtml+xml")) return false;
+  if (bytes.byteLength < 1024) return false;
+  const view = new Uint8Array(bytes, 0, Math.min(32, bytes.byteLength));
+  for (let i = 0; i < view.length; i++) {
+    const b = view[i]!;
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
+    // Reject HTML SPA fallback documents starting with `<`.
+    return b !== 0x3c;
+  }
+  return false;
+}
+
+/**
+ * Ensures validated binary `selfie_segmentation.onnx` weights are stored in the dedicated
+ * PWA model Cache API, rejecting HTML SPA fallback responses cleanly.
+ */
 export async function cacheSegmentationModelOnDemand(
   modelUrl = SEGMENTATION_MODEL_URL
 ): Promise<{ cachedBytes: number; cachedOffline: boolean }> {
+  const resolvedUrl = resolveSegmentationModelUrl(modelUrl);
   try {
     if (typeof caches !== "undefined") {
       const cache = await caches.open(MODEL_CACHE_NAME);
-      let match = await cache.match(modelUrl);
-      if (!match && typeof fetch === "function") {
-        const res = await fetch(modelUrl);
+      const match = await cache.match(resolvedUrl);
+      if (match) {
+        const cachedBuf = await match.clone().arrayBuffer();
+        if (isBinaryOnnxPayload(match, cachedBuf)) {
+          return { cachedBytes: cachedBuf.byteLength, cachedOffline: true };
+        }
+        await cache.delete(resolvedUrl);
+      }
+      if (typeof fetch === "function") {
+        const res = await fetch(resolvedUrl);
         if (res.ok) {
-          await cache.put(modelUrl, res.clone());
-          match = res;
+          const buf = await res.clone().arrayBuffer();
+          if (isBinaryOnnxPayload(res, buf)) {
+            await cache.put(resolvedUrl, res);
+            return { cachedBytes: buf.byteLength, cachedOffline: true };
+          }
         }
       }
-      if (match) {
-        const buf = await match.arrayBuffer();
-        return { cachedBytes: buf.byteLength, cachedOffline: true };
-      }
     } else if (typeof fetch === "function") {
-      const res = await fetch(modelUrl);
+      const res = await fetch(resolvedUrl);
       if (res.ok) {
         const buf = await res.arrayBuffer();
-        return { cachedBytes: buf.byteLength, cachedOffline: false };
+        if (isBinaryOnnxPayload(res, buf)) {
+          return { cachedBytes: buf.byteLength, cachedOffline: false };
+        }
       }
     }
   } catch {
@@ -200,32 +244,42 @@ if (isDedicatedWorker) {
     };
 
     const msg = event.data;
-    if (msg.type === "init") {
-      const info = await cacheSegmentationModelOnDemand(msg.modelUrl);
-      post({ type: "ready", ...info });
-      return;
-    }
-    if (msg.type === "reset") {
-      workerPipeline.reset();
-      return;
-    }
-    if (msg.type === "process") {
-      const alphaBytes = workerPipeline.run(
-        msg.rgba,
-        msg.width,
-        msg.height,
-        msg.edgeSoftness
-      );
-      post(
-        {
-          type: "matte",
-          frameId: msg.frameId,
-          width: msg.width,
-          height: msg.height,
-          alphaBytes,
-        },
-        [alphaBytes.buffer]
-      );
+    try {
+      if (msg.type === "init") {
+        // Avoid downloading unexecuted 462 KB ONNX weights unless a runtime loader (`ort`) or preload is active;
+        // built-in CPU segmentation runs zero-dependency portrait silhouette + guided filter matting.
+        const hasOnnxRuntime = Boolean((globalThis as { ort?: unknown }).ort);
+        const info =
+          msg.preloadModel || hasOnnxRuntime
+            ? await cacheSegmentationModelOnDemand(msg.modelUrl)
+            : { cachedBytes: 0, cachedOffline: false };
+        post({ type: "ready", ...info });
+        return;
+      }
+      if (msg.type === "reset") {
+        workerPipeline.reset();
+        return;
+      }
+      if (msg.type === "process") {
+        const alphaBytes = workerPipeline.run(
+          msg.rgba,
+          msg.width,
+          msg.height,
+          msg.edgeSoftness
+        );
+        post(
+          {
+            type: "matte",
+            frameId: msg.frameId,
+            width: msg.width,
+            height: msg.height,
+            alphaBytes,
+          },
+          [alphaBytes.buffer]
+        );
+      }
+    } catch {
+      post({ type: "error", frameId: msg.type === "process" ? msg.frameId : undefined });
     }
   };
 }

@@ -190,6 +190,14 @@ export function getActiveProjectIdCookie(): string | null {
   }
 }
 
+export function clearActiveProjectIdCookie(): void {
+  try {
+    localStorage.removeItem(LAST_ACTIVE_PROJECT_KEY);
+  } catch {
+    // Ignore storage block
+  }
+}
+
 export async function saveProjectToStorage(
   project: StudioProject,
   backend: ProjectPersistenceBackend = defaultBackend
@@ -223,8 +231,15 @@ export async function deleteSavedProjectAndCleanup(
 ): Promise<void> {
   const existing = await backend.getProject(id);
   await backend.deleteProject(id);
+  const remaining = await backend.listProjects();
+  if (getActiveProjectIdCookie() === id) {
+    if (remaining.length > 0) {
+      setActiveProjectIdCookie(remaining[0]!.id);
+    } else {
+      clearActiveProjectIdCookie();
+    }
+  }
   if (existing) {
-    const remaining = await backend.listProjects();
     const stillUsedKeys = new Set<string>();
     for (const p of remaining) {
       for (const a of p.assets) {
@@ -282,43 +297,88 @@ export async function storeAuxiliaryMediaBlob(
   return "memory";
 }
 
-/** Probe basic HTML5 video metadata safely when running in a browser context. */
+/**
+ * Probes HTML5 `<video>` metadata safely in browser contexts, including Chromium's
+ * unindexed MediaRecorder WebM `duration === Infinity` streams via bounded EOF seek.
+ */
 export async function probeVideoFileMetadata(
-  blob: Blob
+  blob: Blob,
+  options?: { fallbackDurationMs?: number }
 ): Promise<{ durationMs: number; width: number; height: number }> {
+  const fallbackMs =
+    options?.fallbackDurationMs && Number.isFinite(options.fallbackDurationMs) && options.fallbackDurationMs > 0
+      ? Math.round(options.fallbackDurationMs)
+      : 10_000;
   if (typeof document === "undefined" || typeof URL === "undefined") {
-    return { durationMs: 10_000, width: 1920, height: 1080 };
+    return { durationMs: fallbackMs, width: 1920, height: 1080 };
   }
   return new Promise((resolve) => {
     const video = document.createElement("video");
     video.preload = "metadata";
     video.muted = true;
     const objectUrl = URL.createObjectURL(blob);
+    let settled = false;
+    let timer = 0;
+
     const finish = (meta: { durationMs: number; width: number; height: number }) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      video.onloadedmetadata = null;
+      video.ondurationchange = null;
+      video.ontimeupdate = null;
+      video.onseeked = null;
+      video.onerror = null;
       URL.revokeObjectURL(objectUrl);
       video.removeAttribute("src");
       video.load();
       resolve(meta);
     };
-    const timer = window.setTimeout(
-      () => finish({ durationMs: 10_000, width: 1920, height: 1080 }),
-      2500
-    );
+
+    const readDims = () => ({
+      width: video.videoWidth || 1920,
+      height: video.videoHeight || 1080,
+    });
+
+    timer = window.setTimeout(() => finish({ durationMs: fallbackMs, ...readDims() }), 3000);
+
     video.onloadedmetadata = () => {
-      window.clearTimeout(timer);
-      const durationMs =
-        Number.isFinite(video.duration) && video.duration > 0
-          ? Math.round(video.duration * 1000)
-          : 10_000;
-      finish({
-        durationMs,
-        width: video.videoWidth || 1920,
-        height: video.videoHeight || 1080,
-      });
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        finish({
+          durationMs: Math.round(video.duration * 1000),
+          ...readDims(),
+        });
+        return;
+      }
+      // Chromium MediaRecorder WebM streams often report `Infinity` until sought past EOF.
+      const resolveAfterEofSeek = () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          const durationMs = Math.round(video.duration * 1000);
+          try {
+            video.currentTime = 0;
+          } catch {
+            // Ignore rewind errors on stripped headers
+          }
+          finish({ durationMs, ...readDims() });
+        }
+      };
+      video.ondurationchange = resolveAfterEofSeek;
+      video.ontimeupdate = resolveAfterEofSeek;
+      video.onseeked = () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          resolveAfterEofSeek();
+        } else {
+          finish({ durationMs: fallbackMs, ...readDims() });
+        }
+      };
+      try {
+        video.currentTime = 1e6;
+      } catch {
+        finish({ durationMs: fallbackMs, ...readDims() });
+      }
     };
     video.onerror = () => {
-      window.clearTimeout(timer);
-      finish({ durationMs: 10_000, width: 1920, height: 1080 });
+      finish({ durationMs: fallbackMs, width: 1920, height: 1080 });
     };
     video.src = objectUrl;
   });

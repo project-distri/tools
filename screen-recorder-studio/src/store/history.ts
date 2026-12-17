@@ -37,6 +37,8 @@ export interface EditorHistoryStack {
   past: EditorHistorySnapshot[];
   current: EditorHistorySnapshot | null;
   future: EditorHistorySnapshot[];
+  /** True between the first `coalesce: true` frame of a continuous drag and its release/end. */
+  isCoalescing: boolean;
 }
 
 export type EditorHistoryRecordResult = "initialized" | "applied" | "recorded" | "unchanged";
@@ -46,6 +48,7 @@ export function createEditorHistoryStack(): EditorHistoryStack {
     past: [],
     current: null,
     future: [],
+    isCoalescing: false,
   };
 }
 
@@ -53,6 +56,7 @@ export function resetEditorHistoryStack(stack: EditorHistoryStack): void {
   stack.past = [];
   stack.current = null;
   stack.future = [];
+  stack.isCoalescing = false;
 }
 
 export function cloneEditorHistorySnapshot(
@@ -140,16 +144,19 @@ export function recordEditorHistorySnapshot(
 ): EditorHistoryRecordResult {
   if (!stack.current) {
     stack.current = cloneEditorHistorySnapshot(snapshot);
+    stack.isCoalescing = false;
     return "initialized";
   }
 
   const capturedSnapshot = captureHistorySnapshot(snapshot, stack.current);
   if (options.applyingHistory) {
     stack.current = capturedSnapshot;
+    stack.isCoalescing = false;
     return "applied";
   }
 
   if (areEditorHistorySnapshotsEqual(stack.current, capturedSnapshot)) {
+    if (!options.coalesce) stack.isCoalescing = false;
     return "unchanged";
   }
 
@@ -165,10 +172,21 @@ export function recordEditorHistorySnapshot(
     })
   ) {
     stack.current = capturedSnapshot;
+    if (!options.coalesce) stack.isCoalescing = false;
     return "unchanged";
   }
 
-  if (!options.coalesce) stack.past.push(stack.current);
+  if (options.coalesce) {
+    // Push the pre-gesture baseline once on the first drag frame so Undo reverts the entire drag.
+    if (!stack.isCoalescing) {
+      stack.past.push(stack.current);
+      stack.isCoalescing = true;
+    }
+  } else if (stack.isCoalescing) {
+    stack.isCoalescing = false;
+  } else {
+    stack.past.push(stack.current);
+  }
   const maxEntries = options.maxEntries ?? MAX_EDITOR_HISTORY_ENTRIES;
   if (stack.past.length > maxEntries) {
     stack.past.shift();
@@ -183,6 +201,7 @@ export function undoEditorHistoryStack(
   stack: EditorHistoryStack,
   fallbackCurrent: EditorHistorySnapshot
 ): EditorHistorySnapshot | null {
+  stack.isCoalescing = false;
   if (stack.past.length === 0) return null;
 
   const current = stack.current ?? cloneEditorHistorySnapshot(fallbackCurrent);
@@ -198,6 +217,7 @@ export function redoEditorHistoryStack(
   stack: EditorHistoryStack,
   fallbackCurrent: EditorHistorySnapshot
 ): EditorHistorySnapshot | null {
+  stack.isCoalescing = false;
   if (stack.future.length === 0) return null;
 
   const current = stack.current ?? cloneEditorHistorySnapshot(fallbackCurrent);

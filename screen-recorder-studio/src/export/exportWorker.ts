@@ -554,6 +554,22 @@ async function createExportFrameRenderer(
 }
 
 /**
+ * Computes conservative track `maximumPacketCount` bounds required by `Mp4OutputFormat` when
+ * `fastStart: "reserve"` is active during direct disk streaming.
+ */
+export function computeExportReservePacketCounts(
+  totalFrames: number,
+  totalDurationMs: number
+): { videoMaxPackets: number; audioMaxPackets: number } {
+  const safeFrames = Math.max(1, Math.ceil(totalFrames));
+  const safeSec = Math.max(0.1, totalDurationMs / 1000);
+  return {
+    videoMaxPackets: safeFrames + 16,
+    audioMaxPackets: Math.ceil(safeSec * 65) + 64,
+  };
+}
+
+/**
  * Exports a `StudioProject` offline in-browser using WebCodecs + `mediabunny` (MP4/WebM),
  * palette-quantized GIF (`gifenc`), or uncomposited Raw Stems ZIP (`fflate`), supporting
  * direct streaming via `showSaveFilePicker` (`StreamTarget`) or iOS-patched `Blob` output.
@@ -682,6 +698,12 @@ export async function exportProjectMedia(
         })()
       : new BufferTarget();
 
+    const audioMastered = masteredAudio;
+    const { videoMaxPackets, audioMaxPackets } = computeExportReservePacketCounts(
+      totalFrames,
+      totalDurationMs
+    );
+
     const output = new Output({
       format:
         containerFormat === "mp4"
@@ -691,10 +713,13 @@ export async function exportProjectMedia(
     });
 
     const videoSource = new EncodedVideoPacketSource(containerFormat === "mp4" ? "avc" : "vp9");
-    output.addVideoTrack(videoSource, { frameRate: fps });
+    output.addVideoTrack(videoSource, {
+      frameRate: fps,
+      maximumPacketCount: videoMaxPackets,
+    });
 
     let audioSampleSource: AudioSampleSource | null = null;
-    if (masteredAudio) {
+    if (audioMastered) {
       const audioCodec =
         containerFormat === "webm"
           ? "opus"
@@ -704,7 +729,9 @@ export async function exportProjectMedia(
       audioSampleSource = new AudioSampleSource(
         audioCodec === "pcm-s16" ? { codec: "pcm-s16" } : { codec: audioCodec, bitrate: 192_000 }
       );
-      output.addAudioTrack(audioSampleSource);
+      output.addAudioTrack(audioSampleSource, {
+        maximumPacketCount: audioMaxPackets,
+      });
     }
 
     const restoreAvcClamp = installAvcLevelClamp();
@@ -743,16 +770,51 @@ export async function exportProjectMedia(
       latencyMode: encodingMode === "quality" ? "quality" : "realtime",
     });
 
+    const audioChunkFrames = audioMastered
+      ? Math.max(4800, Math.round(audioMastered.sampleRate * 0.25))
+      : 12000;
+    let nextAudioOffset = 0;
+
+    const pumpAudioUpToSec = async (targetSec: number) => {
+      if (!audioSampleSource || !audioMastered) return;
+      const totalSamples = audioMastered.left.length;
+      while (nextAudioOffset < totalSamples) {
+        const chunkTimestampSec = nextAudioOffset / audioMastered.sampleRate;
+        if (chunkTimestampSec > targetSec + 0.25) break;
+        const len = Math.min(audioChunkFrames, totalSamples - nextAudioOffset);
+        const interleaved = new Float32Array(len * 2);
+        for (let n = 0; n < len; n++) {
+          interleaved[n * 2] = audioMastered.left[nextAudioOffset + n] ?? 0;
+          interleaved[n * 2 + 1] = audioMastered.right[nextAudioOffset + n] ?? 0;
+        }
+        const sample = new AudioSample({
+          data: interleaved,
+          format: "f32",
+          numberOfChannels: 2,
+          sampleRate: audioMastered.sampleRate,
+          timestamp: chunkTimestampSec,
+        });
+        await audioSampleSource.add(sample);
+        sample.close();
+        nextAudioOffset += len;
+      }
+    };
+
     try {
       await output.start();
 
-      // Interleave/push encoded video frames with adaptive backpressure pause
+      // Interleave encoded video frames and 250ms audio packets synchronously so StreamTarget
+      // flushes directly to disk without buffering the entire video stream in RAM.
       for (let i = 0; i < totalFrames; i++) {
         if (options.isCancelled?.()) throw new Error("Export cancelled");
         if (encoderError) throw encoderError;
 
         while (videoEncoder.encodeQueueSize >= backpressure.maxEncodeQueue) {
           if (options.isCancelled?.()) throw new Error("Export cancelled");
+          if (encoderError) throw encoderError;
+          if (videoEncoder.state !== "configured") {
+            throw new Error("VideoEncoder closed unexpectedly during export");
+          }
           await new Promise((r) => setTimeout(r, 4));
         }
 
@@ -780,6 +842,8 @@ export async function exportProjectMedia(
         videoEncoder.encode(vFrame, { keyFrame: i % keyInterval === 0 });
         vFrame.close();
 
+        await pumpAudioUpToSec(i * frameDurSec);
+
         if (i % 5 === 0 || i === totalFrames - 1) {
           options.onProgress?.(
             0.12 + 0.72 * ((i + 1) / totalFrames),
@@ -793,36 +857,29 @@ export async function exportProjectMedia(
       await videoEncoder.flush();
       await packetAddChain;
       if (encoderError) throw encoderError;
+      videoSource.close();
 
-      // Feed mastered stereo audio chunks into AudioSampleSource
-      if (audioSampleSource && masteredAudio) {
-        options.onProgress?.(0.92, "Muxing mastered stereo audio...");
-        const chunkFrames = masteredAudio.sampleRate; // 1-second chunks
-        const totalSamples = masteredAudio.left.length;
-        for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
-          const len = Math.min(chunkFrames, totalSamples - offset);
-          const interleaved = new Float32Array(len * 2);
-          for (let n = 0; n < len; n++) {
-            interleaved[n * 2] = masteredAudio.left[offset + n] ?? 0;
-            interleaved[n * 2 + 1] = masteredAudio.right[offset + n] ?? 0;
-          }
-          const sample = new AudioSample({
-            data: interleaved,
-            format: "f32",
-            numberOfChannels: 2,
-            sampleRate: masteredAudio.sampleRate,
-            timestamp: offset / masteredAudio.sampleRate,
-          });
-          await audioSampleSource.add(sample);
-          sample.close();
-        }
+      if (audioSampleSource && audioMastered) {
+        options.onProgress?.(0.92, "Finalizing mastered stereo audio...");
+        await pumpAudioUpToSec(Infinity);
+        audioSampleSource.close();
       }
 
       options.onProgress?.(0.97, "Finalizing container boxes...");
       await output.finalize();
       if (fileWritable) {
         await (fileWritable as { close: () => Promise<void> }).close();
+        fileWritable = null;
       }
+    } catch (err) {
+      await packetAddChain.catch(() => undefined);
+      await output.cancel().catch(() => undefined);
+      if (fileWritable) {
+        const fw = fileWritable as { abort?: () => Promise<void>; close?: () => Promise<void> };
+        await (fw.abort ? fw.abort() : fw.close?.())?.catch(() => undefined);
+        fileWritable = null;
+      }
+      throw err;
     } finally {
       restoreAvcClamp();
       try {

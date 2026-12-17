@@ -5,8 +5,15 @@
  * rippling, synthetic voiceover insertion splicing, and crisp 2D canvas burned
  * caption overlay rendering shared between Stage preview and Step 9 export.
  */
-import { packClipSequence, splitClipAtTime } from "../schema/spanMath";
-import { createProjectId, type CaptionCue, type CaptionWord, type TimelineEditableState } from "../schema/project";
+import { packClipSequence, sortClipRegions } from "../schema/spanMath";
+import {
+  createProjectId,
+  type AudioRegion,
+  type CaptionCue,
+  type CaptionWord,
+  type ClipRegion,
+  type TimelineEditableState,
+} from "../schema/project";
 
 export type CaptionPosition = "bottom" | "center" | "top";
 
@@ -137,10 +144,149 @@ function rippleExcisedCutRegions<T extends { startMs: number; endMs: number }>(
 }
 
 /**
+ * Excises `[cutStartMs, cutEndMs]` from speech/recorded `AudioRegion`s (`mic`, `system`,
+ * `pocket-tts`) by splitting spanning regions and advancing `sourceStartMs` on downstream
+ * fragments so dialogue stays sample-accurate with excised video clips and captions.
+ * Background `music` / `sfx` beds contract smoothly in place when straddling the cut.
+ */
+function rippleExcisedAudioRegions(
+  regions: AudioRegion[],
+  cutStartMs: number,
+  cutEndMs: number
+): AudioRegion[] {
+  const cutDurMs = Math.max(0, cutEndMs - cutStartMs);
+  if (cutDurMs <= 0) return regions;
+
+  return regions.flatMap((region) => {
+    if (region.endMs <= cutStartMs) return [region];
+    if (region.startMs >= cutEndMs) {
+      return [
+        {
+          ...region,
+          startMs: Math.max(0, region.startMs - cutDurMs),
+          endMs: Math.max(0, region.endMs - cutDurMs),
+        },
+      ];
+    }
+    if (region.startMs >= cutStartMs && region.endMs <= cutEndMs) {
+      return [];
+    }
+
+    const isSyncBound =
+      region.kind === "mic" || region.kind === "system" || region.kind === "pocket-tts";
+    const srcStart = Math.max(0, region.sourceStartMs ?? 0);
+
+    if (region.startMs < cutStartMs && region.endMs > cutEndMs) {
+      if (!isSyncBound) {
+        return [{ ...region, endMs: Math.max(region.startMs, region.endMs - cutDurMs) }];
+      }
+      const left: AudioRegion = {
+        ...region,
+        endMs: cutStartMs,
+        fadeOutMs: Math.min(region.fadeOutMs, 8),
+      };
+      const right: AudioRegion = {
+        ...region,
+        id: createProjectId("aud"),
+        startMs: cutStartMs,
+        endMs: Math.max(cutStartMs, region.endMs - cutDurMs),
+        sourceStartMs: Math.round(srcStart + (cutEndMs - region.startMs)),
+        fadeInMs: Math.min(region.fadeInMs, 8),
+      };
+      return right.endMs > right.startMs ? [left, right] : [left];
+    }
+    if (region.startMs < cutStartMs) {
+      return [{ ...region, endMs: cutStartMs }];
+    }
+    const trimmedHeadMs = cutEndMs - region.startMs;
+    return [
+      {
+        ...region,
+        startMs: cutStartMs,
+        endMs: Math.max(cutStartMs, region.endMs - cutDurMs),
+        sourceStartMs: isSyncBound ? Math.round(srcStart + trimmedHeadMs) : srcStart,
+      },
+    ];
+  });
+}
+
+/**
+ * Excises `[cutStartMs, cutEndMs]` cleanly across clip boundaries (including head/tail words)
+ * while updating `sourceStartMs` / `sourceEndMs` before packing the surviving clips contiguously.
+ */
+function exciseAndPackClipRegions(
+  clips: ClipRegion[],
+  cutStartMs: number,
+  cutEndMs: number
+): ClipRegion[] {
+  if (clips.length === 0 || cutEndMs <= cutStartMs) return clips;
+
+  const survivors: ClipRegion[] = [];
+  for (const clip of sortClipRegions(clips)) {
+    if (clip.endMs <= cutStartMs || clip.startMs >= cutEndMs) {
+      survivors.push(clip);
+      continue;
+    }
+    if (clip.startMs >= cutStartMs && clip.endMs <= cutEndMs) {
+      continue;
+    }
+    const spd = Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1;
+    const srcStart = clip.sourceStartMs ?? clip.startMs;
+    const srcEnd = clip.sourceEndMs ?? Math.round(srcStart + (clip.endMs - clip.startMs) * spd);
+
+    if (clip.startMs < cutStartMs && clip.endMs > cutEndMs) {
+      const leftDur = cutStartMs - clip.startMs;
+      const rightDur = clip.endMs - cutEndMs;
+      if (leftDur >= 1) {
+        survivors.push({
+          ...clip,
+          endMs: cutStartMs,
+          sourceStartMs: srcStart,
+          sourceEndMs: Math.round(srcStart + leftDur * spd),
+        });
+      }
+      if (rightDur >= 1) {
+        survivors.push({
+          ...clip,
+          id: leftDur >= 1 ? createProjectId("clip") : clip.id,
+          startMs: cutEndMs,
+          endMs: clip.endMs,
+          sourceStartMs: Math.round(srcStart + (cutEndMs - clip.startMs) * spd),
+          sourceEndMs: srcEnd,
+        });
+      }
+    } else if (clip.startMs < cutStartMs) {
+      const leftDur = cutStartMs - clip.startMs;
+      if (leftDur >= 1) {
+        survivors.push({
+          ...clip,
+          endMs: cutStartMs,
+          sourceStartMs: srcStart,
+          sourceEndMs: Math.round(srcStart + leftDur * spd),
+        });
+      }
+    } else {
+      const rightDur = clip.endMs - cutEndMs;
+      if (rightDur >= 1) {
+        survivors.push({
+          ...clip,
+          startMs: cutEndMs,
+          endMs: clip.endMs,
+          sourceStartMs: Math.round(srcStart + (cutEndMs - clip.startMs) * spd),
+          sourceEndMs: srcEnd,
+        });
+      }
+    }
+  }
+
+  return packClipSequence(survivors);
+}
+
+/**
  * Removes a spoken word from `captionCues` and non-destructively cuts its underlying
  * time span (`word.startMs..word.endMs`) out of the timeline `clipRegions`, zooming,
- * masking, notes, and subsequent captions so deleting filler words ("uh", "um", pauses)
- * cleanly edits the video!
+ * masking, speech audio, notes, and subsequent captions so deleting filler words
+ * ("uh", "um", pauses) edits video, dialogue audio, and captions in lockstep.
  */
 export function deleteWordAndRippleTimeline(
   timeline: TimelineEditableState,
@@ -164,7 +310,7 @@ export function deleteWordAndRippleTimeline(
   const cutEndMs = targetWord.endMs;
   const cutDurMs = Math.max(0, cutEndMs - cutStartMs);
 
-  // 1. Update cues: strip word & rebuild text
+  // 1. Update cues: strip word & rebuild text; shift timestamps only when a non-zero span was excised
   const nextCues: CaptionCue[] = [];
   for (let i = 0; i < timeline.captionCues.length; i++) {
     const cue = timeline.captionCues[i]!;
@@ -172,7 +318,7 @@ export function deleteWordAndRippleTimeline(
       const remainingWords = cue.words
         .filter((w) => w.id !== wordId)
         .map((w) =>
-          w.startMs >= cutEndMs
+          cutDurMs > 0 && w.startMs >= cutEndMs
             ? {
                 ...w,
                 startMs: Math.max(0, w.startMs - cutDurMs),
@@ -189,7 +335,7 @@ export function deleteWordAndRippleTimeline(
         text: rebuiltText,
         words: remainingWords,
       });
-    } else if (cue.endMs <= cutStartMs) {
+    } else if (cutDurMs <= 0 || cue.endMs <= cutStartMs) {
       nextCues.push(cue);
     } else {
       const shiftedWords = cue.words
@@ -222,34 +368,15 @@ export function deleteWordAndRippleTimeline(
   }
   timeline.captionCues = nextCues;
 
-  // 2. Non-destructively split & drop cut span from ClipRegions if it covers a recorded clip
-  if (cutDurMs >= 40 && timeline.clipRegions.length > 0) {
-    const beforeClips = [...timeline.clipRegions];
-    let workingClips = [...beforeClips];
-    const startHit = workingClips.find(
-      (c) => cutStartMs > c.startMs + 25 && cutStartMs < c.endMs - 25
-    );
-    if (startHit) {
-      workingClips = splitClipAtTime(workingClips, cutStartMs, () => createProjectId("clip"), 20);
-    }
-    const endHit = workingClips.find(
-      (c) => cutEndMs > c.startMs + 25 && cutEndMs < c.endMs - 25
-    );
-    if (endHit) {
-      workingClips = splitClipAtTime(workingClips, cutEndMs, () => createProjectId("clip"), 20);
+  // 2. Non-destructively split & excise `[cutStartMs, cutEndMs]` across clips and dependent tracks
+  if (cutDurMs > 0) {
+    if (timeline.clipRegions.length > 0) {
+      timeline.clipRegions = exciseAndPackClipRegions(timeline.clipRegions, cutStartMs, cutEndMs);
     }
 
-    // Drop sub-clips enclosed within [cutStartMs - 15, cutEndMs + 15] and pack sequence cleanly
-    const survivors = workingClips.filter(
-      (c) => !(c.startMs >= cutStartMs - 15 && c.endMs <= cutEndMs + 15)
-    );
-    const afterClips = packClipSequence(survivors);
-    timeline.clipRegions = afterClips;
-
-    // Ripple dependent tracks cleanly around the excised time slice
     timeline.zoomRegions = rippleExcisedCutRegions(timeline.zoomRegions, cutStartMs, cutEndMs);
     timeline.maskRegions = rippleExcisedCutRegions(timeline.maskRegions, cutStartMs, cutEndMs);
-    timeline.audioRegions = rippleExcisedCutRegions(timeline.audioRegions, cutStartMs, cutEndMs);
+    timeline.audioRegions = rippleExcisedAudioRegions(timeline.audioRegions, cutStartMs, cutEndMs);
     timeline.notes = timeline.notes.flatMap((n) => {
       if (n.timestampMs >= cutStartMs && n.timestampMs < cutEndMs) return [];
       if (n.timestampMs >= cutEndMs) {
