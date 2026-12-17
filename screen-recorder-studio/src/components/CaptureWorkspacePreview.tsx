@@ -609,6 +609,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                   label="System & Tab Audio"
                   subtitle="Bluetooth sinkId:none safe"
                   checked={systemAudioEnabled}
+                  disabled={isLocked}
                   onChange={() => {
                     if (!isLocked) toggleSystemAudio();
                   }}
@@ -642,6 +643,7 @@ export function CaptureWorkspacePreview({ pwa, recorder }: Props) {
                 <TactileSwitch
                   label="Webcam Bubble"
                   checked={cameraEnabled}
+                  disabled={isLocked}
                   onChange={() => {
                     if (!isLocked) toggleCamera();
                   }}

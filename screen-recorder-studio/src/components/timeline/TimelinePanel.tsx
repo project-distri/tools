@@ -498,6 +498,8 @@ export function TimelinePanel({
                 viewStartMs={viewStartMs}
                 viewEndMs={viewEndMs}
                 totalDurationMs={totalDurationMs}
+                playheadMs={playheadMs}
+                widthPx={laneWidthPx}
                 notes={notes}
                 onSelectNote={onSelectNote}
                 onScrubStart={handleScrubStart}

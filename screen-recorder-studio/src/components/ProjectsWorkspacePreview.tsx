@@ -493,7 +493,15 @@ export function ProjectsWorkspacePreview({ pwa }: Props) {
                     <button
                       type="button"
                       className="rs-icon-btn h-6 w-6"
-                      onClick={() => void pwa.clearModelCache()}
+                      onClick={async () => {
+                        const cleared = await pwa.clearModelCache().catch(() => false);
+                        pushToast(
+                          cleared
+                            ? "Cleared cached offline AI & WASM models."
+                            : "Offline AI model cache is already empty.",
+                          cleared ? "info" : "warning"
+                        );
+                      }}
                       title="Clear cached AI weights"
                     >
                       <Trash2 size={12} />

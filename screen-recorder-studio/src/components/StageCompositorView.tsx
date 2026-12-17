@@ -328,9 +328,12 @@ export function StageCompositorView({
     const syncVideoElement = (vid: HTMLVideoElement | null, ready: boolean) => {
       if (!vid || !ready) return;
       const mapping = resolveClipSourceTimeSec(playheadMs, clips);
+      if (clips.length > 0 && !mapping.inClip) {
+        if (!vid.paused) vid.pause();
+        return;
+      }
       const activeSpeed = mapping.clip?.speed ?? 1;
-      const targetSec =
-        clips.length > 0 && mapping.inClip ? mapping.sourceTimeSec : playheadMs / 1000;
+      const targetSec = clips.length > 0 ? mapping.sourceTimeSec : playheadMs / 1000;
       const safeDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration - 0.01 : targetSec;
       const clampedSec = Math.max(0, Math.min(Math.max(0, safeDur), targetSec));
 

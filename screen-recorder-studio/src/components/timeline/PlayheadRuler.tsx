@@ -51,6 +51,8 @@ interface PlayheadRulerProps {
   viewStartMs: number;
   viewEndMs: number;
   totalDurationMs: number;
+  playheadMs?: number;
+  widthPx?: number;
   notes?: readonly StudioNote[];
   onSelectNote?: (note: StudioNote) => void;
   onScrubStart: (e: ReactPointerEvent<HTMLDivElement>) => void;
@@ -60,12 +62,14 @@ export function PlayheadRuler({
   viewStartMs,
   viewEndMs,
   totalDurationMs,
+  playheadMs = 0,
+  widthPx = 900,
   notes = [],
   onSelectNote,
   onScrubStart,
 }: PlayheadRulerProps) {
   const span = Math.max(100, viewEndMs - viewStartMs);
-  const { intervalMs } = calculateAxisScale(span);
+  const { intervalMs } = calculateAxisScale(span, Math.max(180, widthPx));
   const firstTick = Math.ceil(Math.max(0, viewStartMs) / intervalMs);
   const lastTick = Math.floor(Math.min(totalDurationMs, viewEndMs) / intervalMs);
 
@@ -77,9 +81,11 @@ export function PlayheadRuler({
   return (
     <div
       role="slider"
+      tabIndex={0}
       aria-label="Timeline playhead ruler"
       aria-valuemin={0}
-      aria-valuemax={totalDurationMs}
+      aria-valuemax={Math.round(totalDurationMs)}
+      aria-valuenow={Math.max(0, Math.min(Math.round(totalDurationMs), Math.round(playheadMs)))}
       onPointerDown={onScrubStart}
       className="relative h-6 shrink-0 cursor-ew-resize select-none border-b"
       style={{ borderColor: "var(--rs-border-soft)" }}

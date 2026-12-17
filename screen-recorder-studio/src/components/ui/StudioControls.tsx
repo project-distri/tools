@@ -327,6 +327,7 @@ export function TactileSwitch({
   checked,
   onChange,
   subtitle,
+  disabled = false,
 }: {
   /** Primary setting label; when empty, only the switch pill is rendered. */
   label: string;
@@ -336,6 +337,8 @@ export function TactileSwitch({
   onChange: (next: boolean) => void;
   /** Optional secondary helper text below `label`. */
   subtitle?: string;
+  /** Disables interaction and applies muted styling when locked. */
+  disabled?: boolean;
 }) {
   return (
     <div className={label ? "flex items-center justify-between gap-2" : "inline-flex items-center"}>
@@ -356,8 +359,11 @@ export function TactileSwitch({
         role="switch"
         aria-label={label || "Toggle"}
         aria-checked={checked}
-        onClick={() => onChange(!checked)}
-        className="rs-switch"
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) onChange(!checked);
+        }}
+        className="rs-switch disabled:cursor-not-allowed disabled:opacity-45"
       >
         <span className="knob" />
       </button>

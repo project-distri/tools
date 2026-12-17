@@ -112,7 +112,8 @@ export function generateAutoZoomRegions(options: {
   const durationMs = Math.max(0, options.totalDurationMs);
   if (!Number.isFinite(durationMs) || durationMs <= 1200) return [];
 
-  const depth = Math.max(1.1, Math.min(6, options.depth ?? DEFAULT_AUTO_ZOOM_DEPTH));
+  const safeDepthInput = Number.isFinite(options.depth) ? options.depth! : DEFAULT_AUTO_ZOOM_DEPTH;
+  const depth = Math.max(1.1, Math.min(6, safeDepthInput));
   const triggers = collectAutoZoomTriggers(
     options.cursorSamples,
     options.hoverTimestampsMs,
@@ -164,37 +165,43 @@ export function generateAutoZoomRegions(options: {
 
   const generated: ZoomRegion[] = [];
   for (const w of merged) {
-    let startMs = w.startMs;
-    let endMs = w.endMs;
-
-    // Trim against existing manually locked zoom segments if overlapping
-    let blocked = false;
+    // Carve out any overlapping manual zoom intervals so wide merged auto-zoom windows split
+    // cleanly into before/after spans instead of silently dropping the trailing side.
+    let fragments: Array<{ startMs: number; endMs: number }> = [
+      { startMs: w.startMs, endMs: w.endMs },
+    ];
     for (const ex of occupied) {
-      if (endMs <= ex.startMs || startMs >= ex.endMs) continue;
-      if (startMs < ex.startMs) {
-        endMs = ex.startMs;
-      } else {
-        startMs = Math.max(startMs, ex.endMs);
+      const nextFragments: Array<{ startMs: number; endMs: number }> = [];
+      for (const frag of fragments) {
+        if (frag.endMs <= ex.startMs || frag.startMs >= ex.endMs) {
+          nextFragments.push(frag);
+          continue;
+        }
+        if (ex.startMs - frag.startMs >= AUTO_ZOOM_MIN_SEGMENT_MS) {
+          nextFragments.push({ startMs: frag.startMs, endMs: ex.startMs });
+        }
+        if (frag.endMs - ex.endMs >= AUTO_ZOOM_MIN_SEGMENT_MS) {
+          nextFragments.push({ startMs: ex.endMs, endMs: frag.endMs });
+        }
       }
-      if (endMs - startMs < AUTO_ZOOM_MIN_SEGMENT_MS) {
-        blocked = true;
-        break;
-      }
+      fragments = nextFragments;
+      if (fragments.length === 0) break;
     }
-    if (blocked) continue;
 
-    generated.push({
-      id: createProjectId("zoom"),
-      startMs: Math.round(startMs),
-      endMs: Math.round(endMs),
-      depth,
-      focus: {
-        cx: Math.max(0, Math.min(1, w.cxSum / w.count)),
-        cy: Math.max(0, Math.min(1, w.cySum / w.count)),
-      },
-      mode: "auto",
-      focusSpace: "source",
-    });
+    for (const frag of fragments) {
+      generated.push({
+        id: createProjectId("zoom"),
+        startMs: Math.round(frag.startMs),
+        endMs: Math.round(frag.endMs),
+        depth,
+        focus: {
+          cx: Math.max(0, Math.min(1, w.cxSum / w.count)),
+          cy: Math.max(0, Math.min(1, w.cySum / w.count)),
+        },
+        mode: "auto",
+        focusSpace: "source",
+      });
+    }
   }
 
   return generated;

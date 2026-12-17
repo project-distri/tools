@@ -6,7 +6,7 @@
  * timestamp chips to jump straight to that playhead moment, edit Markdown inline, and copy chapter
  * show notes cleanly for YouTube / X / Reddit descriptions.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, FileText, Plus, Trash2, X } from "lucide-react";
 import type { StudioNote } from "../schema/project";
 import { formatTimeLabel } from "./timeline/PlayheadRuler";
@@ -148,17 +148,59 @@ export function NotesDrawer({
                   <Trash2 size={12} />
                 </button>
               </div>
-              <textarea
-                value={note.markdown}
-                onChange={(e) => onSaveNote(note.timestampMs, e.target.value, note.id)}
-                rows={2}
-                aria-label="Edit timestamped note"
-                className="w-full resize-none bg-transparent text-[11.5px] leading-relaxed outline-none"
-              />
+              <NoteMarkdownEditor note={note} onSaveNote={onSaveNote} />
             </div>
           ))
         )}
       </div>
     </aside>
+  );
+}
+
+/** Commits note edits on blur (or unmount) rather than every keystroke so Undo steps stay coarse and usable. */
+function NoteMarkdownEditor({
+  note,
+  onSaveNote,
+}: {
+  note: StudioNote;
+  onSaveNote: (timestampMs: number, markdown: string, noteId?: string) => void;
+}) {
+  const [draft, setDraft] = useState(note.markdown);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const savedRef = useRef(note.markdown);
+  savedRef.current = note.markdown;
+  const metaRef = useRef({ noteId: note.id, timestampMs: note.timestampMs, onSaveNote });
+  metaRef.current = { noteId: note.id, timestampMs: note.timestampMs, onSaveNote };
+
+  useEffect(() => {
+    setDraft(note.markdown);
+  }, [note.id, note.markdown]);
+
+  useEffect(
+    () => () => {
+      if (draftRef.current !== savedRef.current) {
+        const m = metaRef.current;
+        m.onSaveNote(m.timestampMs, draftRef.current, m.noteId);
+      }
+    },
+    []
+  );
+
+  const commitIfChanged = () => {
+    if (draftRef.current !== savedRef.current) {
+      onSaveNote(note.timestampMs, draftRef.current, note.id);
+    }
+  };
+
+  return (
+    <textarea
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commitIfChanged}
+      rows={2}
+      aria-label="Edit timestamped note"
+      className="w-full resize-none bg-transparent text-[11.5px] leading-relaxed outline-none"
+    />
   );
 }

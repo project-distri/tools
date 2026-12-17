@@ -46,10 +46,12 @@ export function ClipBlock({
 
   const span = Math.max(100, viewEndMs - viewStartMs);
   const box = computeVisibleTimelineBoxPct(clip.startMs, clip.endMs, viewStartMs, viewEndMs, 3);
+  const visLeftPct = box?.leftPct;
+  const visWidthPct = box?.widthPct;
 
   useEffect(() => {
     const canvas = waveCanvasRef.current;
-    if (!box || !canvas || !peaks || peaks.peaks.length === 0) return;
+    if (visLeftPct === undefined || visWidthPct === undefined || !canvas || !peaks || peaks.peaks.length === 0) return;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -94,7 +96,8 @@ export function ClipBlock({
     ctx.lineWidth = Math.max(1, dpr * 0.9);
     ctx.stroke();
   }, [
-    box,
+    visLeftPct,
+    visWidthPct,
     peaks,
     clip.startMs,
     clip.endMs,

@@ -287,7 +287,7 @@ export function StageCropOverlay({
       </div>
 
       {/* Floating Crop Aspect & Confirmation Toolbar */}
-      <div className="pointer-events-auto absolute bottom-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-zinc-950/92 px-2.5 py-1.5 shadow-2xl">
+      <div className="pointer-events-auto absolute bottom-3 left-1/2 z-40 flex max-w-[calc(100%-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl border border-white/15 bg-zinc-950/92 px-2.5 py-1.5 shadow-2xl sm:rounded-full">
         {ASPECT_LOCK_OPTIONS.map((opt) => (
           <button
             key={opt.id}

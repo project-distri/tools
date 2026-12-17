@@ -160,13 +160,18 @@ export function SceneCanvasInspector({
         <div className="grid grid-cols-3 gap-1.5">
           {STUDIO_SCENE_PRESETS.map((preset) => {
             const p = preset.patch;
-            // Presets may omit fields they leave untouched; fall back to current values (or 0° tilt) when matching.
             const active =
-              appearance.padding === (p.padding ?? appearance.padding) &&
-              appearance.deviceFrame === (p.deviceFrame ?? appearance.deviceFrame) &&
-              appearance.liquidGlassRim === (p.liquidGlassRim ?? appearance.liquidGlassRim) &&
-              Math.round(appearance.tilt3dDeg.x) === Math.round(p.tilt3dDeg?.x ?? 0) &&
-              Math.round(appearance.tilt3dDeg.y) === Math.round(p.tilt3dDeg?.y ?? 0);
+              (p.backgroundType === undefined || appearance.backgroundType === p.backgroundType) &&
+              (p.backgroundValue === undefined || appearance.backgroundValue === p.backgroundValue) &&
+              (p.padding === undefined || appearance.padding === p.padding) &&
+              (p.cornerRadius === undefined || appearance.cornerRadius === p.cornerRadius) &&
+              (p.squirclePower === undefined || appearance.squirclePower === p.squirclePower) &&
+              (p.shadowIntensity === undefined || appearance.shadowIntensity === p.shadowIntensity) &&
+              (p.deviceFrame === undefined || appearance.deviceFrame === p.deviceFrame) &&
+              (p.liquidGlassRim === undefined || appearance.liquidGlassRim === p.liquidGlassRim) &&
+              (p.tilt3dDeg === undefined ||
+                (Math.round(appearance.tilt3dDeg.x) === Math.round(p.tilt3dDeg.x) &&
+                  Math.round(appearance.tilt3dDeg.y) === Math.round(p.tilt3dDeg.y)));
             const rawBleed = p.padding === 0;
             const tx = p.tilt3dDeg?.x ?? 0;
             const ty = p.tilt3dDeg?.y ?? 0;

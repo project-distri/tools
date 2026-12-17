@@ -461,11 +461,13 @@ export async function promoteSpoolToProject(
     `Recovered Recording (${new Date(spool.createdAt).toLocaleTimeString()})`
   );
   const meta = await probeVideoFileMetadata(spool.blob);
+  const mime = spool.mimeType || "video/webm";
+  const ext = mime.toLowerCase().includes("mp4") ? "mp4" : "webm";
   const asset: StudioMediaAsset = {
     id: createProjectId("asset"),
-    name: `recovered-${spool.sessionId.slice(0, 8)}.webm`,
+    name: `recovered-${spool.sessionId.slice(0, 8)}.${ext}`,
     kind: "screen",
-    mimeType: spool.mimeType || "video/webm",
+    mimeType: mime,
     storageBackend: "idb-spool",
     storageKey: spool.sessionId,
     sizeBytes: spool.totalBytes || spool.blob.size,
