@@ -7,6 +7,7 @@
  */
 import type { AspectRatio, CanvasAppearance } from "../schema/project";
 
+/** Normalized layer uniform payload consumed by WebGPU and 2D studio shaders. */
 export interface CompositorLayerUniformSpec {
   frameWidth: number;
   frameHeight: number;
@@ -47,6 +48,7 @@ export function usesLayerFilters(spec: CompositorLayerUniformSpec): boolean {
   return !(ratioX <= 2.19 && ratioY <= 2.19);
 }
 
+/** Resolves output pixel width and height for a target studio aspect ratio preset. */
 export function resolveCanvasDimensions(aspectRatio: AspectRatio): { width: number; height: number } {
   switch (aspectRatio) {
     case "9:16":
@@ -63,6 +65,7 @@ export function resolveCanvasDimensions(aspectRatio: AspectRatio): { width: numb
   }
 }
 
+/** Descriptor for a built-in canvas backdrop gradient, mesh, or solid swatch. */
 export interface StudioBackgroundPreset {
   id: string;
   label: string;
@@ -139,6 +142,7 @@ export const STUDIO_BACKGROUND_PRESETS: readonly StudioBackgroundPreset[] = [
   },
 ];
 
+/** One-click studio look preset bundling backdrop, bezel, motion, and shadow defaults. */
 export interface StudioScenePreset {
   id: string;
   label: string;
@@ -255,6 +259,7 @@ export function parseCssStopsForShader(value: string): [string, string] {
   return ["#312e81", "#7c3aed"];
 }
 
+/** Parses a 6-digit hex color string into normalized linear-input `[r, g, b, a]` channels in `[0, 1]`. */
 export function hexToRgba01(hex: string): [number, number, number, number] {
   const clean = hex.replace("#", "").trim();
   if (clean.length === 3) {

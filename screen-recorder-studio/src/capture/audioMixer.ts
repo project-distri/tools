@@ -15,6 +15,7 @@ export const AUDIO_COMPRESSOR_CONFIG = {
   release: 0.05,
 } as const;
 
+/** Normalized `AudioContext` constructor signature supporting Chromium's `sinkId` option. */
 export interface AudioContextConstructorLike {
   new (options?: Record<string, unknown>): AudioContext;
 }
@@ -43,6 +44,7 @@ export function createNoSinkAudioContext(
   }
 }
 
+/** Live multi-source Web Audio mixer handle combining system/tab audio and microphone input. */
 export interface StudioAudioMixer {
   readonly context: AudioContext;
   readonly sinkNoneSupported: boolean;

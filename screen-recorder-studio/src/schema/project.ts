@@ -12,12 +12,14 @@ import { closeClipGaps, sortClipRegions } from "./spanMath";
 export const STUDIO_PROJECT_VERSION = 1;
 
 export const AspectRatioSchema = z.enum(["16:9", "9:16", "1:1", "4:5", "21:9"]);
+/** Supported output stage aspect ratio presets. */
 export type AspectRatio = z.infer<typeof AspectRatioSchema>;
 
 export const Point2DSchema = z.object({
   x: z.number().min(-0.5).max(1.5),
   y: z.number().min(-0.5).max(1.5),
 });
+/** Normalized 2D stage or source point `(x, y)` allowing slight off-canvas overshoot. */
 export type Point2D = z.infer<typeof Point2DSchema>;
 
 export const MediaStorageBackendSchema = z.enum([
@@ -26,6 +28,7 @@ export const MediaStorageBackendSchema = z.enum([
   "external-file",
   "memory",
 ]);
+/** Persistence backend holding raw bytes for a `StudioMediaAsset`. */
 export type MediaStorageBackend = z.infer<typeof MediaStorageBackendSchema>;
 
 export const StudioMediaAssetSchema = z.object({
@@ -42,6 +45,7 @@ export const StudioMediaAssetSchema = z.object({
   fps: z.number().nonnegative().default(30),
   createdAt: z.number().int().nonnegative(),
 });
+/** Recorded or imported media track reference tracked by a `StudioProject`. */
 export type StudioMediaAsset = z.infer<typeof StudioMediaAssetSchema>;
 
 export const ClipRegionSchema = z
@@ -63,6 +67,7 @@ export const ClipRegionSchema = z
     message: "Clip endMs must be >= startMs",
     path: ["endMs"],
   });
+/** Non-destructive contiguous timeline clip segment referencing a media asset. */
 export type ClipRegion = z.infer<typeof ClipRegionSchema>;
 
 export const ZoomRegionSchema = z
@@ -82,6 +87,7 @@ export const ZoomRegionSchema = z
     message: "Zoom endMs must be >= startMs",
     path: ["endMs"],
   });
+/** Timed camera zoom block specifying magnification depth and normalized focus center. */
 export type ZoomRegion = z.infer<typeof ZoomRegionSchema>;
 
 export const MaskRegionSchema = z
@@ -107,6 +113,7 @@ export const MaskRegionSchema = z
     message: "Mask endMs must be >= startMs",
     path: ["endMs"],
   });
+/** Timed privacy redaction or spotlight mask anchored to a 4-corner normalized quad. */
 export type MaskRegion = z.infer<typeof MaskRegionSchema>;
 
 export const AudioRegionSchema = z
@@ -127,6 +134,7 @@ export const AudioRegionSchema = z
     message: "Audio endMs must be >= startMs",
     path: ["endMs"],
   });
+/** Auxiliary audio clip region (mic, system, music, voiceover, or SFX) with fades and ducking. */
 export type AudioRegion = z.infer<typeof AudioRegionSchema>;
 
 export const CaptionWordSchema = z.object({
@@ -137,6 +145,7 @@ export const CaptionWordSchema = z.object({
   originalText: z.string().optional(),
   source: z.enum(["asr", "user", "synth"]).default("asr"),
 });
+/** Single timestamped word token inside a `CaptionCue` supporting non-destructive word cuts. */
 export type CaptionWord = z.infer<typeof CaptionWordSchema>;
 
 export const CaptionCueSchema = z
@@ -152,6 +161,7 @@ export const CaptionCueSchema = z
     message: "Caption endMs must be >= startMs",
     path: ["endMs"],
   });
+/** Synchronized caption phrase spanning `[startMs, endMs]` with optional word tokens. */
 export type CaptionCue = z.infer<typeof CaptionCueSchema>;
 
 export const CursorSampleSchema = z.object({
@@ -162,6 +172,7 @@ export const CursorSampleSchema = z.object({
   button: z.enum(["left", "right", "middle"]).optional(),
   shape: z.enum(["default", "pointer", "text", "grab", "crosshair"]).default("default"),
 });
+/** Recorded pointer sample (position, event kind, mouse button, and cursor shape). */
 export type CursorSample = z.infer<typeof CursorSampleSchema>;
 
 export const StudioNoteSchema = z.object({
@@ -170,6 +181,7 @@ export const StudioNoteSchema = z.object({
   markdown: z.string(),
   updatedAt: z.number().int().nonnegative(),
 });
+/** Timestamped Markdown annotation anchored to a timeline position. */
 export type StudioNote = z.infer<typeof StudioNoteSchema>;
 
 export const CanvasAppearanceSchema = z.object({
@@ -226,6 +238,7 @@ export const CanvasAppearanceSchema = z.object({
   audioEqPreset: z.enum(["flat", "studio-clarity", "broadcast-warmth", "de-boom"]).default("studio-clarity"),
   audioDuckMusic: z.boolean().default(true),
 });
+/** Complete stage backdrop, bezel, cursor, webcam, caption, and audio mastering settings. */
 export type CanvasAppearance = z.infer<typeof CanvasAppearanceSchema>;
 
 export const TimelineEditableStateSchema = z.object({
@@ -237,6 +250,7 @@ export const TimelineEditableStateSchema = z.object({
   notes: z.array(StudioNoteSchema).default([]),
   appearance: CanvasAppearanceSchema.default(() => CanvasAppearanceSchema.parse({})),
 });
+/** Snapshot of all undoable timeline tracks and stage appearance settings. */
 export type TimelineEditableState = z.infer<typeof TimelineEditableStateSchema>;
 
 export const StudioProjectSchema = z.object({
@@ -249,8 +263,10 @@ export const StudioProjectSchema = z.object({
   cursorSamples: z.array(CursorSampleSchema).default([]),
   timeline: TimelineEditableStateSchema,
 });
+/** Root serializable DistriDash Screen Studio project document. */
 export type StudioProject = z.infer<typeof StudioProjectSchema>;
 
+/** Generates a prefixed unique identifier using `crypto.randomUUID` when available. */
 export function createProjectId(prefix = "proj"): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `${prefix}_${crypto.randomUUID()}`;
@@ -258,6 +274,7 @@ export function createProjectId(prefix = "proj"): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+/** Creates a validated empty `StudioProject` initialized with canonical appearance defaults. */
 export function createEmptyProject(title = "Product Launch Demo", id = createProjectId()): StudioProject {
   const now = Date.now();
   return StudioProjectSchema.parse({

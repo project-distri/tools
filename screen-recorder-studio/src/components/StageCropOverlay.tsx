@@ -19,6 +19,7 @@ const ASPECT_LOCK_OPTIONS: readonly { id: string; label: string; ratio: number |
   { id: "4:3", label: "4:3", ratio: 4 / 3 },
 ];
 
+/** Stage overlay providing draggable 8-handle framing crop guides with aspect lock presets. */
 export function StageCropOverlay({
   cardRect,
   srcAspect,

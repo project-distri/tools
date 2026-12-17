@@ -7,11 +7,13 @@
  */
 import type { CompositorCameraShape } from "./instantCompositor";
 
+/** DOM interface subset for `window.documentPictureInPicture`. */
 export interface DocumentPictureInPictureApi {
   requestWindow(options?: { width?: number; height?: number }): Promise<Window>;
   readonly window?: Window | null;
 }
 
+/** Returns true when Chromium's Document Picture-in-Picture API is available. */
 export function supportsDocumentPip(): boolean {
   if (typeof window === "undefined") return false;
   const w = window as unknown as { documentPictureInPicture?: DocumentPictureInPictureApi };
@@ -52,6 +54,7 @@ export function cloneStylesIntoPipWindow(pipWindow: Window, sourceDocument: Docu
   }
 }
 
+/** Opens a Document PiP floating window, clones theme/styles, and notifies `onClose` on pagehide. */
 export async function openDocumentPipWindow(options?: {
   width?: number;
   height?: number;
@@ -72,6 +75,7 @@ export async function openDocumentPipWindow(options?: {
   return pipWindow;
 }
 
+/** Props controlling the always-on-top Picture-in-Picture HUD strip. */
 export interface PipHudProps {
   elapsedMs: number;
   paused: boolean;
@@ -85,6 +89,7 @@ export interface PipHudProps {
   onCycleCameraShape: () => void;
 }
 
+/** Formats recording elapsed milliseconds into `MM:SS` or `H:MM:SS` HUD strings. */
 export function formatStopwatch(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
   const hours = Math.floor(totalSeconds / 3600);
@@ -95,6 +100,7 @@ export function formatStopwatch(ms: number): string {
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+/** Compact inline React view rendered directly inside the floating Document PiP portal window. */
 export function PipHudOverlayView({
   elapsedMs,
   paused,

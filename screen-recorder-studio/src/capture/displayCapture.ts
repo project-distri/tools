@@ -53,6 +53,7 @@ export const MP4_MIME_TYPES_VIDEO_ONLY = [
   "video/mp4",
 ] as const;
 
+/** Selected recording container format and codecs supported by the active browser. */
 export interface RecordingPipelineSelection {
   container: "webm" | "mp4";
   mimeType: string;
@@ -61,10 +62,12 @@ export interface RecordingPipelineSelection {
   audioCodec: string | null;
 }
 
+/** Extended `MediaRecorderOptions` supporting Chromium's experimental keyframe cadence hint. */
 export interface ExtendedMediaRecorderOptions extends MediaRecorderOptions {
   videoKeyFrameIntervalDuration?: number;
 }
 
+/** Constraints and target hint passed to `acquireDisplayStream`. */
 export interface DisplayCaptureOptions {
   target: DisplayTargetPreference;
   includeSystemAudio: boolean;
@@ -73,6 +76,7 @@ export interface DisplayCaptureOptions {
   getDisplayMediaFn?: (constraints: DisplayMediaStreamOptions) => Promise<MediaStream>;
 }
 
+/** Normalized audio/video device metadata surfaced by `enumerateCaptureDevices`. */
 export interface EnumeratedDeviceOption {
   deviceId: string;
   label: string;
@@ -300,6 +304,7 @@ export async function enumerateCaptureDevices(): Promise<{
   return { microphones, cameras };
 }
 
+/** Infers short video/audio codec tags from a MediaRecorder MIME string. */
 export function describeRecordingCodecs(
   mimeType: string,
   hasAudio: boolean
@@ -345,6 +350,7 @@ export function selectRecordingPipelineFromSupport(
   return null;
 }
 
+/** Probes browser `MediaRecorder.isTypeSupported` and selects the best container/codec pair. */
 export function selectRecordingPipeline(
   hasAudio: boolean,
   preferredContainer: "webm" | "mp4" = "webm"

@@ -1,4 +1,6 @@
 /**
+ * @module companion-extension/content/overlay
+ *
  * Shadow DOM Companion Overlay (`#distridash-extension-recorder-overlay`):
  * 1. Click-to-Blur DOM privacy masking preserving original CSS filter & priority.
  * 2. Smooth quadratic Bézier midpoint telestrator ink drawing with 2500 ms auto-fade.
@@ -426,6 +428,7 @@ function attachGlobalListeners() {
   );
 }
 
+/** Mounts the Shadow DOM overlay & listeners idempotently, replaying any queued activation commands. */
 export async function initCompanionOverlay(startupMessages = []) {
   if (!initialized) {
     initialized = true;
@@ -437,6 +440,7 @@ export async function initCompanionOverlay(startupMessages = []) {
   }
 }
 
+/** Applies overlay toggle commands (`toggle-blur`, `toggle-draw`, `show-toolbar`), re-initializing if closed. */
 export async function handleOverlayMessage(msg) {
   if (!msg) return;
   if (!initialized) {

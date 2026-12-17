@@ -34,6 +34,7 @@ const DB_VERSION = 1;
 const STORE_PROJECTS = "projects";
 const LAST_ACTIVE_PROJECT_KEY = "distri-studio-active-project-id";
 
+/** Lightweight summary card metadata displayed in Local Projects without hydrating full timelines. */
 export interface ProjectSummary {
   id: string;
   title: string;
@@ -45,6 +46,7 @@ export interface ProjectSummary {
   totalSizeBytes: number;
 }
 
+/** Storage adapter contract implemented by IndexedDB (`IndexedDbProjectBackend`) and test stubs. */
 export interface ProjectPersistenceBackend {
   putProject(project: StudioProject): Promise<void>;
   getProject(id: string): Promise<StudioProject | null>;
@@ -65,6 +67,7 @@ const txToPromise = (tx: IDBTransaction) =>
     tx.onerror = () => reject(tx.error ?? new Error("Transaction error"));
   });
 
+/** IndexedDB implementation storing normalized `StudioProject` records with auto-reset on close/block. */
 export class IndexedDbProjectBackend implements ProjectPersistenceBackend {
   private dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -148,6 +151,7 @@ export class IndexedDbProjectBackend implements ProjectPersistenceBackend {
   }
 }
 
+/** In-memory project backend used for Node unit tests and private contexts without IDB. */
 export class MemoryProjectBackend implements ProjectPersistenceBackend {
   private map = new Map<string, StudioProject>();
 
@@ -171,6 +175,7 @@ export class MemoryProjectBackend implements ProjectPersistenceBackend {
   }
 }
 
+/** Computes duration, asset count, and total byte size summary for a `StudioProject`. */
 export function summarizeProject(project: StudioProject): ProjectSummary {
   const totalDurationMs = project.timeline.clipRegions.reduce(
     (max, clip) => Math.max(max, clip.endMs),
@@ -191,6 +196,7 @@ export function summarizeProject(project: StudioProject): ProjectSummary {
 
 const defaultBackend = new IndexedDbProjectBackend();
 
+/** Persists last-active project ID in `localStorage` so Studio restores it across reloads. */
 export function setActiveProjectIdCookie(id: string): void {
   try {
     localStorage.setItem(LAST_ACTIVE_PROJECT_KEY, id);
@@ -199,6 +205,7 @@ export function setActiveProjectIdCookie(id: string): void {
   }
 }
 
+/** Reads the last-active project ID stored in `localStorage`, or `null` when unset. */
 export function getActiveProjectIdCookie(): string | null {
   try {
     return localStorage.getItem(LAST_ACTIVE_PROJECT_KEY);
@@ -207,6 +214,7 @@ export function getActiveProjectIdCookie(): string | null {
   }
 }
 
+/** Clears the stored active project pointer when deleting the final remaining project. */
 export function clearActiveProjectIdCookie(): void {
   try {
     localStorage.removeItem(LAST_ACTIVE_PROJECT_KEY);
@@ -215,6 +223,7 @@ export function clearActiveProjectIdCookie(): void {
   }
 }
 
+/** Normalizes, writes, and marks a `StudioProject` as active in persistence storage. */
 export async function saveProjectToStorage(
   project: StudioProject,
   backend: ProjectPersistenceBackend = defaultBackend
@@ -225,6 +234,7 @@ export async function saveProjectToStorage(
   return normalized;
 }
 
+/** Lists all saved local projects ordered newest-first as compact summary records. */
 export async function listSavedProjectSummaries(
   backend: ProjectPersistenceBackend = defaultBackend
 ): Promise<ProjectSummary[]> {
@@ -233,6 +243,7 @@ export async function listSavedProjectSummaries(
   return projects.map(summarizeProject);
 }
 
+/** Loads and normalizes a single saved project by ID, refreshing the active-project pointer. */
 export async function loadSavedProject(
   id: string,
   backend: ProjectPersistenceBackend = defaultBackend
@@ -242,6 +253,7 @@ export async function loadSavedProject(
   return project;
 }
 
+/** Deletes a saved project and safely frees OPFS/memory/spool blobs no longer referenced by other projects. */
 export async function deleteSavedProjectAndCleanup(
   id: string,
   backend: ProjectPersistenceBackend = defaultBackend
@@ -508,6 +520,7 @@ export async function countOrphanedCrashSpools(): Promise<number> {
   }
 }
 
+/** Recovers full `Blob` payloads for abandoned crash spools in Local Projects (`>= 3 min` idle). */
 export async function scanOrphanedCrashSpools(): Promise<RecoveredRecordingSpool[]> {
   if (!canUseRecordingSpool()) return [];
   try {

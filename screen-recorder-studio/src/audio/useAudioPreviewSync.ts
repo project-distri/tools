@@ -202,6 +202,7 @@ export function computeAudioRegionEnvelopeGain(
   return Math.max(0, Math.min(2, region.gain * env));
 }
 
+/** Resolved timeline-to-source clip time mapping returned by `resolveClipSourceTimeSec`. */
 export interface ClipAudioMapping {
   clip: ClipRegion | null;
   sourceTimeSec: number;
@@ -257,6 +258,7 @@ export function isSpeechActiveAtTime(
   return false;
 }
 
+/** Hook configuration synchronizing preview multi-track audio and source video audio with playback state. */
 export interface UseAudioPreviewSyncOptions {
   project: StudioProject;
   playheadMs: number;

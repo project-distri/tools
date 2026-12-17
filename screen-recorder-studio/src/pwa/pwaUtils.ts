@@ -1,4 +1,6 @@
 /**
+ * @module pwa/pwaUtils
+ *
  * Pure PWA environment detection, browser API capability inspection,
  * storage persistence helpers, and Service Worker cache utilities.
  *
@@ -18,6 +20,7 @@ export interface BrowserCapabilities {
   serviceWorker: boolean;
 }
 
+/** Origin storage quota estimate returned by `getStorageStatus()`. */
 export interface StorageEstimateInfo {
   supported: boolean;
   persisted: boolean;
@@ -25,12 +28,14 @@ export interface StorageEstimateInfo {
   quotaBytes: number;
 }
 
+/** Active Service Worker shell & model weight cache counts reported by `GET_CACHE_STATS`. */
 export interface SwCacheStats {
   shellEntries: number;
   modelEntries: number;
   modelBytes: number;
 }
 
+/** Platform-specific install prompt or manual guidance state for PWA onboarding. */
 export type InstallPlatformHint =
   | "standalone"
   | "chromium-prompt-ready"
@@ -248,14 +253,17 @@ async function sendSwRpc<T>(payload: { type: string }, timeoutMs = 1500): Promis
   });
 }
 
+/** Queries shell entry counts & cached AI weight byte size from the active Service Worker. */
 export function getSwCacheStats(): Promise<SwCacheStats | null> {
   return sendSwRpc<SwCacheStats>({ type: "GET_CACHE_STATS" });
 }
 
+/** Evicts lazy-cached `.onnx`/`.wasm` AI model weights from `MODEL_CACHE` via Service Worker RPC. */
 export function clearSwModelCache(): Promise<{ cleared: boolean } | null> {
   return sendSwRpc<{ cleared: boolean }>({ type: "CLEAR_MODEL_CACHE" });
 }
 
+/** Formats raw byte sizes into compact human-readable strings (`B`, `KB`, `MB`, `GB`, `TB`). */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
   const units = ["B", "KB", "MB", "GB", "TB"];

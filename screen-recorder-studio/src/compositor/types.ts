@@ -9,8 +9,10 @@ import type { SegmentBounds } from "../physics/cameraMath";
 import type { SmoothedCursorFrame } from "../physics/cursorPipeline";
 import type { CanvasAppearance, MaskRegion } from "../schema/project";
 
+/** Active rendering backend reported by preview and export compositors. */
 export type CompositorBackendKind = "webgpu" | "webgl2" | "canvas2d";
 
+/** Per-frame webcam overlay source texture metadata and zoom activity factor. */
 export interface CompositorWebcamInput {
   source: CanvasImageSource | null;
   width: number;
@@ -19,6 +21,7 @@ export interface CompositorWebcamInput {
   mirrored: boolean;
 }
 
+/** Unified frame composite state consumed identically by WebGPU, WebGL2/Canvas2D, and export workers. */
 export interface FrameCompositeInput {
   timeMs: number;
   outputWidth: number;
@@ -41,6 +44,7 @@ export interface FrameCompositeInput {
   highResSettle: boolean;
 }
 
+/** Common backend contract implemented by `WebGpuCompositor` and `WebglFallbackCompositor`. */
 export interface StudioCompositorBackend {
   readonly kind: CompositorBackendKind;
   resize(width: number, height: number): void;

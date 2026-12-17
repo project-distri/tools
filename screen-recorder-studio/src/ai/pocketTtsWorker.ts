@@ -17,8 +17,10 @@ export const POCKET_TTS_CACHE_NAME = "distridash-recorder-models-v1";
 export const POCKET_TTS_WASM_URL = "./models/pocket-tts-100m.wasm";
 export const POCKET_TTS_SAMPLE_RATE = 24000;
 
+/** Built-in neural voice timbre preset for client-side Pocket TTS synthesis. */
 export type PocketVoicePreset = "founder-neutral" | "warm-baritone" | "crisp-narrator";
 
+/** Acoustic metadata and prosody multipliers defining a `PocketVoicePreset`. */
 export interface PocketVoiceConfig {
   id: PocketVoicePreset;
   label: string;
@@ -51,12 +53,14 @@ export const POCKET_VOICE_PRESETS: Record<PocketVoicePreset, PocketVoiceConfig> 
   },
 };
 
+/** Synthesis inputs and cancellation/progress hooks for Pocket TTS generation. */
 export interface PocketTtsOptions {
   voice?: PocketVoicePreset;
   speed?: number; // 0.8 to 1.4
   startAtMs?: number;
 }
 
+/** Synthesized WAV Blob, PCM buffer, and duration returned by the TTS worker. */
 export interface PocketTtsResult {
   wavBlob: Blob;
   pcmMono: Float32Array;

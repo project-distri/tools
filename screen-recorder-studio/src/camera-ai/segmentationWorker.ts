@@ -17,6 +17,7 @@ export const SEG_MAX_CADENCE_MS = 33; // <= 30 Hz ceiling prevents thermal throt
 export const MODEL_CACHE_NAME = "distridash-recorder-models-v1";
 export const SEGMENTATION_MODEL_URL = "./models/selfie_segmentation.onnx";
 
+/** Inbound control and matte inference messages accepted by `segmentationWorker`. */
 export type SegWorkerRequest =
   | { type: "init"; modelUrl?: string; preloadModel?: boolean }
   | {
@@ -29,6 +30,7 @@ export type SegWorkerRequest =
     }
   | { type: "reset" };
 
+/** Initialization status, refined alpha matte frames, and error messages emitted by `segmentationWorker`. */
 export type SegWorkerResponse =
   | { type: "ready"; cachedBytes: number; cachedOffline: boolean }
   | {

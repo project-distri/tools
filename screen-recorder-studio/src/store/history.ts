@@ -19,6 +19,7 @@ import type {
 
 export const MAX_EDITOR_HISTORY_ENTRIES = 3000;
 
+/** Single undoable/redoable state entry capturing editable project collections, selection, and optional assets. */
 export interface EditorHistorySnapshot {
   assets?: StudioMediaAsset[];
   clipRegions: ClipRegion[];
@@ -35,6 +36,7 @@ export interface EditorHistorySnapshot {
   selectedCaptionId: string | null;
 }
 
+/** Mutable undo/redo history stacks with drag-coalescing tracking. */
 export interface EditorHistoryStack {
   past: EditorHistorySnapshot[];
   current: EditorHistorySnapshot | null;
@@ -43,8 +45,10 @@ export interface EditorHistoryStack {
   isCoalescing: boolean;
 }
 
+/** Outcome returned by `recordEditorHistorySnapshot`. */
 export type EditorHistoryRecordResult = "initialized" | "applied" | "recorded" | "unchanged";
 
+/** Creates an empty undo/redo stack ready for initial baseline capture. */
 export function createEditorHistoryStack(): EditorHistoryStack {
   return {
     past: [],
@@ -54,6 +58,7 @@ export function createEditorHistoryStack(): EditorHistoryStack {
   };
 }
 
+/** Clears past/current/future history stacks when loading or creating a fresh project. */
 export function resetEditorHistoryStack(stack: EditorHistoryStack): void {
   stack.past = [];
   stack.current = null;
@@ -61,6 +66,7 @@ export function resetEditorHistoryStack(stack: EditorHistoryStack): void {
   stack.isCoalescing = false;
 }
 
+/** Returns an isolated deep clone of an `EditorHistorySnapshot`. */
 export function cloneEditorHistorySnapshot(
   snapshot: EditorHistorySnapshot
 ): EditorHistorySnapshot {
@@ -71,6 +77,7 @@ function isComparableObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/** Structural deep equality helper used for snapshot deduplication and interning. */
 export function areDeepEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
 
@@ -92,6 +99,7 @@ export function areDeepEqual(left: unknown, right: unknown): boolean {
   return leftKeys.every((key) => key in right && areDeepEqual(left[key], right[key]));
 }
 
+/** Compares two history snapshots field-for-field to skip no-op commits. */
 export function areEditorHistorySnapshotsEqual(
   left: EditorHistorySnapshot,
   right: EditorHistorySnapshot
@@ -141,6 +149,7 @@ function captureHistorySnapshot(
   };
 }
 
+/** Pushes or coalesces a snapshot onto the history stack while pruning entries above `maxEntries`. */
 export function recordEditorHistorySnapshot(
   stack: EditorHistoryStack,
   snapshot: EditorHistorySnapshot,
@@ -206,6 +215,7 @@ export function recordEditorHistorySnapshot(
   return "recorded";
 }
 
+/** Pops the latest past snapshot, pushes current to `future`, and returns an isolated restore copy. */
 export function undoEditorHistoryStack(
   stack: EditorHistoryStack,
   fallbackCurrent: EditorHistorySnapshot
@@ -222,6 +232,7 @@ export function undoEditorHistoryStack(
   return cloneEditorHistorySnapshot(previous);
 }
 
+/** Pops the next snapshot from `future`, pushes current to `past`, and returns an isolated restore copy. */
 export function redoEditorHistoryStack(
   stack: EditorHistoryStack,
   fallbackCurrent: EditorHistorySnapshot

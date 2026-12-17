@@ -15,6 +15,7 @@ export const TRAILING_CLICK_IGNORE_MS = 1000;
 export const AUTO_ZOOM_MERGE_GAP_MS = 2500;
 export const AUTO_ZOOM_MIN_SEGMENT_MS = 100;
 
+/** Discrete focal event extracted from cursor clicks, pointer dwells, or frame-diff hover analysis. */
 export interface AutoZoomTriggerPoint {
   timeMs: number;
   cx: number;

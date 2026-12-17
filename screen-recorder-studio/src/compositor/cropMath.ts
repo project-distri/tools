@@ -8,6 +8,7 @@
  */
 import type { SegmentBounds } from "../physics/cameraMath";
 
+/** Normalized `[0..1]` source frame sub-rectangle for non-destructive crop. */
 export interface CropRectNorm {
   x: number;
   y: number;
@@ -15,6 +16,7 @@ export interface CropRectNorm {
   h: number;
 }
 
+/** Clamps crop origin and extents within `[0..0.9]` and `>= 0.08` minimum box size. */
 export function clampCropRect(rect?: Partial<CropRectNorm> | null): CropRectNorm {
   const x = Math.max(0, Math.min(0.9, rect?.x ?? 0));
   const y = Math.max(0, Math.min(0.9, rect?.y ?? 0));
@@ -23,6 +25,7 @@ export function clampCropRect(rect?: Partial<CropRectNorm> | null): CropRectNorm
   return { x, y, w, h };
 }
 
+/** Returns true when `cropRect` covers practically the full uncropped frame (`<= 0.002` tolerance). */
 export function isFullCropRect(rect?: Partial<CropRectNorm> | null): boolean {
   if (!rect) return true;
   return (

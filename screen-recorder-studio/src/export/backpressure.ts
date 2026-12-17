@@ -302,6 +302,10 @@ export function pickMobileSafeAvcLevelByte(width?: number, height?: number): num
   return 0x34;
 }
 
+/**
+ * Picks an AVC codec string whose profile/level satisfies hardware encoders
+ * (capping level for iOS/mobile compatibility at high frame dimensions).
+ */
 export function pickMobileSafeAvcCodec(width?: number, height?: number): string {
   const w = typeof width === "number" && width > 0 ? width : 0;
   const h = typeof height === "number" && height > 0 ? height : 0;

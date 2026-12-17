@@ -61,6 +61,7 @@ function isConvexClockwiseQuad(pts: readonly [Point2D, Point2D, Point2D, Point2D
   return true;
 }
 
+/** Stage overlay exposing interactive 4-corner perspective drag handles for the active privacy mask. */
 export function MaskGimbalOverlay({
   masks,
   selectedMaskId,

@@ -42,6 +42,7 @@ import {
   type EditorHistoryStack,
 } from "./history";
 
+/** Currently selected region IDs across every timeline track. */
 export interface TimelineSelection {
   selectedClipId: string | null;
   selectedZoomId: string | null;

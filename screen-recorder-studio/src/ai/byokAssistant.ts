@@ -28,6 +28,7 @@ import {
   splitClipAtTime,
 } from "../schema/spanMath";
 
+/** Supported local or user-supplied BYOK LLM providers for timeline copilot edits. */
 export type ByokProvider = "local" | "openai" | "anthropic" | "gemini";
 
 export const ByokZoomOpSchema = z.object({
@@ -119,6 +120,7 @@ export const ByokTimelineOperationSchema = z.discriminatedUnion("type", [
   ByokAddNoteOpSchema,
 ]);
 
+/** Structured non-destructive timeline mutation proposed by the AI copilot before user review. */
 export type ByokTimelineOperation = z.infer<typeof ByokTimelineOperationSchema>;
 
 export const ByokResponseEnvelopeSchema = z.object({
@@ -390,6 +392,7 @@ export function parseLocalByokCommand(
   return ops;
 }
 
+/** Execution options and timeline context supplied to `runByokTimelinePrompt`. */
 export interface RunByokPromptOptions {
   provider: ByokProvider;
   apiKey?: string;

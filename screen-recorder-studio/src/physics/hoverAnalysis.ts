@@ -33,6 +33,7 @@ export const MIN_SCROLL_TEXTURE = 6.0;
 export const MERGE_MS = 120.0;
 export const RING_FRAMES = 48;
 
+/** Computes aspect-preserving low-resolution frame dimensions bounded by `maxEdge` for fast pixel diffing. */
 export function computeAnalysisDimensions(
   sourceWidth: number,
   sourceHeight: number
@@ -362,6 +363,7 @@ function pointerAtTime(
   return { pointer: [px, py], busy };
 }
 
+/** Normalized `[0..1]` focal center and pixel coordinates of a localized UI motion cluster. */
 export interface LocalizedActivityTarget {
   /** Normalized `[0..1]` horizontal centroid of the compact UI pixel change. */
   cx: number;
@@ -468,6 +470,7 @@ export function detectLocalizedActivityTarget(
   };
 }
 
+/** Pair of timestamp-only triggers and spatially localized hover points produced by video frame scanning. */
 export interface HoverBlobAnalysisResult {
   timestampsMs: number[];
   hoverPoints: Array<{ timeMs: number; cx: number; cy: number; source: "hover" }>;

@@ -28,17 +28,20 @@ import {
   RECORDING_TIMESLICE_MS,
 } from "./displayCapture";
 
+/** Minimal writable stream interface matching Chromium `FileSystemWritableFileStream`. */
 export interface DirectSaveWritable {
   write(data: Blob | Uint8Array | ArrayBuffer): Promise<void>;
   close(): Promise<void>;
   abort?(): Promise<void>;
 }
 
+/** Returns true when `window.showSaveFilePicker` is available for direct-to-disk writes. */
 export function supportsSaveFilePicker(): boolean {
   if (typeof window === "undefined") return false;
   return typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker === "function";
 }
 
+/** Prompts the user for a local file destination and opens its writable stream for live recording mirroring. */
 export async function pickDirectSaveWritable(
   suggestedName: string,
   container: "webm" | "mp4"
@@ -150,6 +153,7 @@ export class OpfsWorkerClient {
   }
 }
 
+/** Sequentially backed chunk receiver writing captured blobs to OPFS, IDB spool, or RAM. */
 export interface TrackChunkSink {
   readonly entryKey: string;
   readonly mimeType: string;
@@ -166,6 +170,7 @@ export interface TrackChunkSink {
   abortCleanup: () => Promise<void>;
 }
 
+/** Abstract spool interface used by `createTrackChunkSink` when falling back to IndexedDB chunk persistence. */
 export interface SpoolLike {
   readonly sessionId: string;
   appendChunk(chunk: Blob): Promise<void>;
@@ -175,6 +180,10 @@ export interface SpoolLike {
   dispose(): Promise<void>;
 }
 
+/**
+ * Instantiates a crash-durable track chunk sink choosing OPFS (`SyncAccessHandle` worker) first,
+ * IndexedDB chunk spooling second, or bounded in-memory buffering when browser storage is unavailable.
+ */
 export async function createTrackChunkSink(options: {
   entryKey?: string;
   mimeType: string;
@@ -392,6 +401,7 @@ export async function createTrackChunkSink(options: {
   };
 }
 
+/** Minimal `MediaRecorder` contract abstracted for deterministic chunk-sink testing. */
 export interface RecorderLike {
   readonly state: RecordingState;
   ondataavailable: ((event: BlobEvent) => unknown) | null;
@@ -404,6 +414,7 @@ export interface RecorderLike {
   requestData(): void;
 }
 
+/** Lifecycle handle returned by `attachRecorderChunkPipeline` for start and buffered drain/stop. */
 export interface AttachedRecorderPipeline {
   readonly start: () => void;
   readonly stopAndDrain: () => Promise<{ sizeBytes: number }>;

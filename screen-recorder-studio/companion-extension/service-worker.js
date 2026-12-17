@@ -1,4 +1,6 @@
 /**
+ * @module companion-extension/service-worker
+ *
  * MV3 Background Service Worker for DistriDash Studio Companion.
  * Stays idle unless toggled via popup or Studio page signal, then injects the
  * Shadow DOM companion overlay and relays click/mask telemetry between tabs.

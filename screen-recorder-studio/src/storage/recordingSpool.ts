@@ -27,6 +27,7 @@ interface RecordingSpoolChunk {
   blob: Blob;
 }
 
+/** Persistence adapter interface implemented by IndexedDB and in-memory recording spools. */
 export interface RecordingSpoolBackend {
   initialize(): Promise<void>;
   createSession(session: RecordingSpoolSessionRecord): Promise<void>;
@@ -41,6 +42,7 @@ export interface RecordingSpoolBackend {
   getSession?(sessionId: string): Promise<RecordingSpoolSessionRecord | null>;
 }
 
+/** Recovered crash-spool session metadata paired with its reassembled media `Blob`. */
 export type RecoveredRecordingSpool = RecordingSpoolSessionRecord & {
   blob: Blob;
 };
@@ -79,6 +81,7 @@ const createSessionId = () => {
   return `recording-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 };
 
+/** Error thrown when queued spool chunks exceed the `32 MiB` backpressure limit before flushing. */
 export class RecordingSpoolBackpressureError extends Error {
   constructor() {
     super("Recording spool write queue exceeded pending byte budget");
@@ -86,6 +89,7 @@ export class RecordingSpoolBackpressureError extends Error {
   }
 }
 
+/** IndexedDB chunk spool backend storing sequential media blobs and session heartbeats. */
 export class IndexedDbRecordingSpoolBackend implements RecordingSpoolBackend {
   private databasePromise: Promise<IDBDatabase> | null = null;
 
@@ -253,6 +257,7 @@ export class MemoryRecordingSpoolBackend implements RecordingSpoolBackend {
   }
 }
 
+/** Crash-resilient bounded chunk spool writing live capture data into persistent storage. */
 export class RecordingSpool {
   private session: RecordingSpoolSessionRecord;
   private nextChunkIndex = 0;
@@ -426,6 +431,7 @@ export class RecordingSpool {
   }
 }
 
+/** Returns `true` when IndexedDB crash-spooling is available in the current environment. */
 export function canUseRecordingSpool(): boolean {
   return typeof indexedDB !== "undefined";
 }
@@ -499,6 +505,7 @@ export async function listOrphanedRecordingSpoolMetadata(
   return orphans.sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
+/** Sweeps abandoned IndexedDB recording spools (`>= 3 min` idle), pruning 14-day-old entries and loading blobs. */
 export async function recoverOrphanedRecordingSpools(
   backend: RecordingSpoolBackend = new IndexedDbRecordingSpoolBackend(),
   options: { minIdleMs?: number; maxAgeMs?: number; now?: number } = {}
@@ -525,6 +532,7 @@ export async function recoverOrphanedRecordingSpools(
   return recovered.sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
+/** Lists all persisted recording spool session headers ordered newest-first. */
 export async function listRecordingSpoolSessions(
   backend: RecordingSpoolBackend = new IndexedDbRecordingSpoolBackend()
 ): Promise<RecordingSpoolSessionRecord[]> {
@@ -533,6 +541,7 @@ export async function listRecordingSpoolSessions(
   return sessions.sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
+/** Loads and concatenates chunk blobs for a single stored recording spool session ID. */
 export async function recoverRecordingSpoolSession(
   sessionId: string,
   backend: RecordingSpoolBackend = new IndexedDbRecordingSpoolBackend()
@@ -552,6 +561,7 @@ export async function recoverRecordingSpoolSession(
   };
 }
 
+/** Deletes a recovered or discarded crash spool session and its IndexedDB chunk rows. */
 export async function deleteRecoveredRecordingSpool(
   sessionId: string,
   backend: RecordingSpoolBackend = new IndexedDbRecordingSpoolBackend()

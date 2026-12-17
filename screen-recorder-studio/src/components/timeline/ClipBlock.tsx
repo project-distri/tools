@@ -24,6 +24,7 @@ interface ClipBlockProps {
   onTrimEdge?: (side: "left" | "right", nextSourceMs: number, coalesce: boolean) => void;
 }
 
+/** Interactive timeline block displaying a clip's thumbnail/waveform summary, trim handles, and selection ring. */
 export function ClipBlock({
   clip,
   index,

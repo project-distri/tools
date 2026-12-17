@@ -17,6 +17,7 @@ interface TrackLaneProps {
   children: ReactNode;
 }
 
+/** Reusable horizontal timeline lane row supporting ghost quick-add hover previews. */
 export function TrackLane({
   label,
   heightPx = 38,

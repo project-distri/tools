@@ -94,6 +94,7 @@ function downloadTextFile(filename: string, contents: string, mime = "text/plain
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Right-rail studio panel for audio mastering, voice enhancement, Pocket TTS synthesis, and ASR captions. */
 export function AudioAndCaptionsPanel({
   mode,
   onChangeMode,

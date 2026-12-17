@@ -15,11 +15,16 @@ const DEFAULT_SEARCH_SEC = 0.01; // ±10 ms similarity search
 const TARGET_GRAINS = 8;
 const PASSTHROUGH_EPSILON = 1e-3;
 
+/** Tuning parameters for the WSOLA grain window and correlation search half-width. */
 export interface WsolaOptions {
   frameSec?: number;
   searchSec?: number;
 }
 
+/**
+ * Stateful streaming Waveform Similarity Overlap-Add (WSOLA) time-stretcher that preserves
+ * voice pitch while scaling clip playback speed.
+ */
 export class WsolaTimeStretcher {
   private readonly channels: number;
   private readonly tempo: number;

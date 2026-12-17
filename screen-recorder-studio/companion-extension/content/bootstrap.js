@@ -1,4 +1,6 @@
 /**
+ * @module companion-extension/content/bootstrap
+ *
  * Lightweight MV3 Content Bootstrap (< 3 KB) injected idempotently.
  * - Advertises `data-distridash-extension-installed="true"` on DistriDash origins.
  * - Dynamically imports `content/overlay.js` ONLY when activated so normal pages incur

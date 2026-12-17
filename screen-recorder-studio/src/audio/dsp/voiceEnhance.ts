@@ -20,6 +20,7 @@ export const RNNOISE_VAD_SPEECH_THRESHOLD = 0.6;
 export const RNNOISE_CACHE_NAME = "distridash-recorder-models-v1";
 export const RNNOISE_WASM_URL = "./models/rnnoise.wasm";
 
+/** Resolves the lazy-loaded RNNoise WASM bundle URL relative to the document base. */
 export function resolveRnnoiseWasmUrl(relUrl = RNNOISE_WASM_URL): string {
   if (/^https?:\/\//i.test(relUrl)) return relUrl;
   const cleanRel = relUrl.replace(/^\.\//, "");
@@ -40,15 +41,19 @@ export function resolveRnnoiseWasmUrl(relUrl = RNNOISE_WASM_URL): string {
 
 const BUTTERWORTH_Q: readonly [number, number] = [0.541196100146197, 1.3065629648763765];
 
+/** Named voice tone-shaping EQ presets applied prior to loudness mastering. */
 export type VoiceEqPreset = "flat" | "studio-clarity" | "broadcast-warmth" | "de-boom";
+/** Impulse suppression intensity applied prior to noise suppression (`off`, `light`, `strong`). */
 export type DeclickStrength = "off" | "light" | "strong";
 
+/** Filter band specification used by `compileToneSections` to build biquad EQ cascades. */
 export type ToneBand =
   | { type: "highpass"; hz: number }
   | { type: "lowshelf"; hz: number; gainDb: number }
   | { type: "bell"; hz: number; gainDb: number; q: number }
   | { type: "highshelf"; hz: number; gainDb: number };
 
+/** Normalized `a0 = 1` IIR biquad filter coefficients for double-precision voice EQ. */
 export interface BiquadCoefficients {
   b0: number;
   b1: number;
@@ -89,6 +94,7 @@ function normalizeBiquad(
   return s;
 }
 
+/** Computes normalized 2nd-order Butterworth high-pass biquad coefficients at `hz`. */
 export function createHighPassBiquad(
   hz: number,
   q: number,
@@ -101,6 +107,7 @@ export function createHighPassBiquad(
   return normalizeBiquad((1 + cos) / 2, -(1 + cos), (1 + cos) / 2, 1 + alpha, -2 * cos, 1 - alpha);
 }
 
+/** Computes normalized low-shelf or high-shelf EQ biquad coefficients at `hz`. */
 export function createShelfBiquad(
   hz: number,
   gainDb: number,
@@ -128,6 +135,7 @@ export function createShelfBiquad(
   );
 }
 
+/** Computes normalized peaking bell EQ biquad coefficients centered at `hz`. */
 export function createBellBiquad(
   hz: number,
   gainDb: number,
@@ -153,6 +161,7 @@ export function createBellBiquad(
   );
 }
 
+/** Returns the ordered filter band list corresponding to a `VoiceEqPreset`. */
 export function getPresetToneBands(preset: VoiceEqPreset): ToneBand[] {
   switch (preset) {
     case "studio-clarity":
@@ -182,6 +191,7 @@ export function getPresetToneBands(preset: VoiceEqPreset): ToneBand[] {
   }
 }
 
+/** Compiles an array of symbolic `ToneBand` specs into ordered `BiquadCoefficients[]` sections. */
 export function compileToneSections(
   bands: ToneBand[],
   sampleRate = VOICE_DSP_SAMPLE_RATE
@@ -342,6 +352,7 @@ export function declickPlanarAudio(
   });
 }
 
+/** Abstraction for a loaded RNNoise WASM denoiser instance or CPU spectral fallback. */
 export interface RnnoiseModelHandle {
   ready: boolean;
   source: "cpu-spectral-fallback";
@@ -368,6 +379,7 @@ export async function loadRnnoiseDenoiserOnDemand(): Promise<RnnoiseModelHandle>
   return createCpuFrameDenoiser("cpu-spectral-fallback", hasCachedWeights);
 }
 
+/** Creates a dependency-free 480-sample frame spectral suppressor fallback when RNNoise WASM is unavailable. */
 export function createCpuFrameDenoiser(
   source: "cpu-spectral-fallback" = "cpu-spectral-fallback",
   hasCachedWeights = false
@@ -419,6 +431,7 @@ export function createCpuFrameDenoiser(
   };
 }
 
+/** Enhanced planar PCM channels paired with active backend telemetry from `enhanceVoiceAudio`. */
 export interface DenoiseResult {
   channels: Float32Array[];
   speechFrames: number;

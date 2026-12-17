@@ -7,8 +7,10 @@
  */
 import type { SegmentBounds } from "../physics/cameraMath";
 
+/** Normalized 2D coordinate tuple `[x, y]` in `[0, 1]` stage or UV space. */
 export type PointTuple = readonly [number, number];
 
+/** Projected quad vertex list defining the footage card inside normalized `[0, 1]` stage space. */
 export interface FootageQuad {
   /** Normalized `[TL, TR, BR, BL]` corners in stage `[0, 1]` coordinates. */
   corners: readonly [PointTuple, PointTuple, PointTuple, PointTuple];
@@ -16,6 +18,7 @@ export interface FootageQuad {
   projective: boolean;
 }
 
+/** Builds an axis-aligned planar `FootageQuad` from `(x, y, width, height)` in stage space. */
 export function rectQuad(x: number, y: number, width: number, height: number): FootageQuad {
   return {
     corners: [

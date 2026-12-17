@@ -9,11 +9,13 @@
  *   - `normalizeRegionSpan`, `spansOverlap`, `splitClipAtTime`, `deleteClipAndRipple`
  */
 
+/** Minimal timeline interval with start/end millisecond bounds. */
 export interface SpanLike {
   startMs: number;
   endMs: number;
 }
 
+/** Tagged span carrying a canonical identity hash for boundary coalescing. */
 export interface IdentifiedSpan {
   id: string;
   start: number;
@@ -21,6 +23,7 @@ export interface IdentifiedSpan {
   identity: string;
 }
 
+/** Coalesced interval merging adjacent spans that share the same semantic identity. */
 export interface MergedSpan {
   start: number;
   end: number;
@@ -28,6 +31,7 @@ export interface MergedSpan {
   identity: string;
 }
 
+/** Timeline clip span carrying source in/out trim bounds and playback rate. */
 export interface ClipSpanLike {
   id: string;
   assetId: string;
@@ -137,10 +141,12 @@ export function clampSpanAgainstNeighbours(
   }
 }
 
+/** Returns true when two half-open intervals `[startMs, endMs)` overlap. */
 export function spansOverlap(left: SpanLike, right: SpanLike): boolean {
   return left.endMs > right.startMs && left.startMs < right.endMs;
 }
 
+/** Clamps a desired `[startMs, endMs]` span cleanly inside `[0, totalMs]` honoring `minDurationMs`. */
 export function normalizeRegionSpan(params: {
   startMs: number;
   endMs: number;
@@ -159,10 +165,12 @@ export function normalizeRegionSpan(params: {
   return { startMs: normalizedStart, endMs: normalizedEnd };
 }
 
+/** Returns a clip's effective source-media start offset (falling back to timeline `startMs`). */
 export function getClipSourceStartMs(clip: Pick<ClipSpanLike, "startMs" | "sourceStartMs">): number {
   return clip.sourceStartMs ?? clip.startMs;
 }
 
+/** Returns clips sorted chronologically by `startMs` then `endMs`. */
 export function sortClipRegions<T extends Pick<ClipSpanLike, "startMs" | "endMs">>(clips: T[]): T[] {
   return [...clips].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 }
@@ -190,10 +198,12 @@ export function packClipSequence<T extends ClipSpanLike>(clips: T[]): T[] {
   });
 }
 
+/** Sorts clips chronologically and packs gaps contiguously starting at `0 ms`. */
 export function closeClipGaps<T extends ClipSpanLike>(clips: T[]): T[] {
   return packClipSequence(sortClipRegions(clips));
 }
 
+/** Moves clip `id` to `sequenceIndex` and repacks the full clip timeline contiguously. */
 export function reorderClipSequence<T extends ClipSpanLike>(
   clips: T[],
   id: string,
@@ -221,6 +231,7 @@ function mapWithinClip(timeMs: number, before: ClipSpanLike, after: ClipSpanLike
   );
 }
 
+/** Projects a timeline timestamp across before/after clip sequences after splits, deletes, or speed changes. */
 export function mapClipSequenceTime(
   timeMs: number,
   before: ClipSpanLike[],
@@ -241,6 +252,7 @@ export function mapClipSequenceTime(
   return following ? after.find((c) => c.id === following.id)!.startMs : afterEnd;
 }
 
+/** Repositions point-anchored regions (`AudioRegion`) across clip ripples, pruning regions stranded in deleted trailing clips. */
 export function rippleRegionAnchors<T extends SpanLike>(
   regions: T[],
   before: ClipSpanLike[],
@@ -260,6 +272,7 @@ export function rippleRegionAnchors<T extends SpanLike>(
   });
 }
 
+/** Structural minimal interface for a caption word token processed by span utilities. */
 export interface CaptionWordLike {
   id: string;
   startMs: number;
@@ -269,6 +282,7 @@ export interface CaptionWordLike {
   source?: "asr" | "user" | "synth";
 }
 
+/** Structural minimal interface for a timed caption cue processed by span utilities. */
 export interface CaptionCueLike {
   id: string;
   startMs: number;

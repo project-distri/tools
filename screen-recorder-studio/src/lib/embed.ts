@@ -1,4 +1,6 @@
 /**
+ * @module lib/embed
+ *
  * Embed detection and parent theme synchronization utilities matching
  * `distridash-tools` shared iframe bridge conventions (`scripts/embed-bridge.js`).
  */
@@ -16,6 +18,7 @@ export function isEmbedMode(search: string = typeof window !== "undefined" ? win
   }
 }
 
+/** Validates whether a parent frame `postMessage` origin is allowed to update embed theme state. */
 export function isAllowedParentThemeOrigin(origin: string, currentOrigin: string): boolean {
   if (!origin || !currentOrigin) return false;
   if (origin === currentOrigin) return true;

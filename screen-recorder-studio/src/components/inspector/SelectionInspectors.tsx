@@ -78,6 +78,7 @@ function SelectionHeaderActions({
   );
 }
 
+/** Inspector controls for trimming, speeding, muting, and gain-staging the selected clip region. */
 export function ClipSelectionInspector({
   clip,
   canDelete,
@@ -205,6 +206,7 @@ function PlaybackSpeedSlider({
   );
 }
 
+/** Inspector controls for blur/pixelate/solid mode, shape, intensity, color, and quad reset of a mask. */
 export function MaskSelectionInspector({
   mask,
   onUpdateMask,
@@ -298,6 +300,7 @@ export function MaskSelectionInspector({
   );
 }
 
+/** Inspector controls for auxiliary audio region volume, fade ramps, speech ducking, and removal. */
 export function AudioSelectionInspector({
   audioRegion,
   onUpdateAudio,

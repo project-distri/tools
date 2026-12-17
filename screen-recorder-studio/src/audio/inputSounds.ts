@@ -12,8 +12,10 @@ export const SOUND_CEILING_KNEE = 0.891; // -1 dBFS knee
 export const SOUND_CEILING = 0.999;
 export const DEFAULT_INPUT_SAMPLE_RATE = 48_000;
 
+/** Identifier for built-in synthesized click and keystroke Foley sound packs. */
 export type InputSoundPackId = "mechanical" | "laptop" | "soft-pop" | "mouse-click";
 
+/** Scheduled stereo input-sound synthesis event derived from cursor or typing telemetry. */
 export interface InputSoundTrigger {
   timeSec: number;
   kind: "click" | "key";

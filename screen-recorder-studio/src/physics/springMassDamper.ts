@@ -10,23 +10,27 @@ export const CRITICAL_EPSILON = 0.01;
 export const REST_VELOCITY_THRESHOLD = 0.0001;
 export const REST_DISPLACEMENT_THRESHOLD = 0.00001;
 
+/** Two-dimensional vector used for normalized viewport focus and velocity state. */
 export interface Vec2 {
   x: number;
   y: number;
 }
 
+/** Physical stiffness, damping, and mass parameters driving critically damped camera motion. */
 export interface SpringConfig {
   tension: number;
   mass: number;
   friction: number;
 }
 
+/** Stability classification derived from the damping ratio (`zeta`). */
 export type SpringRegime =
   | "underdamped"
   | "critically-damped"
   | "overdamped"
   | "overdamped-degenerate";
 
+/** Named camera feel presets exposed in the zoom and stage inspectors. */
 export type CameraSpringPresetId = "mellow" | "smooth" | "balanced" | "snappy" | "instant";
 
 export const CAMERA_SPRING_PRESETS: Record<
@@ -47,6 +51,7 @@ export function resolveCameraSpringConfig(preset: CameraSpringPresetId = "smooth
   return CAMERA_SPRING_PRESETS[preset] ?? CAMERA_SPRING_PRESETS.smooth;
 }
 
+/** Precomputed exponential closed-form coefficients for stepping a spring over a fixed `dt`. */
 export interface PreparedSpringStep {
   readonly regime: SpringRegime;
   readonly solve: (displacement: number, velocity: number) => [number, number];

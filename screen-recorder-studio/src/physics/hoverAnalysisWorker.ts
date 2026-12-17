@@ -6,6 +6,7 @@
  */
 import { HoverDetector } from "./hoverAnalysis";
 
+/** Request messages posted to the UI hover heatmap Web Worker. */
 export type HoverWorkerRequest =
   | { type: "init"; width: number; height: number }
   | {
@@ -17,6 +18,7 @@ export type HoverWorkerRequest =
     }
   | { type: "finish" };
 
+/** Progress, completion, or error messages emitted by the hover analysis worker. */
 export type HoverWorkerResponse = {
   type: "result";
   changesMs: number[];

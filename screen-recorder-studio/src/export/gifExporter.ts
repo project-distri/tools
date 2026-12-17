@@ -9,6 +9,7 @@
  */
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
 
+/** Frame rate, palette quantization, and transparent-canvas options for GIF export. */
 export interface GifExportOptions {
   width: number;
   height: number;
@@ -23,6 +24,7 @@ export interface GifExportOptions {
   isCancelled?: () => boolean;
 }
 
+/** Encoded animated GIF Blob and realized dimensions/frame count. */
 export interface GifExportResult {
   blob: Blob;
   bytes: Uint8Array;

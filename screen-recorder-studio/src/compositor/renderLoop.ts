@@ -10,6 +10,7 @@
 export const SCRUB_THROTTLE_MS = 16;
 export const HIGH_RES_SETTLE_DELAY_MS = 150;
 
+/** Callbacks and optional clock/timer overrides passed to `createPreviewRenderLoop`. */
 export interface PreviewRenderLoopOptions {
   ticker?: {
     readonly started: boolean;
@@ -25,6 +26,7 @@ export interface PreviewRenderLoopOptions {
   nowFn?: () => number;
 }
 
+/** Control interface exposed to `StageCompositorView` for invalidation, play/tab visibility, and teardown. */
 export interface PreviewRenderLoopHandle {
   requestRender: (options?: { immediateScrub?: boolean }) => void;
   setState: (playing: boolean, suspendRendering: boolean) => void;

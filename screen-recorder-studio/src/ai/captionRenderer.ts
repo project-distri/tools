@@ -15,6 +15,7 @@ import {
   type TimelineEditableState,
 } from "../schema/project";
 
+/** Vertical placement anchor for burned-in subtitle cards on the composited stage. */
 export type CaptionPosition = "bottom" | "center" | "top";
 
 /**

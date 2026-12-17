@@ -12,6 +12,7 @@ import { X } from "lucide-react";
 export const COUNTDOWN_FADE_MS = 220;
 export const COUNTDOWN_REMOVE_LEAD_MS = 140;
 
+/** Fade and unmount millisecond offsets governing pre-roll countdown dismissal. */
 export interface CountdownSchedule {
   totalDurationMs: number;
   fadeStartMs: number;
@@ -35,6 +36,7 @@ interface CountdownOverlayProps {
   onCancel: () => void;
 }
 
+/** Full-screen cancellable pre-roll timer overlay that disappears cleanly before capture frame 0. */
 export function CountdownOverlay({ delaySeconds, visible, onCancel }: CountdownOverlayProps) {
   const [remaining, setRemaining] = useState(delaySeconds);
   const [fading, setFading] = useState(false);

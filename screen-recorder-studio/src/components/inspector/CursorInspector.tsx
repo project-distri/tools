@@ -45,6 +45,7 @@ function formatMmSsDec(ms: number): string {
   return `${s.toFixed(1)}s`;
 }
 
+/** Left-rail inspector for cursor style, click ripple visuals, waypoint deletion, and Foley packs. */
 export function CursorInspector({
   appearance,
   cursorSamples,

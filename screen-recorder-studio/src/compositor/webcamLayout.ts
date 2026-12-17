@@ -7,6 +7,7 @@
  */
 import type { CanvasAppearance } from "../schema/project";
 
+/** Named corner/edge anchor preset mapped to normalized `[posX, posY]` coordinates. */
 export interface WebcamAnchorPreset {
   id: string;
   label: string;
@@ -26,6 +27,7 @@ export const WEBCAM_ANCHOR_GRID: readonly WebcamAnchorPreset[] = [
   { id: "bottom-right", label: "Bottom right", x: 1, y: 1 },
 ];
 
+/** Resolved pixel placement, size, corner radius, and mirroring flag for the PiP webcam bubble. */
 export interface WebcamTileRect {
   x: number;
   y: number;

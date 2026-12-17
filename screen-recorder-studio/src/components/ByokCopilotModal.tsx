@@ -23,6 +23,7 @@ interface ByokCopilotModalProps {
   onNotify: (message: string, tone?: "info" | "success" | "warning") => void;
 }
 
+/** Modal dialog for configuring client-side Ollama/BYOK keys and reviewing proposed AI timeline edits. */
 export function ByokCopilotModal({
   open,
   project,

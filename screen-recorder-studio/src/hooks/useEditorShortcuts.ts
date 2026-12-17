@@ -22,6 +22,7 @@ const QUICK_ZOOM_DEPTHS: Record<string, number> = {
   "4": 3.2,
 };
 
+/** Registers global NLE keyboard shortcuts for playback, clip razor/zoom edits, and panels. */
 export function useEditorShortcuts(options: {
   enabled: boolean;
   onTogglePlay: () => void;

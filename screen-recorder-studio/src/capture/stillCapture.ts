@@ -17,6 +17,7 @@ interface ImageCaptureLike {
   grabFrame(): Promise<ImageBitmap>;
 }
 
+/** Captures a full-resolution PNG frame from the display video track (`ImageCapture` or `<video>` fallback). */
 export async function captureStillPngFromStream(
   stream: MediaStream,
   filenamePrefix = "distridash-screenshot"
@@ -141,6 +142,7 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+/** Triggers an immediate browser file download for a generated `Blob` and cleans up its object URL. */
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -153,6 +155,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+/** Copies a PNG screenshot `Blob` to the system clipboard when `ClipboardItem` is supported. */
 export async function copyPngBlobToClipboard(blob: Blob): Promise<boolean> {
   if (
     typeof navigator === "undefined" ||
@@ -169,6 +172,7 @@ export async function copyPngBlobToClipboard(blob: Blob): Promise<boolean> {
   }
 }
 
+/** Resolves the sibling Screenshot Beautifier route for both `/tools/` subpath and standalone builds. */
 export function resolveScreenshotBeautifierUrl(): string {
   if (typeof window === "undefined") return "/tools/screenshot-beautifier/";
   if (window.location.pathname.includes("/tools/screen-recorder-studio")) {

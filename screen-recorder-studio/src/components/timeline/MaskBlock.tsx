@@ -24,6 +24,7 @@ interface MaskBlockProps {
   ) => void;
 }
 
+/** Interactive timeline block representing a timed privacy blur, pixelate, solid, or spotlight mask. */
 export function MaskBlock({
   region,
   selected,

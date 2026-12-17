@@ -66,6 +66,7 @@ function formatMmSs(ms: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+/** Contextual inspector for zoom region magnification, target/follow mode, spring feel, and auto-zoom. */
 export function ZoomInspector({
   zooms,
   selectedZoom,

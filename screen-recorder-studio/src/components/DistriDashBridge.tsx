@@ -18,6 +18,7 @@ interface DistriDashBridgeProps {
   variant?: "banner" | "rail";
 }
 
+/** Renders the subtle "Built by DistriDash" attribution banner or compact inspector rail card. */
 export function DistriDashBridge({ variant = "banner" }: DistriDashBridgeProps) {
   if (variant === "rail") {
     return (

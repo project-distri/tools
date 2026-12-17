@@ -64,6 +64,7 @@ function triggerBlobDownload(blob: Blob, fileName: string): boolean {
   }
 }
 
+/** Modal dialog configuring and driving client-side MP4, WebM, GIF, or raw stems ZIP exports. */
 export function ExportModal({
   open,
   project,

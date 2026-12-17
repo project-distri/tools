@@ -41,6 +41,7 @@ const SHORTCUT_GROUPS: readonly {
   },
 ];
 
+/** Modal cheat-sheet displaying keyboard shortcuts for Studio playback, razor splits, and zooms. */
 export function ShortcutsModal({
   open,
   onClose,

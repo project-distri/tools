@@ -1,3 +1,7 @@
+/**
+ * @module vite-plugins/swPrecache
+ * Build-time Vite plugin generating a hashed asset precache list into `dist/sw.js`.
+ */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -22,6 +26,7 @@ function collectPrecacheFiles(rootDir, currentDir = rootDir) {
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
+/** Vite build plugin injecting hashed bundle assets & cache version hash into `dist/sw.js`. */
 export function injectSwPrecacheManifest() {
   let outDir = "";
   return {

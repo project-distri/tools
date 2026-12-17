@@ -1,4 +1,6 @@
 /**
+ * @module sw
+ *
  * Service Worker for DistriDash Screen Recorder & Demo Studio
  *
  * Strategy:
@@ -24,6 +26,7 @@ const SHELL_PRECACHE_URLS = [
 const MODEL_ASSET_RE = /\.(wasm|onnx|bin|safetensors|tflite|gguf)(\?.*)?$/i;
 const DEV_BYPASS_RE = /(\/@vite\/|\/@react-refresh|\/src\/|\/node_modules\/)/;
 
+/** Returns true for remote AI model weights, WASM binaries, and HF model URLs eligible for cache-first persistence. */
 function isModelWeightUrl(url) {
   return (
     MODEL_ASSET_RE.test(url.pathname) ||
@@ -33,6 +36,7 @@ function isModelWeightUrl(url) {
   );
 }
 
+/** Excludes failed (`!ok`), opaque cross-origin, and synthetic network error responses from Service Worker caches. */
 function isCacheableResponse(response) {
   return Boolean(
     response &&
@@ -42,6 +46,7 @@ function isCacheableResponse(response) {
   );
 }
 
+/** Clones redirected fetch responses without the redirected flag so offline navigations succeed cleanly. */
 async function normalizeCacheableResponse(response) {
   if (!response.redirected) return response;
   const buf = await response.clone().arrayBuffer();
@@ -52,6 +57,7 @@ async function normalizeCacheableResponse(response) {
   });
 }
 
+/** Builds a clean 503 HTML response when offline navigation finds neither `./index.html` nor `./` in cache. */
 function createOfflineHtmlResponse() {
   return new Response(
     "<!doctype html><meta charset='utf-8'><title>Offline</title><body style='font-family:system-ui;padding:2rem'><h1>You are offline</h1><p>Open Screen Recorder Studio once while connected to finish caching offline assets.</p></body>",

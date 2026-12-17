@@ -12,6 +12,7 @@ export interface WaveformWorkerRequest {
   samples: number;
 }
 
+/** Response payload emitted by `waveformWorker` containing normalized peak samples or an error string. */
 export interface WaveformWorkerResponse {
   requestId: number;
   peaks?: Float32Array;

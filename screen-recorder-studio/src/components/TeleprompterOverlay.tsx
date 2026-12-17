@@ -21,6 +21,7 @@ interface TeleprompterOverlayProps {
   autoScrollActive?: boolean;
 }
 
+/** Draggable/floating script scroller overlay synced optionally to live recording state. */
 export function TeleprompterOverlay({
   open,
   onClose,

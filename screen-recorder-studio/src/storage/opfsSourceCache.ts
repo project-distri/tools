@@ -10,6 +10,7 @@ export const OPFS_COPY_CHUNK_BYTES = 32 * 1024 * 1024;
 export const MAX_IN_MEMORY_SOURCE_BYTES = 256 * 1024 * 1024;
 export const OPFS_SOURCE_DIR = "distridash-studio-media";
 
+/** Byte progress snapshot reported while copying media chunks into OPFS. */
 export interface OpfsCopyProgress {
   copiedBytes: number;
   totalBytes: number;
@@ -17,10 +18,12 @@ export interface OpfsCopyProgress {
 
 const activeCacheRefs = new Map<string, number>();
 
+/** Increments the in-use reference count for an OPFS key so active recordings/clips resist pruning. */
 export function retainOpfsSource(entryKey: string): void {
   activeCacheRefs.set(entryKey, (activeCacheRefs.get(entryKey) ?? 0) + 1);
 }
 
+/** Decrements the active OPFS reference count cleanly on clip deletion or finalization handoff. */
 export function releaseOpfsSource(entryKey: string): void {
   const refs = activeCacheRefs.get(entryKey);
   if (refs === undefined) return;
@@ -28,24 +31,29 @@ export function releaseOpfsSource(entryKey: string): void {
   else activeCacheRefs.set(entryKey, refs - 1);
 }
 
+/** Returns current reference count for an OPFS file key (used for leak & retention tests). */
 export function getActiveOpfsRefCount(entryKey: string): number {
   return activeCacheRefs.get(entryKey) ?? 0;
 }
 
+/** Clears active OPFS ref counts cleanly between test cases. */
 export function clearAllOpfsRefsForTests(): void {
   activeCacheRefs.clear();
 }
 
+/** Returns true when `navigator.storage.getDirectory` is available. */
 export function hasOpfsSupport(): boolean {
   return typeof navigator !== "undefined" && typeof navigator.storage?.getDirectory === "function";
 }
 
+/** Minimal OPFS directory subset supporting real browsers and deterministic unit test stubs. */
 export interface OpfsDirectoryLike {
   getFileHandle(name: string, options?: { create?: boolean }): Promise<OpfsFileHandleLike>;
   removeEntry(name: string): Promise<void>;
   keys?(): AsyncIterableIterator<string>;
 }
 
+/** Minimal OPFS file handle subset for reading or streaming writable chunks. */
 export interface OpfsFileHandleLike {
   getFile(): Promise<File>;
   createWritable?(): Promise<{
@@ -169,6 +177,7 @@ export async function readMediaFromBrowserOpfs(entryKey: string): Promise<File |
   }
 }
 
+/** Removes an entry from browser OPFS `OPFS_SOURCE_DIR`, ignoring missing keys. */
 export async function deleteMediaFromBrowserOpfs(entryKey: string): Promise<void> {
   if (!hasOpfsSupport()) return;
   try {

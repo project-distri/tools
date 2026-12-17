@@ -72,9 +72,12 @@ import { exportAnimatedGif } from "./gifExporter";
 import { convertRgbaToNv12 } from "./rgbaToNv12";
 import { exportRawStemsZip } from "./stemsExporter";
 
+/** Supported container/codec targets for local compositor export. */
 export type ExportFormat = "mp4" | "webm" | "gif" | "stems";
+/** Preset output resolution tiers (`"source"`, `"720p"`, `"1080p"`, `"4k"`). */
 export type ExportResolutionPreset = "720p" | "1080p" | "4k";
 
+/** Full project, quality, audio-mastering, and progress callback options for `exportStudioMedia`. */
 export interface ExportMediaOptions {
   format: ExportFormat;
   resolution?: ExportResolutionPreset;
@@ -95,6 +98,7 @@ export interface ExportMediaOptions {
   isCancelled?: () => boolean;
 }
 
+/** Final encoded media Blob paired with measured export telemetry and timings. */
 export interface ExportMediaResult {
   format: ExportFormat;
   mimeType: string;

@@ -11,6 +11,7 @@ import { exportCaptionsToSrt, exportCaptionsToVtt } from "../ai/captionRenderer"
 import type { StudioProject } from "../schema/project";
 import { resolveProjectMediaBlob } from "../storage/projectPersistence";
 
+/** Output archive buffer and manifest returned by `exportRawStemsZip`. */
 export interface StemsExportResult {
   blob: Blob;
   bytes: Uint8Array;

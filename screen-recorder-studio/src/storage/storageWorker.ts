@@ -11,6 +11,7 @@ export type StorageWorkerRequest =
   | { id: number; type: "close"; entryKey: string }
   | { id: number; type: "remove"; entryKey: string };
 
+/** RPC reply envelope posted back by the OPFS storage worker for each queued request `id`. */
 export type StorageWorkerResponse =
   | { id: number; ok: true; sizeBytes?: number; syncAccessUsed?: boolean }
   | { id: number; ok: false; error: string };

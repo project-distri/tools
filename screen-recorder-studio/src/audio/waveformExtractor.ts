@@ -13,6 +13,7 @@ import {
 export const DEFAULT_WAVEFORM_PEAKS = 1200;
 export const MAX_WAVEFORM_PEAKS = 200_000;
 
+/** Normalized peak envelope array `[0..1]` alongside the decoded clip duration in milliseconds. */
 export interface AudioPeaksData {
   peaks: Float32Array;
   durationMs: number;

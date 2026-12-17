@@ -36,14 +36,18 @@ export const CompanionTelemetryBundleSchema = z.object({
   }),
 });
 
+/** Normalized blurred DOM element bounding rectangle emitted by the companion extension. */
 export type CompanionMaskRect = z.infer<typeof CompanionMaskRectSchema>;
+/** Validated telemetry packet envelope streamed from the MV3 Chrome companion extension. */
 export type CompanionTelemetryBundle = z.infer<typeof CompanionTelemetryBundleSchema>;
 
+/** Returns true when the optional MV3 Companion extension bootstrap marked the document as ready. */
 export function isCompanionExtensionInstalled(): boolean {
   if (typeof document === "undefined") return false;
   return document.documentElement.getAttribute(COMPANION_INSTALLED_ATTR) === "true";
 }
 
+/** Fails closed unless the sender origin matches the current Studio origin or a trusted DistriDash/local host. */
 export function isAllowedCompanionOrigin(origin: string, currentOrigin: string): boolean {
   if (!origin || !currentOrigin) return false;
   if (origin === currentOrigin) return true;
@@ -69,6 +73,7 @@ export function isAllowedCompanionOrigin(origin: string, currentOrigin: string):
   }
 }
 
+/** Validates sender origin/schema on incoming companion extension telemetry messages. */
 export function parseCompanionTelemetryMessage(
   rawData: unknown,
   origin?: string,

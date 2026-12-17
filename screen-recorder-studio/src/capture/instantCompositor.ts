@@ -17,6 +17,7 @@
 
 export type CompositorCameraShape = "circle" | "squircle" | "rect";
 
+/** Live bezel, padding, and corner-webcam configuration for `InstantCompositor`. */
 export interface InstantCompositorConfig {
   cameraShape: CompositorCameraShape;
   cameraMirrored: boolean;
@@ -36,6 +37,7 @@ export const DEFAULT_INSTANT_COMPOSITOR_CONFIG: InstantCompositorConfig = {
   backdropEnd: "#09090b",
 };
 
+/** Control handle returned by `createInstantCompositor` for hot config updates & teardown. */
 export interface InstantCompositorHandle {
   readonly outputStream: MediaStream;
   readonly mode: "track-processor" | "worker-canvas";
@@ -44,6 +46,7 @@ export interface InstantCompositorHandle {
   dispose: () => void;
 }
 
+/** Reusable pre-rendered gradient & drop-shadow surface keyed by layout parameters. */
 export interface StaticBackdropCache {
   key: string;
   surface: OffscreenCanvas | HTMLCanvasElement;
@@ -57,6 +60,7 @@ type GeneratorCtor = new (init: { kind: "video" }) => MediaStreamTrack & {
   writable: WritableStream<VideoFrame>;
 };
 
+/** Returns true when `MediaStreamTrackProcessor` & `VideoFrame` allow zero-timer screen-clocked compositing. */
 export function supportsTrackProcessorCompositor(): boolean {
   const g = globalThis as unknown as {
     MediaStreamTrackProcessor?: unknown;

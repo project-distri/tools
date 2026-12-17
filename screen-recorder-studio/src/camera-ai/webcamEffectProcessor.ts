@@ -16,12 +16,17 @@ import {
   type SegWorkerResponse,
 } from "./segmentationWorker";
 
+/** Cache and runtime activation state for the local webcam cutout pipeline. */
 export interface WebcamEffectStatus {
   modelCachedOffline: boolean;
   cachedBytes: number;
   active: boolean;
 }
 
+/**
+ * Orchestrates off-main-thread portrait segmentation, temporal mask refinement,
+ * and virtual backdrop/blur compositing for live or recorded webcam streams.
+ */
 export class WebcamCutoutProcessor {
   private worker: Worker | null = null;
   private workCanvas: HTMLCanvasElement | null = null;

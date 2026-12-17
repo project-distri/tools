@@ -12,3 +12,9 @@ The main web app & PWA work completely on their own. Installing this companion a
 
 1. Open `chrome://extensions` and toggle **Developer mode**.
 2. Click **Load unpacked** and select this `companion-extension/` folder.
+
+## Security & Telemetry Bounds
+
+- `web_accessible_resources` sets `use_dynamic_url: true` so overlay assets use per-session dynamic extension URLs rather than static ID-fingerprintable paths.
+- `service-worker.js` enforces `!sender?.tab` on `companion-command` actions so arbitrary webpage scripts cannot invoke `ALLOWED_OVERLAY_COMMANDS` (`toggle-blur`, `toggle-draw`, `show-toolbar`).
+- `content/overlay.js` throttles mousemove sampling (`16 ms`), bounds buffered telemetry (`MAX_CURSOR_SAMPLES = 100_000`, `MAX_MASK_RECTS = 200`), and deduplicates bundles relayed to Studio tabs.

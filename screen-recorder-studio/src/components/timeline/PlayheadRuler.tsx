@@ -22,6 +22,7 @@ const SCALE_CANDIDATES = [
   { intervalMs: 300000, labelStepMs: 300000 },
 ] as const;
 
+/** Selects major/minor tick spacing (ms) matching the current timeline zoom scale. */
 export function calculateAxisScale(
   visibleMs: number,
   widthPx = 900
@@ -33,6 +34,7 @@ export function calculateAxisScale(
   return { intervalMs: candidate.intervalMs };
 }
 
+/** Formats millisecond ruler tick offsets into concise human-readable `mm:ss` or sub-second labels. */
 export function formatTimeLabel(ms: number, intervalMs = 1000): string {
   const safe = Number.isFinite(ms) ? Math.max(0, ms) : 0;
   const digits = intervalMs < 250 ? 2 : intervalMs < 1000 ? 1 : 0;
@@ -58,6 +60,7 @@ interface PlayheadRulerProps {
   onScrubStart: (e: ReactPointerEvent<HTMLDivElement>) => void;
 }
 
+/** Interactive scrubbable time ruler rendering major/minor ticks, timestamped note pins, and the playhead needle. */
 export function PlayheadRuler({
   viewStartMs,
   viewEndMs,

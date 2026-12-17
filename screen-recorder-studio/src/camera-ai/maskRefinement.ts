@@ -113,6 +113,10 @@ class ConnectedComponents {
   }
 }
 
+/**
+ * Stateful spatial-temporal alpha matte refiner that suppresses edge flicker
+ * on low-resolution portrait segmentation masks via EMA smoothing and morphological cleanup.
+ */
 export class MaskRefiner {
   readonly width: number;
   readonly height: number;

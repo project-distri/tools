@@ -33,6 +33,7 @@ const BACKDROP_SWATCHES = [
   "linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%)",
 ] as const;
 
+/** Right-rail inspector card for webcam bubble layout, mirroring, upload, and AI background cutout modes. */
 export function CameraEffectsControls({
   appearance,
   effectStatus,

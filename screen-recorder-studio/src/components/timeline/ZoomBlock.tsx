@@ -30,6 +30,7 @@ interface ZoomBlockProps {
   ) => void;
 }
 
+/** Non-overlapping draggable and resizable camera zoom segment pill on the timeline track. */
 export function ZoomBlock({
   region,
   allZooms,

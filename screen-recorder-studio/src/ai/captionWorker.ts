@@ -35,14 +35,17 @@ export function resolveWorkerModelUrl(modelRelUrl: string): string {
   return modelRelUrl;
 }
 
+/** Local WASM/Transformers automatic speech recognition backend selector. */
 export type AsrEngineId = "moonshine-tiny" | "whisper-tiny";
 
+/** Incremental model-download and chunk transcription progress payload. */
 export interface TranscriptionProgress {
   stage: "probing-cache" | "decoding-audio" | "transcribing" | "complete";
   progress: number;
   message: string;
 }
 
+/** Configuration options passed to local client-side speech transcription. */
 export interface TranscribeOptions {
   engine?: AsrEngineId;
   /** Optional founder script / notes prompt to align to detected speech bursts. */
@@ -52,6 +55,7 @@ export interface TranscribeOptions {
   onProgress?: (p: TranscriptionProgress) => void;
 }
 
+/** Final transcribed timeline cues paired with engine metadata and word timings. */
 export interface TranscribeResult {
   cues: CaptionCue[];
   engineUsed: AsrEngineId;
@@ -60,6 +64,7 @@ export interface TranscribeResult {
   speechSegmentsCount: number;
 }
 
+/** VAD-segmented voiced interval extracted prior to ASR decoding. */
 export interface SpeechSegment {
   startMs: number;
   endMs: number;

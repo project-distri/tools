@@ -22,6 +22,7 @@ interface NotesDrawerProps {
   onNotify: (message: string) => void;
 }
 
+/** Formats sorted timeline notes into timestamped Markdown chapter headings for `.md` download. */
 export function formatNotesAsMarkdownChapters(notes: readonly StudioNote[]): string {
   const sorted = notes.slice().sort((a, b) => a.timestampMs - b.timestampMs);
   return sorted
@@ -29,6 +30,7 @@ export function formatNotesAsMarkdownChapters(notes: readonly StudioNote[]): str
     .join("\n");
 }
 
+/** Slide-out drawer for capturing, jumping to, and exporting timestamped Markdown studio notes. */
 export function NotesDrawer({
   open,
   notes,

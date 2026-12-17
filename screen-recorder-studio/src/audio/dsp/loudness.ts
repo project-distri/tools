@@ -345,6 +345,7 @@ export function applyTruePeakLimiterInPlace(
   }
 }
 
+/** Mastered planar PCM channels alongside measured pre/post EBU R128 loudness and peak metrics. */
 export interface LoudnessMasterResult {
   channels: Float32Array[];
   inputLufs: number;
