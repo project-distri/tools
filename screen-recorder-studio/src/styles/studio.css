@@ -13,7 +13,7 @@ body,
   padding: 0;
   background: var(--rs-paper);
   color: var(--rs-ink);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   scrollbar-width: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -92,8 +92,8 @@ body,
   background: var(--rs-surface);
   border-radius: 16px;
   box-shadow: var(--rs-shadow-tray);
-  border: 1px solid color-mix(in srgb, var(--rs-border) 68%, transparent);
-  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--rs-border) 72%, transparent);
+  padding: 13px 14px;
 }
 
 .rs-well {
@@ -241,22 +241,24 @@ body,
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
-  border-radius: 12px;
+  border-radius: 13px;
   background: var(--rs-well);
   box-shadow: var(--rs-shadow-well);
+  border: 1px solid color-mix(in srgb, var(--rs-border) 55%, transparent);
 }
 
 .rs-rail-nav button {
-  height: 30px;
+  height: 31px;
   padding: 0 6px;
-  border-radius: 9px;
+  border-radius: 9.5px;
   border: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--rs-ink-2);
   background: transparent;
   cursor: pointer;
@@ -618,17 +620,32 @@ body,
   width: 100%;
   aspect-ratio: 16 / 9;
   background:
-    radial-gradient(ellipse 80% 70% at 50% 20%, rgba(99, 102, 241, 0.14), transparent 65%),
-    linear-gradient(145deg, #131520 0%, #090a0f 65%, #111320 100%);
-  border-radius: 20px;
+    radial-gradient(ellipse 80% 70% at 50% 18%, rgba(99, 102, 241, 0.16), transparent 64%),
+    linear-gradient(155deg, #161822 0%, #0a0b10 62%, #11131e 100%);
+  border-radius: 22px;
   box-shadow:
-    0 34px 76px -22px rgba(0, 0, 0, 0.62),
-    0 12px 26px -10px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    0 36px 80px -22px rgba(0, 0, 0, 0.65),
+    0 12px 28px -10px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   overflow: hidden;
   display: grid;
   place-items: center;
+}
+
+.rs-rec-frame::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #38bdf8 0%, #1e293b 70%);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+  z-index: 15;
 }
 
 .rs-rec-pill {
@@ -637,9 +654,11 @@ body,
   gap: 8px;
   padding: 5px 12px;
   border-radius: 9999px;
-  background: rgba(9, 11, 16, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  background: rgba(14, 15, 22, 0.72);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 12px rgba(0, 0, 0, 0.28);
   color: #ffffff;
   font-size: 12px;
   font-weight: 500;
@@ -724,15 +743,20 @@ body,
   align-items: center;
   gap: 5px;
   padding: 0 9px;
-  border-radius: 7px;
-  border: 0;
-  background: linear-gradient(180deg, color-mix(in oklab, var(--_c) 72%, white), var(--_c));
+  border-radius: 8px;
+  border: 1px solid color-mix(in oklab, var(--_c) 70%, white 30%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--_c) 92%, white 8%),
+    color-mix(in oklab, var(--_c) 88%, black 12%)
+  );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    0 2px 8px color-mix(in oklab, var(--_c) var(--rs-candy-glow), transparent);
-  color: #090d16;
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 2px 6px color-mix(in oklab, var(--_c) 24%, transparent);
+  color: #ffffff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.22);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -740,13 +764,29 @@ body,
   position: relative;
   height: 50px;
   border-radius: 11px;
-  border: 0;
-  background: linear-gradient(180deg, color-mix(in oklab, var(--rs-clip) 78%, white), var(--rs-clip));
+  border: 1px solid rgba(129, 140, 248, 0.5);
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.9) 0%, rgba(79, 70, 229, 0.95) 100%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    0 4px 14px color-mix(in oklab, var(--rs-clip) var(--rs-candy-glow), transparent);
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 4px 12px -2px rgba(79, 70, 229, 0.32);
   overflow: hidden;
-  color: #090d16;
+  color: #ffffff;
+}
+
+.rs-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--rs-ink-2);
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-border);
+  box-shadow: inset 0 -1.5px 0 var(--rs-border-strong), 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .rs-playhead-head {

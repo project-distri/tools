@@ -9,8 +9,6 @@ import {
   AudioLines,
   Bot,
   Camera,
-  Captions,
-  Download,
   EyeOff,
   FileText,
   FolderOpen,
@@ -77,10 +75,9 @@ const RAIL_SECTIONS: readonly {
   { id: "scene", label: "Scene", icon: Frame },
   { id: "zoom", label: "Zoom", icon: ZoomIn },
   { id: "cursor", label: "Cursor", icon: MousePointerClick },
-  { id: "webcam", label: "Webcam", icon: Camera },
+  { id: "webcam", label: "Camera", icon: Camera },
   { id: "masks", label: "Masks", icon: EyeOff },
-  { id: "captions", label: "Captions", icon: Captions },
-  { id: "audio", label: "Audio", icon: AudioLines },
+  { id: "audio", label: "Audio & CC", icon: AudioLines },
 ];
 
 export function StudioWorkspacePreview() {
@@ -110,6 +107,7 @@ export function StudioWorkspacePreview() {
 
   const inspectorSection = useShellStore((s) => s.inspectorSection);
   const setInspectorSection = useShellStore((s) => s.setInspectorSection);
+  const setWorkspaceTab = useShellStore((s) => s.setWorkspaceTab);
   const timelineExpanded = useShellStore((s) => s.timelineExpanded);
   const toggleTimelineExpanded = useShellStore((s) => s.toggleTimelineExpanded);
   const timelineZoomLevel = useShellStore((s) => s.timelineZoomLevel);
@@ -394,7 +392,10 @@ export function StudioWorkspacePreview() {
           <nav className="rs-rail-nav" role="tablist" aria-label="Studio inspector tabs">
             {RAIL_SECTIONS.map((item) => {
               const Icon = item.icon;
-              const on = inspectorSection === item.id;
+              const on =
+                item.id === "audio"
+                  ? inspectorSection === "audio" || inspectorSection === "captions"
+                  : inspectorSection === item.id;
               return (
                 <button
                   key={item.id}
@@ -679,6 +680,7 @@ export function StudioWorkspacePreview() {
             {(inspectorSection === "captions" || inspectorSection === "audio") && (
               <AudioAndCaptionsPanel
                 mode={inspectorSection}
+                onChangeMode={setInspectorSection}
                 project={project}
                 playheadMs={playheadMs}
                 totalDurationMs={totalDurationMs}
@@ -722,14 +724,6 @@ export function StudioWorkspacePreview() {
               />
             )}
 
-          <button
-            type="button"
-            className="rs-btn-primary mt-1 w-full"
-            onClick={() => setExportOpen(true)}
-          >
-            <Download size={14} />
-            <span>Export MP4 / WebM / GIF</span>
-          </button>
         </div>
 
         <div className="rs-left-rail-footer">
@@ -821,6 +815,9 @@ export function StudioWorkspacePreview() {
                 updateZoomRegion(selectedZoom.id, { focus: { cx, cy } });
               }
             }}
+            onRequestRecord={() => setWorkspaceTab("record")}
+            onRequestImport={() => fileInputRef.current?.click()}
+            onDropVideoFile={(file) => void handleImportFile(file)}
             onBackendReady={setBackendKind}
             onWebcamEffectStatusChange={setWebcamEffectStatus}
           />

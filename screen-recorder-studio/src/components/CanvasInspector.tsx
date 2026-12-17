@@ -66,17 +66,67 @@ export function SceneCanvasInspector({
       </InspectorCard>
 
       <InspectorCard title="Stage Looks">
-        <div className="grid grid-cols-2 gap-1.5">
-          {STUDIO_SCENE_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => onPatchAppearance(preset.patch)}
-              className="rs-btn-ghost h-8 justify-start px-2.5 text-[11px] font-semibold"
-            >
-              {preset.label}
-            </button>
-          ))}
+        <div className="grid grid-cols-3 gap-1.5">
+          {STUDIO_SCENE_PRESETS.map((preset) => {
+            const p = preset.patch;
+            const active =
+              appearance.padding === (p.padding ?? appearance.padding) &&
+              appearance.deviceFrame === (p.deviceFrame ?? appearance.deviceFrame) &&
+              appearance.liquidGlassRim === (p.liquidGlassRim ?? appearance.liquidGlassRim) &&
+              Math.round(appearance.tilt3dDeg.x) === Math.round(p.tilt3dDeg?.x ?? 0) &&
+              Math.round(appearance.tilt3dDeg.y) === Math.round(p.tilt3dDeg?.y ?? 0);
+            const rawBleed = p.padding === 0;
+            const tx = p.tilt3dDeg?.x ?? 0;
+            const ty = p.tilt3dDeg?.y ?? 0;
+
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onPatchAppearance(preset.patch)}
+                className="group overflow-hidden rounded-xl text-left transition-all"
+                style={{
+                  background: "var(--rs-well)",
+                  border: active ? "1.5px solid var(--rs-accent)" : "1px solid var(--rs-border)",
+                  boxShadow: active ? "0 0 0 2px var(--rs-accent-soft)" : "var(--rs-shadow-well)",
+                }}
+              >
+                <div
+                  className="flex h-11 w-full items-center justify-center overflow-hidden"
+                  style={{ background: preset.previewBg, perspective: "180px" }}
+                >
+                  <div
+                    className={
+                      rawBleed
+                        ? "h-full w-full flex flex-col justify-between p-1.5"
+                        : "h-7 w-12 rounded-[5px] flex flex-col justify-between p-1"
+                    }
+                    style={{
+                      background: "rgba(18, 20, 28, 0.92)",
+                      border: p.liquidGlassRim
+                        ? "1px solid rgba(255,255,255,0.45)"
+                        : "1px solid rgba(255,255,255,0.16)",
+                      boxShadow: "0 4px 10px rgba(0,0,0,0.42)",
+                      transform: `rotateX(${-tx}deg) rotateY(${-ty}deg)`,
+                    }}
+                  >
+                    <div className="flex gap-0.5">
+                      <span className="h-1 w-1 rounded-full bg-[#ff5f57]" />
+                      <span className="h-1 w-1 rounded-full bg-[#febc2e]" />
+                      <span className="h-1 w-1 rounded-full bg-[#28c840]" />
+                    </div>
+                    <div className="h-1.5 w-full rounded-[2px] bg-white/15" />
+                  </div>
+                </div>
+                <div
+                  className="truncate px-1.5 py-1 text-center text-[10px] font-semibold"
+                  style={{ color: active ? "var(--rs-accent-text)" : "var(--rs-ink-2)" }}
+                >
+                  {preset.label}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </InspectorCard>
 

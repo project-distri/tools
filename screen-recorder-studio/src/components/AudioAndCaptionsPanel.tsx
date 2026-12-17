@@ -60,6 +60,7 @@ import {
 
 interface AudioAndCaptionsPanelProps {
   mode: "audio" | "captions";
+  onChangeMode?: (subMode: "audio" | "captions") => void;
   project: StudioProject;
   playheadMs: number;
   totalDurationMs: number;
@@ -94,6 +95,7 @@ function downloadTextFile(filename: string, contents: string, mime = "text/plain
 
 export function AudioAndCaptionsPanel({
   mode,
+  onChangeMode,
   project,
   playheadMs,
   totalDurationMs,
@@ -282,7 +284,18 @@ export function AudioAndCaptionsPanel({
 
   if (mode === "audio") {
     return (
-      <div className="space-y-2.5">
+      <div className="space-y-3">
+        {onChangeMode && (
+          <SegmentedPill<"audio" | "captions">
+            ariaLabel="Audio or Captions workflow"
+            value={mode}
+            onChange={onChangeMode}
+            options={[
+              { id: "audio", label: "Audio & Voice" },
+              { id: "captions", label: "Captions & Cuts" },
+            ]}
+          />
+        )}
         <input
           ref={audioImportRef}
           type="file"
@@ -541,7 +554,18 @@ export function AudioAndCaptionsPanel({
 
   // Captions Inspector Tab
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
+      {onChangeMode && (
+        <SegmentedPill<"audio" | "captions">
+          ariaLabel="Audio or Captions workflow"
+          value={mode}
+          onChange={onChangeMode}
+          options={[
+            { id: "audio", label: "Audio & Voice" },
+            { id: "captions", label: "Captions & Cuts" },
+          ]}
+        />
+      )}
       <InspectorCard
         title="Auto-Captions (Local ASR)"
         action={<Captions size={13} style={{ color: "var(--rs-accent-text)" }} />}

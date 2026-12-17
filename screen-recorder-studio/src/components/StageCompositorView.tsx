@@ -7,6 +7,7 @@
  * tab-visibility suspension and `33 ms -> 150 ms` high-res settle passes, and overlays
  * interactive `<MaskGimbalOverlay />` handles.
  */
+import { FolderOpen, ShieldCheck, Video } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { renderBurnedCaptionOverlay } from "../ai/captionRenderer";
 import { resolveClipSourceTimeSec } from "../audio/useAudioPreviewSync";
@@ -56,6 +57,9 @@ interface StageCompositorViewProps {
     coalesce: boolean
   ) => void;
   onStageClickFocus: (cx: number, cy: number) => void;
+  onRequestRecord?: () => void;
+  onRequestImport?: () => void;
+  onDropVideoFile?: (file: File) => void;
   onBackendReady?: (kind: CompositorBackendKind) => void;
   onWebcamEffectStatusChange?: (status: WebcamEffectStatus) => void;
 }
@@ -76,6 +80,9 @@ export function StageCompositorView({
   onSelectMask,
   onUpdateMaskQuad,
   onStageClickFocus,
+  onRequestRecord,
+  onRequestImport,
+  onDropVideoFile,
   onBackendReady,
   onWebcamEffectStatusChange,
 }: StageCompositorViewProps) {
@@ -89,6 +96,7 @@ export function StageCompositorView({
   const camVideoRef = useRef<HTMLVideoElement | null>(null);
   const [screenReady, setScreenReady] = useState(false);
   const [camReady, setCamReady] = useState(false);
+  const [dragOverStage, setDragOverStage] = useState(false);
   const lastBackendSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const latestPropsRef = useRef({
@@ -408,6 +416,19 @@ export function StageCompositorView({
     <div
       className="relative flex min-h-0 flex-1 items-center justify-center p-4"
       style={{ containerType: "size" }}
+      onDragOver={(e) => {
+        if (!onDropVideoFile) return;
+        e.preventDefault();
+        setDragOverStage(true);
+      }}
+      onDragLeave={() => setDragOverStage(false)}
+      onDrop={(e) => {
+        if (!onDropVideoFile) return;
+        e.preventDefault();
+        setDragOverStage(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) onDropVideoFile(file);
+      }}
     >
       <div
         onClick={(e) => {
@@ -417,13 +438,16 @@ export function StageCompositorView({
           const cy = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
           onStageClickFocus(cx, cy);
         }}
-        className={`relative overflow-hidden rounded-2xl shadow-2xl ${
+        className={`relative overflow-hidden rounded-[18px] ${
           selectedZoomActive ? "cursor-crosshair" : "cursor-default"
         }`}
         style={{
           width: `min(100cqw, calc(100cqh * ${ratioNumber}))`,
           height: `min(100cqh, calc(100cqw / ${ratioNumber}))`,
           aspectRatio: ratioNumber,
+          boxShadow: dragOverStage
+            ? "0 0 0 3px var(--rs-accent), var(--rs-shadow-float)"
+            : "0 20px 50px -15px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.08)",
           background:
             appearance.backgroundType === "transparent"
               ? "repeating-conic-gradient(#1f2937 0% 25%, #111827 0% 50%) 50% / 16px 16px"
@@ -444,6 +468,71 @@ export function StageCompositorView({
           onSelectMask={onSelectMask}
           onUpdateMaskQuad={onUpdateMaskQuad}
         />
+
+        {/* Sleek macOS Welcome Overlay over live GPU Canvas when no clip is loaded yet */}
+        {!screenAsset && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+            <div
+              className="pointer-events-auto flex w-full max-w-[360px] flex-col items-center rounded-2xl px-6 py-5 text-center"
+              style={{
+                background: "color-mix(in srgb, var(--rs-surface) 96%, transparent)",
+                border: "1px solid var(--rs-border-strong)",
+                boxShadow: "var(--rs-shadow-float)",
+              }}
+            >
+              <div className="mb-3 flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#ff5f57]" />
+                <span className="h-2 w-2 rounded-full bg-[#febc2e]" />
+                <span className="h-2 w-2 rounded-full bg-[#28c840]" />
+              </div>
+
+              <h3 className="text-[15px] font-bold tracking-tight" style={{ color: "var(--rs-ink)" }}>
+                Drop or record your demo clip
+              </h3>
+              <p className="mt-1 text-[11.5px] leading-relaxed" style={{ color: "var(--rs-ink-2)" }}>
+                Tweak looks, corners, &amp; 3D perspective live on canvas—your video never leaves this
+                device.
+              </p>
+
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {onRequestRecord && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRequestRecord();
+                    }}
+                    className="rs-btn-primary h-8.5 px-3.5 text-xs"
+                  >
+                    <Video size={13.5} />
+                    <span>Record Screen</span>
+                  </button>
+                )}
+                {onRequestImport && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRequestImport();
+                    }}
+                    className="rs-btn-ghost h-8.5 px-3.5 text-xs"
+                  >
+                    <FolderOpen size={13.5} />
+                    <span>Drop / Choose MP4</span>
+                  </button>
+                )}
+              </div>
+
+              <div
+                className="mt-3.5 flex items-center gap-1.5 text-[10.5px]"
+                style={{ color: "var(--rs-ink-3)" }}
+              >
+                <ShieldCheck size={12} style={{ color: "var(--rs-success)" }} />
+                <span>100% client-side GPU • Press Space / S / 1–4</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

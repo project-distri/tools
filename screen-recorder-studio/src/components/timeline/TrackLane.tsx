@@ -23,14 +23,17 @@ export function TrackLane({
   return (
     <div className="flex items-stretch gap-2">
       <div
-        className="flex w-16 shrink-0 items-center text-[10.5px] font-semibold tracking-wide uppercase"
-        style={{ color: "var(--rs-ink-3)" }}
+        className="flex w-16 shrink-0 items-center text-[11px] font-semibold tracking-tight"
+        style={{ color: "var(--rs-ink-2)" }}
       >
         {label}
       </div>
       <div
         className="rs-tl-lane relative flex-1 overflow-hidden"
-        style={{ height: `${heightPx}px` }}
+        style={{
+          height: `${heightPx}px`,
+          border: "1px solid color-mix(in srgb, var(--rs-border) 55%, transparent)",
+        }}
       >
         {isEmpty && emptyHint ? (
           <div

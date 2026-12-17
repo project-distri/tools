@@ -142,14 +142,18 @@ export const STUDIO_BACKGROUND_PRESETS: readonly StudioBackgroundPreset[] = [
 export interface StudioScenePreset {
   id: string;
   label: string;
+  previewBg: string;
   patch: Partial<CanvasAppearance>;
 }
 
 export const STUDIO_SCENE_PRESETS: readonly StudioScenePreset[] = [
   {
     id: "minimal-clean",
-    label: "Minimal Clean",
+    label: "Minimal",
+    previewBg: "linear-gradient(135deg, #312e81 0%, #4f46e5 55%, #7c3aed 100%)",
     patch: {
+      backgroundType: "gradient",
+      backgroundValue: "linear-gradient(135deg, #312e81 0%, #4f46e5 48%, #7c3aed 100%)",
       padding: 0.08,
       cornerRadius: 18,
       squirclePower: 4,
@@ -161,8 +165,11 @@ export const STUDIO_SCENE_PRESETS: readonly StudioScenePreset[] = [
   },
   {
     id: "liquid-glass-pro",
-    label: "Liquid Glass Rim",
+    label: "macOS Glass",
+    previewBg: "linear-gradient(145deg, #0f172a 0%, #0ea5e9 52%, #a855f7 100%)",
     patch: {
+      backgroundType: "gradient",
+      backgroundValue: "linear-gradient(135deg, #0f172a 0%, #0ea5e9 52%, #a855f7 100%)",
       padding: 0.1,
       cornerRadius: 22,
       squirclePower: 4,
@@ -174,20 +181,56 @@ export const STUDIO_SCENE_PRESETS: readonly StudioScenePreset[] = [
   },
   {
     id: "orbit-3d-hero",
-    label: "3D Orbit Hero",
+    label: "3D Showcase",
+    previewBg: "linear-gradient(145deg, #09090b 0%, #18181b 55%, #312e81 100%)",
     patch: {
+      backgroundType: "gradient",
+      backgroundValue: "linear-gradient(145deg, #09090b 0%, #18181b 55%, #312e81 100%)",
       padding: 0.11,
+      cornerRadius: 20,
+      squirclePower: 4,
+      shadowIntensity: 0.85,
+      liquidGlassRim: true,
+      deviceFrame: "browser",
+      tilt3dDeg: { x: -8, y: -14 },
+    },
+  },
+  {
+    id: "editorial-daylight",
+    label: "Daylight",
+    previewBg: "linear-gradient(155deg, #ecfdf5 0%, #dbeafe 100%)",
+    patch: {
+      backgroundType: "gradient",
+      backgroundValue: "linear-gradient(155deg, #ecfdf5 0%, #dbeafe 100%)",
+      padding: 0.09,
+      cornerRadius: 18,
+      squirclePower: 4,
+      shadowIntensity: 0.55,
+      liquidGlassRim: false,
+      deviceFrame: "macos",
+      tilt3dDeg: { x: 0, y: 0 },
+    },
+  },
+  {
+    id: "sunset-launch",
+    label: "Launch Pop",
+    previewBg: "linear-gradient(135deg, #ff512f 0%, #dd2476 100%)",
+    patch: {
+      backgroundType: "gradient",
+      backgroundValue: "linear-gradient(135deg, #ff512f 0%, #dd2476 100%)",
+      padding: 0.1,
       cornerRadius: 20,
       squirclePower: 4,
       shadowIntensity: 0.8,
       liquidGlassRim: true,
-      deviceFrame: "browser",
-      tilt3dDeg: { x: 5, y: -11 },
+      deviceFrame: "macos",
+      tilt3dDeg: { x: -6, y: 12 },
     },
   },
   {
     id: "full-bleed-raw",
     label: "Full Bleed",
+    previewBg: "linear-gradient(145deg, #18181b 0%, #27272a 100%)",
     patch: {
       padding: 0,
       cornerRadius: 0,

@@ -73,7 +73,7 @@ export function ClipBlock({
       ctx.moveTo(px, midY - barH);
       ctx.lineTo(px, midY + barH);
     }
-    ctx.strokeStyle = clip.muted ? "rgba(255,255,255,0.22)" : "rgba(165, 180, 252, 0.72)";
+    ctx.strokeStyle = clip.muted ? "rgba(255,255,255,0.22)" : "rgba(224, 231, 255, 0.78)";
     ctx.lineWidth = Math.max(1, dpr * 0.9);
     ctx.stroke();
   }, [peaks, clip.sourceStartMs, clip.sourceEndMs, clip.muted, viewStartMs, viewEndMs, widthPct]);

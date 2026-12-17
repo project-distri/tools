@@ -356,9 +356,9 @@ export function TiltStagePreview({
         >
           <div className="flex items-center justify-between">
             <div className="flex gap-0.5">
-              <span className="h-1 w-1 rounded-full bg-indigo-400" />
-              <span className="h-1 w-1 rounded-full bg-amber-400" />
-              <span className="h-1 w-1 rounded-full bg-emerald-400" />
+              <span className="h-1 w-1 rounded-full bg-[#ff5f57]" />
+              <span className="h-1 w-1 rounded-full bg-[#febc2e]" />
+              <span className="h-1 w-1 rounded-full bg-[#28c840]" />
             </div>
             <span
               className="h-1 w-4 rounded-full"

@@ -102,14 +102,18 @@ export function MaskBlock({
     >
       <span
         onPointerDown={(e) => beginDrag(e, "left")}
-        className="absolute top-0 bottom-0 left-0 w-2 cursor-ew-resize rounded-l-md hover:bg-white/25"
-      />
+        className="absolute top-0 bottom-0 left-0 flex w-2.5 cursor-ew-resize items-center justify-center rounded-l-md hover:bg-white/20"
+      >
+        <span className="h-2.5 w-0.5 rounded-full bg-white/80 opacity-0 transition-opacity group-hover:opacity-100" />
+      </span>
       <EyeOff size={11} className="shrink-0" />
       <span className="truncate capitalize">{region.mode}</span>
       <span
         onPointerDown={(e) => beginDrag(e, "right")}
-        className="absolute top-0 right-0 bottom-0 w-2 cursor-ew-resize rounded-r-md hover:bg-white/25"
-      />
+        className="absolute top-0 right-0 bottom-0 flex w-2.5 cursor-ew-resize items-center justify-center rounded-r-md hover:bg-white/20"
+      >
+        <span className="h-2.5 w-0.5 rounded-full bg-white/80 opacity-0 transition-opacity group-hover:opacity-100" />
+      </span>
     </div>
   );
 }
